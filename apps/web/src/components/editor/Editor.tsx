@@ -9,6 +9,7 @@ import {
   ColorPicker,
   MobileColorPicker,
 } from "@/components/layout/ColorPicker";
+import { MaterialPicker } from "@/components/layout/MaterialPicker";
 import Layers from "@/components/layout/Layers";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
@@ -70,6 +71,7 @@ const Editor = () => {
           <div className="hidden w-[295px] shrink-0 overflow-auto border-r border-gray-200 lg:block">
             <div className="flex flex-col gap-2 p-2">
               <ColorPicker />
+              <MaterialPicker />
               <Layers />
             </div>
           </div>

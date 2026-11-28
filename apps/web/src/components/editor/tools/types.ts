@@ -1,0 +1,36 @@
+import type * as THREE from "three";
+import type { LucideIcon } from "lucide-react";
+import type { Position, ToolMode } from "@blocks/core";
+import type { EditorActions } from "@/stores/editor/store";
+
+export interface ToolHit {
+  /** Target grid position (adjacent cell when hoverOut=true, hit cube cell when hoverOut=false) */
+  position: Position;
+  /** Hit cube id if the raycast hit an existing cube */
+  cubeId?: string;
+  /** Hit cube grid position if the raycast hit an existing cube */
+  cubePosition?: Position;
+  /** Outward face normal direction if the raycast hit a cube face */
+  faceDirection?: Position | null;
+  shiftKey: boolean;
+}
+
+export interface ToolDragPayload {
+  start: Position;
+  end: Position;
+  box: THREE.Box3;
+  shiftKey: boolean;
+}
+
+export interface ToolDefinition {
+  id: ToolMode;
+  label: string;
+  shortcut: string;
+  icon: LucideIcon;
+  /** If true, hover cursor snaps to the adjacent cell outside the hit cube face */
+  hoverOut: boolean;
+  /** Whether dragging draws a selection/build box */
+  supportsDrag: boolean;
+  onClick: (actions: EditorActions, hit: ToolHit) => void;
+  onDragEnd?: (actions: EditorActions, drag: ToolDragPayload) => void;
+}

@@ -1,3 +1,4 @@
+export * from "./materials";
 export * from "./schema";
 export * from "./math";
 export * from "./spatial";

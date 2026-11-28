@@ -25,9 +25,9 @@ blocks/
 
 All scene data and mutations flow through `packages/core`:
 
-- **Schemas (`src/schema.ts`)**: `Position` (`[x, y, z]`), `Bounds3`, `Cube` (`Block`), `Layer`, `SceneState`, `ToolMode`, and `Command` (Zod-validated discriminated union).
-- **Commands (`src/commands.ts`)**: `applyCommand(state, command, options)` mutates a `SceneState` (plain object or Valtio-Yjs proxy) deterministically and returns a `CommandResult`.
-  - Supported commands: `add_cubes`, `remove_cubes`, `update_cubes`, `fill_box`, `erase_box`, `paint_box`, `add_layer`, `update_layer`, `remove_layer`, `reorder_layers`, `reset_scene`.
+- **Schemas & Materials (`src/schema.ts`, `src/materials.ts`)**: `Position` (`[x, y, z]`), `Bounds3`, `SymmetryAxes`, `MaterialId` (`matte`, `glossy`, `emissive`, `glass`, `metallic`), `Cube` (`Block`), `Layer`, `SceneState`, `ToolMode`, and `Command` (Zod-validated discriminated union).
+- **Commands (`src/commands.ts`, `src/yjs.ts`)**: `applyCommand(state, command, options)` mutates a plain `SceneState`, and `applyCommandToYDoc(ydoc, command, options)` executes any `Command` atomically inside a single `ydoc.transact(...)` (used directly by `apps/web`'s store — no `valtio-yjs`).
+  - Supported commands: `add_cubes`, `remove_cubes`, `update_cubes`, `fill_box`, `fill_sphere`, `erase_box`, `paint_box`, `flood_fill`, `extrude_face`, `add_layer`, `update_layer`, `remove_layer`, `reorder_layers`, `reset_scene`.
   - **Invariants enforced by `applyCommand`**:
     1. Cubes cannot be added to a missing or hidden layer.
     2. Duplicate cubes at the same `(position, layer)` are ignored.
@@ -58,6 +58,8 @@ npm run test:e2e     # Playwright e2e tests (requires Postgres, Redis, and runni
 
 ## Conventions & Extension Points
 
+- **Adding a new editor tool**:
+  - Register a `ToolDefinition` in `apps/web/src/components/editor/tools/registry.ts` (and add its mode to `TOOL_MODES` in `packages/core/src/schema.ts`). `PointerControls`, `CanvasControls`, and `KeyboardEvents` pick it up automatically.
 - **Adding a new modeling operation (for UI, AI generation, or procedural tools)**:
   1. Add the command variant to `CommandSchema` in `packages/core/src/schema.ts`.
   2. Implement it in `applyCommand` in `packages/core/src/commands.ts`.

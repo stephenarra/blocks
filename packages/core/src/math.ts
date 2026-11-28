@@ -1,4 +1,4 @@
-import { Bounds3, DEFAULT_GRID_SIZE, Position } from "./schema";
+import { Bounds3, DEFAULT_GRID_SIZE, Position, SymmetryAxes } from "./schema";
 
 export const FACE_DIRECTIONS: readonly Position[] = [
   [1, 0, 0],
@@ -33,14 +33,22 @@ export const snapPosition = (
   pos: readonly [number, number, number],
   gridSize = DEFAULT_GRID_SIZE
 ): Position =>
-  clampPosition([Math.round(pos[0]), Math.round(pos[1]), Math.round(pos[2])], gridSize);
+  clampPosition(
+    [Math.round(pos[0]), Math.round(pos[1]), Math.round(pos[2])],
+    gridSize
+  );
+
+export const getFaceDirection = (faceIndex: number): Position | null => {
+  const directionIndex = Math.floor(faceIndex / 2);
+  const offset = FACE_DIRECTIONS[directionIndex];
+  return offset ? [offset[0], offset[1], offset[2]] : null;
+};
 
 export const getAdjacentPosition = (
   pos: readonly [number, number, number],
   faceIndex: number
 ): Position | null => {
-  const directionIndex = Math.floor(faceIndex / 2);
-  const offset = FACE_DIRECTIONS[directionIndex];
+  const offset = getFaceDirection(faceIndex);
   if (!offset) return null;
   return [pos[0] + offset[0], pos[1] + offset[1], pos[2] + offset[2]];
 };
@@ -78,6 +86,88 @@ export const getPositionsFromBounds = (bounds: Bounds3): Position[] => {
     for (let y = bounds.min[1]; y < bounds.max[1]; y++) {
       for (let z = bounds.min[2]; z < bounds.max[2]; z++) {
         positions.push([x + 0.5, y + 0.5, z + 0.5]);
+      }
+    }
+  }
+  return positions;
+};
+
+/**
+ * Mirrors positions across the center of the grid along enabled symmetry axes.
+ */
+export const expandSymmetryPositions = (
+  positions: readonly Position[],
+  axes: SymmetryAxes,
+  gridSize = DEFAULT_GRID_SIZE
+): Position[] => {
+  const mirrorMax = gridSize - 1;
+  let current: Position[] = positions.map((p) => [p[0], p[1], p[2]]);
+
+  if (axes.x) {
+    current = [
+      ...current,
+      ...current.map((p): Position => [mirrorMax - p[0], p[1], p[2]]),
+    ];
+  }
+  if (axes.y) {
+    current = [
+      ...current,
+      ...current.map((p): Position => [p[0], mirrorMax - p[1], p[2]]),
+    ];
+  }
+  if (axes.z) {
+    current = [
+      ...current,
+      ...current.map((p): Position => [p[0], p[1], mirrorMax - p[2]]),
+    ];
+  }
+
+  const seen = new Set<string>();
+  const unique: Position[] = [];
+  for (const p of current) {
+    const clamped = clampPosition(p, gridSize);
+    const key = coordKey(clamped);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(clamped);
+    }
+  }
+  return unique;
+};
+
+/**
+ * Generates integer voxel positions forming a solid or hollow sphere.
+ */
+export const getSpherePositions = (
+  center: Position,
+  radius: number,
+  options: { hollow?: boolean; gridSize?: number } = {}
+): Position[] => {
+  const { hollow = false, gridSize = DEFAULT_GRID_SIZE } = options;
+  const r = Math.max(0, Math.round(radius));
+  const r2 = (r + 0.25) * (r + 0.25);
+  const innerR2 = hollow ? Math.max(0, r - 0.85) * Math.max(0, r - 0.85) : -1;
+
+  const positions: Position[] = [];
+  for (let dx = -r; dx <= r; dx++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dz = -r; dz <= r; dz++) {
+        const dist2 = dx * dx + dy * dy + dz * dz;
+        if (dist2 <= r2 && dist2 >= innerR2) {
+          const x = Math.round(center[0] + dx);
+          const y = Math.round(center[1] + dy);
+          const z = Math.round(center[2] + dz);
+          if (
+            x >= 0 &&
+            x <= gridSize &&
+            y >= 0 &&
+            y <= gridSize &&
+            z >= 0 &&
+            z <= gridSize
+          ) {
+            positions.push([x, y, z]);
+          }
+        }
       }
     }
   }

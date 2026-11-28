@@ -4,30 +4,34 @@ import { type ThreeEvent, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { Edges } from "@react-three/drei";
 import {
-  COLOR_MODE,
-  DRAW_MODE,
-  ERASE_MODE,
   getAdjacentPosition,
   getBoundingBoxFromPoints,
-  SELECT_MODE,
-  type ToolMode,
+  getFaceDirection,
+  type Position,
 } from "@blocks/core";
 
 import { snap } from "@/lib/utils";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
+import type { CubeRenderItem } from "./Cubes";
+import { getTool } from "./tools/registry";
+import type { ToolHit } from "./tools/types";
 
 type R3FEvent = ThreeEvent<PointerEvent> | ThreeEvent<MouseEvent>;
 
 interface DragInfo {
-  down?: THREE.Vector3 | null;
-  start?: THREE.Vector3;
-  end?: THREE.Vector3;
+  down?: Position | null;
+  start?: Position;
+  end?: Position;
   box?: THREE.Box3;
 }
 
-const getPosition = (evt: R3FEvent, out = true): THREE.Vector3 | null => {
+const resolveHit = (evt: R3FEvent, hoverOut: boolean): ToolHit | null => {
   if (evt.object.name === "ground") {
-    return snap(evt.point);
+    const snapped = snap(evt.point);
+    return {
+      position: [snapped.x, snapped.y, snapped.z],
+      shiftKey: evt.shiftKey,
+    };
   }
 
   if (
@@ -35,25 +39,41 @@ const getPosition = (evt: R3FEvent, out = true): THREE.Vector3 | null => {
     evt.faceIndex !== undefined &&
     evt.faceIndex !== null
   ) {
-    const pos = evt.object.position.clone();
-    if (out) {
-      const adjacent = getAdjacentPosition(
-        [pos.x, pos.y, pos.z],
-        evt.faceIndex
-      );
-      return adjacent ? new THREE.Vector3(...adjacent) : null;
-    }
-    return pos;
+    const cubes = evt.object.userData?.cubes as CubeRenderItem[] | undefined;
+    const instancedCube =
+      evt.instanceId !== undefined ? cubes?.[evt.instanceId] : undefined;
+
+    const cubeId =
+      instancedCube?.id ?? (evt.object.userData?.id as string | undefined);
+    const cubePosition: Position = instancedCube
+      ? [
+          instancedCube.position[0],
+          instancedCube.position[1],
+          instancedCube.position[2],
+        ]
+      : [evt.object.position.x, evt.object.position.y, evt.object.position.z];
+
+    const faceDirection = getFaceDirection(evt.faceIndex);
+    const targetPos = hoverOut
+      ? getAdjacentPosition(cubePosition, evt.faceIndex)
+      : cubePosition;
+
+    if (!targetPos) return null;
+
+    return {
+      position: targetPos,
+      cubeId,
+      cubePosition,
+      faceDirection,
+      shiftKey: evt.shiftKey,
+    };
   }
 
   return null;
 };
 
-const getBoundingBox = (startPos: THREE.Vector3, endPos: THREE.Vector3) => {
-  const bounds = getBoundingBoxFromPoints(
-    [startPos.x, startPos.y, startPos.z],
-    [endPos.x, endPos.y, endPos.z]
-  );
+const getBoundingBox = (startPos: Position, endPos: Position) => {
+  const bounds = getBoundingBoxFromPoints(startPos, endPos);
   return new THREE.Box3(
     new THREE.Vector3(...bounds.min),
     new THREE.Vector3(...bounds.max)
@@ -67,15 +87,9 @@ export default function PointerControls({
   onDragStart?: () => void;
   onDragEnd?: () => void;
 }) {
-  const {
-    setPosition,
-    addCubes,
-    removeCubes,
-    updateCubesColor,
-    selectCubes,
-    onBoxSelect,
-  } = useActions();
+  const actions = useActions();
   const { mode } = useLocalState();
+  const tool = getTool(mode);
 
   const ref = useRef<THREE.Group>(null);
   const selectionRef = useRef<THREE.Mesh>(null);
@@ -84,30 +98,6 @@ export default function PointerControls({
     (state) => state.controls as { enabled: boolean } | null
   );
 
-  const clickActions: Record<ToolMode, (event: R3FEvent) => void> = {
-    [SELECT_MODE]: (event) => {
-      const id = event.object.userData?.id as string | undefined;
-      selectCubes(id ? [id] : [], event.shiftKey);
-    },
-    [DRAW_MODE]: (event) => {
-      const pos = getPosition(event);
-      if (!pos) return;
-      addCubes([pos.toArray()]);
-    },
-    [ERASE_MODE]: (event) => {
-      const id = event.object.userData?.id as string | undefined;
-      if (event.object.name === "cube" && id) {
-        removeCubes([id]);
-      }
-    },
-    [COLOR_MODE]: (event) => {
-      const id = event.object.userData?.id as string | undefined;
-      if (event.object.name === "cube" && id) {
-        updateCubesColor([id]);
-      }
-    },
-  };
-
   const bind = useGesture(
     {
       onPointerMove: ({ event }) => {
@@ -115,34 +105,37 @@ export default function PointerControls({
         if (evt.object.type === "Object" || dragInfo.current) return;
         evt.stopPropagation();
 
-        const pos = getPosition(evt, mode === DRAW_MODE);
-        setPosition(pos ? pos.toArray() : null);
+        const hit = resolveHit(evt, tool.hoverOut);
+        actions.setPosition(hit ? hit.position : null);
       },
       onPointerOut: () => {
-        setPosition(null);
+        actions.setPosition(null);
       },
       onPointerDown: ({ event }) => {
         const evt = event as unknown as R3FEvent;
         evt.stopPropagation();
-        const pos = getPosition(evt, mode === DRAW_MODE);
-        dragInfo.current = { down: pos };
+        const hit = resolveHit(evt, tool.hoverOut);
+        dragInfo.current = { down: hit?.position ?? null };
       },
       onClick: ({ event }) => {
         const evt = event as unknown as R3FEvent;
         if (evt.object.type === "Object") return;
-        if (evt.delta > 10) return; // assume this was a camera pan
+        if (evt.delta > 10) return; // camera pan
         evt.stopPropagation();
 
-        clickActions[mode]?.(evt);
+        const hit = resolveHit(evt, tool.hoverOut);
+        if (hit) {
+          tool.onClick(actions, hit);
+        }
       },
       onDragStart: ({ event }) => {
+        if (!tool.supportsDrag) return;
         const evt = event as unknown as R3FEvent;
         if (defaultControls) {
           defaultControls.enabled = false;
         }
-        // use pointer down position, the start drag position may be off due to "filterTaps"
         const pos =
-          dragInfo.current?.down || getPosition(evt, mode === DRAW_MODE);
+          dragInfo.current?.down ?? resolveHit(evt, tool.hoverOut)?.position;
         if (!pos) return;
 
         dragInfo.current = { start: pos };
@@ -151,19 +144,18 @@ export default function PointerControls({
         }
       },
       onDrag: ({ event }) => {
+        if (!tool.supportsDrag || !dragInfo.current?.start) return;
         const evt = event as unknown as R3FEvent;
-        if (!dragInfo.current?.start) return;
         if (evt.intersections.length < 2) {
-          // not hovering on anything, first intersection is the start
-          setPosition(null);
+          actions.setPosition(null);
           return;
         }
-        const pos = getPosition(evt, mode === DRAW_MODE);
-        setPosition(pos ? pos.toArray() : null);
-        if (!pos) return;
+        const hit = resolveHit(evt, tool.hoverOut);
+        actions.setPosition(hit ? hit.position : null);
+        if (!hit) return;
 
-        const bbox = getBoundingBox(dragInfo.current.start, pos);
-        dragInfo.current.end = pos;
+        const bbox = getBoundingBox(dragInfo.current.start, hit.position);
+        dragInfo.current.end = hit.position;
         dragInfo.current.box = bbox.clone();
 
         const size = bbox.max.clone().sub(bbox.min);
@@ -179,17 +171,32 @@ export default function PointerControls({
         if (defaultControls) {
           defaultControls.enabled = true;
         }
-        if (!dragInfo.current?.box) {
+        if (
+          !tool.supportsDrag ||
+          !dragInfo.current?.start ||
+          !dragInfo.current?.end ||
+          !dragInfo.current?.box
+        ) {
           dragInfo.current = null;
+          if (selectionRef.current) {
+            selectionRef.current.visible = false;
+          }
           return;
         }
 
         if (selectionRef.current) {
           selectionRef.current.visible = false;
         }
-        onBoxSelect(dragInfo.current.box, evt.shiftKey);
+
+        tool.onDragEnd?.(actions, {
+          start: dragInfo.current.start,
+          end: dragInfo.current.end,
+          box: dragInfo.current.box,
+          shiftKey: evt.shiftKey,
+        });
+
         dragInfo.current = null;
-        setPosition(null);
+        actions.setPosition(null);
       },
     },
     { drag: { filterTaps: true } }

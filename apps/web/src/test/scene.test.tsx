@@ -37,19 +37,39 @@ describe("Cubes", () => {
     expect(Object.keys(store.sharedState.cubes).length).toEqual(1);
   });
 
-  it("cube meshes are rendered", async () => {
+  it("cube meshes are rendered as material-grouped instanced meshes", async () => {
     const state = await renderReactThreeWithProvider(<Cubes />);
     await act(async () => {
       state.store.actions.addCubes([
         [0, 0, 0],
         [1, 1, 1],
       ]);
+      state.store.actions.setMaterial("emissive");
+      state.store.actions.addCubes([[2, 2, 2]]);
     });
 
-    const cubeMeshes = state.renderer.scene.findAll(
+    const instancedMeshes = state.renderer.scene.findAll(
       (node) => node._fiber.name === "cube"
     );
-    expect(cubeMeshes.length).toEqual(2);
+    // 2 material groups: matte (2 cubes) + emissive (1 cube)
+    expect(instancedMeshes.length).toEqual(2);
+    const totalInstances = instancedMeshes.reduce(
+      (sum, node) => sum + ((node.instance as { count?: number }).count ?? 0),
+      0
+    );
+    expect(totalInstances).toEqual(3);
+  });
+
+  it("supports undo and redo via direct Yjs transactions", () => {
+    const { store } = renderWithProviders(<Scene />);
+    store.actions.addCubes([[0, 0, 0]]);
+    expect(Object.keys(store.sharedState.cubes).length).toEqual(1);
+
+    store.actions.undo();
+    expect(Object.keys(store.sharedState.cubes).length).toEqual(0);
+
+    store.actions.redo();
+    expect(Object.keys(store.sharedState.cubes).length).toEqual(1);
   });
 });
 

@@ -1,11 +1,18 @@
-import { coordKey, getPositionsFromBounds } from "./math";
+import {
+  coordKey,
+  FACE_DIRECTIONS,
+  getPositionsFromBounds,
+  getSpherePositions,
+} from "./math";
 import {
   Command,
   createDefaultSceneState,
+  Position,
   SceneState,
 } from "./schema";
 import {
   buildSpatialIndex,
+  getCubeIdsAt,
   getCubeIdsInBounds,
   hasCubeAtLayer,
   SpatialIndex,
@@ -54,7 +61,6 @@ const emptyResult = (): CommandResult => ({
 
 /**
  * Applies a typed Command to a SceneState in place.
- * Works on both plain objects and Valtio proxies bound to Yjs.
  */
 export const applyCommand = (
   state: SceneState,
@@ -84,6 +90,7 @@ export const applyCommand = (
           position: [pos[0], pos[1], pos[2]],
           color: command.color,
           layer: command.layer,
+          ...(command.material ? { material: command.material } : {}),
         };
         const key = coordKey(pos);
         const bucket = index.get(key);
@@ -129,6 +136,24 @@ export const applyCommand = (
           positions,
           color: command.color,
           layer: command.layer,
+          material: command.material,
+        },
+        options
+      );
+    }
+
+    case "fill_sphere": {
+      const positions = getSpherePositions(command.center, command.radius, {
+        hollow: command.hollow,
+      });
+      return applyCommand(
+        state,
+        {
+          type: "add_cubes",
+          positions,
+          color: command.color,
+          layer: command.layer,
+          material: command.material,
         },
         options
       );
@@ -150,7 +175,158 @@ export const applyCommand = (
         {
           type: "update_cubes",
           ids,
-          patch: { color: command.color },
+          patch: {
+            color: command.color,
+            ...(command.material ? { material: command.material } : {}),
+          },
+        },
+        options
+      );
+    }
+
+    case "flood_fill": {
+      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const startIds = getCubeIdsAt(index, command.start).filter((id) => {
+        const c = state.cubes[id];
+        if (!c || !state.layers[c.layer]?.visible) return false;
+        if (command.layer && c.layer !== command.layer) return false;
+        return true;
+      });
+      const seedId = startIds[0];
+      if (!seedId) return result;
+
+      const seedCube = state.cubes[seedId]!;
+      const targetColor = seedCube.color;
+      const targetLayer = seedCube.layer;
+      const targetMaterial = seedCube.material;
+
+      if (
+        targetColor === command.color &&
+        (command.material === undefined || targetMaterial === command.material)
+      ) {
+        return result;
+      }
+
+      const maxCount = command.maxCount ?? 2000;
+      const visited = new Set<string>([coordKey(seedCube.position)]);
+      const queue: Position[] = [seedCube.position];
+      const matchedIds: string[] = [];
+
+      while (queue.length > 0 && matchedIds.length < maxCount) {
+        const pos = queue.shift()!;
+        const idsAtPos = getCubeIdsAt(index, pos);
+        const matchId = idsAtPos.find((id) => {
+          const c = state.cubes[id];
+          return (
+            c &&
+            c.layer === targetLayer &&
+            c.color === targetColor &&
+            c.material === targetMaterial
+          );
+        });
+        if (!matchId) continue;
+
+        matchedIds.push(matchId);
+
+        for (const dir of FACE_DIRECTIONS) {
+          const next: Position = [
+            pos[0] + dir[0],
+            pos[1] + dir[1],
+            pos[2] + dir[2],
+          ];
+          const key = coordKey(next);
+          if (!visited.has(key)) {
+            visited.add(key);
+            queue.push(next);
+          }
+        }
+      }
+
+      return applyCommand(
+        state,
+        {
+          type: "update_cubes",
+          ids: matchedIds,
+          patch: {
+            color: command.color,
+            ...(command.material ? { material: command.material } : {}),
+          },
+        },
+        options
+      );
+    }
+
+    case "extrude_face": {
+      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const [dx, dy, dz] = command.direction;
+      if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) !== 1) {
+        return result;
+      }
+
+      const startId = getCubeIdsAt(index, command.start).find((id) => {
+        const c = state.cubes[id];
+        return Boolean(c && state.layers[c.layer]?.visible);
+      });
+      if (!startId) return result;
+
+      const seedCube = state.cubes[startId]!;
+      const targetColor = seedCube.color;
+      const targetLayer = seedCube.layer;
+      const targetMaterial = seedCube.material;
+
+      // Neighbor directions coplanar with the extruded face (perpendicular to direction)
+      const planeDirs = FACE_DIRECTIONS.filter(
+        ([fx, fy, fz]) => fx * dx + fy * dy + fz * dz === 0
+      );
+
+      const maxCount = command.maxCount ?? 500;
+      const visited = new Set<string>([coordKey(seedCube.position)]);
+      const queue: Position[] = [seedCube.position];
+      const extrudePositions: Position[] = [];
+
+      while (queue.length > 0 && extrudePositions.length < maxCount) {
+        const pos = queue.shift()!;
+        const hasMatch = getCubeIdsAt(index, pos).some((id) => {
+          const c = state.cubes[id];
+          return (
+            c &&
+            c.layer === targetLayer &&
+            c.color === targetColor &&
+            c.material === targetMaterial
+          );
+        });
+        if (!hasMatch) continue;
+
+        const targetPos: Position = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
+        // Only extrude exposed faces (no existing cube directly in front on same layer)
+        if (hasCubeAtLayer(index, state.cubes, targetPos, targetLayer)) {
+          continue;
+        }
+
+        extrudePositions.push(targetPos);
+
+        for (const dir of planeDirs) {
+          const next: Position = [
+            pos[0] + dir[0],
+            pos[1] + dir[1],
+            pos[2] + dir[2],
+          ];
+          const key = coordKey(next);
+          if (!visited.has(key)) {
+            visited.add(key);
+            queue.push(next);
+          }
+        }
+      }
+
+      return applyCommand(
+        state,
+        {
+          type: "add_cubes",
+          positions: extrudePositions,
+          color: targetColor,
+          layer: targetLayer,
+          material: targetMaterial,
         },
         options
       );
@@ -178,7 +354,6 @@ export const applyCommand = (
     }
 
     case "remove_layer": {
-      // Never allow removing the last remaining layer
       if (state.layerOrder.length <= 1 || !state.layers[command.id]) {
         return result;
       }

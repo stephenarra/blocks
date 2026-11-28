@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MaterialIdSchema } from "./materials";
 
 export const DEFAULT_GRID_SIZE = 21;
 export const BLOCK_SIZE = 1;
@@ -10,12 +11,18 @@ export const DRAW_MODE = "draw" as const;
 export const SELECT_MODE = "select" as const;
 export const ERASE_MODE = "erase" as const;
 export const COLOR_MODE = "color" as const;
+export const BUCKET_MODE = "bucket" as const;
+export const EXTRUDE_MODE = "extrude" as const;
+export const SPHERE_MODE = "sphere" as const;
 
 export const TOOL_MODES = [
   DRAW_MODE,
   SELECT_MODE,
   ERASE_MODE,
   COLOR_MODE,
+  BUCKET_MODE,
+  EXTRUDE_MODE,
+  SPHERE_MODE,
 ] as const;
 
 export const ToolModeSchema = z.enum(TOOL_MODES);
@@ -30,6 +37,13 @@ export const Bounds3Schema = z.object({
 });
 export type Bounds3 = z.infer<typeof Bounds3Schema>;
 
+export const SymmetryAxesSchema = z.object({
+  x: z.boolean().optional(),
+  y: z.boolean().optional(),
+  z: z.boolean().optional(),
+});
+export type SymmetryAxes = z.infer<typeof SymmetryAxesSchema>;
+
 export const LayerSchema = z.object({
   name: z.string(),
   visible: z.boolean(),
@@ -40,6 +54,7 @@ export const CubeSchema = z.object({
   position: PositionSchema,
   color: z.string(),
   layer: z.string(),
+  material: MaterialIdSchema.optional(),
 });
 export type Cube = z.infer<typeof CubeSchema>;
 export type Block = Cube;
@@ -66,6 +81,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     positions: z.array(PositionSchema),
     color: z.string(),
     layer: z.string(),
+    material: MaterialIdSchema.optional(),
   }),
   z.object({
     type: z.literal("remove_cubes"),
@@ -81,6 +97,16 @@ export const CommandSchema = z.discriminatedUnion("type", [
     bounds: Bounds3Schema,
     color: z.string(),
     layer: z.string(),
+    material: MaterialIdSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("fill_sphere"),
+    center: PositionSchema,
+    radius: z.number().min(0).max(64),
+    hollow: z.boolean().optional(),
+    color: z.string(),
+    layer: z.string(),
+    material: MaterialIdSchema.optional(),
   }),
   z.object({
     type: z.literal("erase_box"),
@@ -90,6 +116,21 @@ export const CommandSchema = z.discriminatedUnion("type", [
     type: z.literal("paint_box"),
     bounds: Bounds3Schema,
     color: z.string(),
+    material: MaterialIdSchema.optional(),
+  }),
+  z.object({
+    type: z.literal("flood_fill"),
+    start: PositionSchema,
+    color: z.string(),
+    material: MaterialIdSchema.optional(),
+    layer: z.string().optional(),
+    maxCount: z.number().int().positive().max(10000).optional(),
+  }),
+  z.object({
+    type: z.literal("extrude_face"),
+    start: PositionSchema,
+    direction: PositionSchema,
+    maxCount: z.number().int().positive().max(2000).optional(),
   }),
   z.object({
     type: z.literal("add_layer"),

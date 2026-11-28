@@ -1,10 +1,13 @@
 import { useHotkeys } from "react-hotkeys-hook";
 import { useActions } from "@/stores/editor/useStore";
 import {
+  BUCKET_MODE,
   COLOR_MODE,
   DRAW_MODE,
   ERASE_MODE,
+  EXTRUDE_MODE,
   SELECT_MODE,
+  SPHERE_MODE,
 } from "@/stores/editor/store";
 
 export default function KeyboardEvents() {
@@ -19,6 +22,9 @@ export default function KeyboardEvents() {
   useHotkeys("d", () => setMode(DRAW_MODE), { preventDefault: true });
   useHotkeys("e", () => setMode(ERASE_MODE), { preventDefault: true });
   useHotkeys("c", () => setMode(COLOR_MODE), { preventDefault: true });
+  useHotkeys("b", () => setMode(BUCKET_MODE), { preventDefault: true });
+  useHotkeys("x", () => setMode(EXTRUDE_MODE), { preventDefault: true });
+  useHotkeys("o", () => setMode(SPHERE_MODE), { preventDefault: true });
 
   return null;
 }

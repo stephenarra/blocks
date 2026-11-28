@@ -1,32 +1,39 @@
-import { proxy, subscribe } from "valtio";
+import { proxy } from "valtio";
 import * as Y from "yjs";
-import { bind } from "valtio-yjs";
 import { cloneDeep, xor, pick } from "lodash";
 import { WebsocketProvider } from "y-websocket";
 import { type Model } from "database";
 import type * as THREE from "three";
 
 import {
-  applyCommand,
+  applyCommandToYDoc,
+  BUCKET_MODE,
   buildSpatialIndex,
   COLOR_MODE,
   createDefaultSceneState,
   decodeYDoc,
   DEFAULT_COLOR,
   DEFAULT_LAYER_ID,
+  DEFAULT_MATERIAL_ID,
   DRAW_MODE,
   ERASE_MODE,
+  expandSymmetryPositions,
+  EXTRUDE_MODE,
   getCubeIdsInBounds,
+  readSceneStateFromYDoc,
   SELECT_MODE,
+  SPHERE_MODE,
   YJS_ROOT_MAP,
   type Bounds3,
   type Command,
   type CommandResult,
   type Cube,
   type Layer,
+  type MaterialId,
   type Position,
   type SharedState,
   type SpatialIndex,
+  type SymmetryAxes,
   type ToolMode,
 } from "@blocks/core";
 
@@ -37,17 +44,24 @@ export {
   SELECT_MODE,
   ERASE_MODE,
   COLOR_MODE,
+  BUCKET_MODE,
+  EXTRUDE_MODE,
+  SPHERE_MODE,
   type Position,
   type Layer,
   type Cube,
   type SharedState,
   type Command,
   type CommandResult,
+  type MaterialId,
+  type SymmetryAxes,
   type ToolMode as Mode,
 };
 
 export interface LocalState {
   color: string;
+  material: MaterialId;
+  symmetry: SymmetryAxes;
   position: Position | null;
   activeLayer: string;
   selected: string[];
@@ -65,6 +79,8 @@ export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
 
 const DEFAULT_LOCAL_STATE: LocalState = {
   color: DEFAULT_COLOR,
+  material: DEFAULT_MATERIAL_ID,
+  symmetry: { x: false, y: false, z: false },
   position: null,
   activeLayer: DEFAULT_LAYER_ID,
   selected: [],
@@ -72,6 +88,7 @@ const DEFAULT_LOCAL_STATE: LocalState = {
 };
 
 const AWARENESS_PROPS = ["color", "position", "mode"] as const;
+const LOCAL_ORIGIN = "local";
 const wsServerUrl = env.NEXT_PUBLIC_WS_SERVER || "ws://localhost:4444";
 
 export const getBaseDocument = (docStr: string) => decodeYDoc(docStr);
@@ -81,24 +98,27 @@ const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
   max: [box.max.x, box.max.y, box.max.z],
 });
 
+const hasSymmetry = (axes: SymmetryAxes) =>
+  Boolean(axes.x || axes.y || axes.z);
+
 export const createStore = (model: Model) => {
   const ydoc = getBaseDocument(model.data);
   const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc);
 
   const ymap = ydoc.getMap(YJS_ROOT_MAP);
 
-  // To give more control of undo stack, all commits are made manually
-  const undoManager = new Y.UndoManager(ymap, { captureTimeout: Infinity });
+  // Track only local transactions in the undo manager so remote edits don't pollute local undo
+  const undoManager = new Y.UndoManager(ymap, {
+    captureTimeout: Infinity,
+    trackedOrigins: new Set([LOCAL_ORIGIN]),
+  });
   const capture = () => undoManager.stopCapturing();
 
-  const sharedState = proxy<SharedState>(createDefaultSceneState());
+  const initialShared = readSceneStateFromYDoc(ydoc);
+  const sharedState = proxy<SharedState>(initialShared);
   const localState = proxy<LocalState>(cloneDeep(DEFAULT_LOCAL_STATE));
-  bind(sharedState as never, ymap);
 
-  provider.awareness.setLocalState({
-    ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
-    name: "Unknown",
-  });
+  let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.cubes);
 
   const pruneSelectedCubes = () => {
     localState.selected = localState.selected.filter((id) => {
@@ -107,17 +127,31 @@ export const createStore = (model: Model) => {
     });
   };
 
-  let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.cubes);
-  const unsubscribeCubes = subscribe(sharedState, () => {
-    spatialIndex = buildSpatialIndex(sharedState.cubes);
+  const syncFromYDoc = () => {
+    const next = readSceneStateFromYDoc(ydoc);
+    sharedState.cubes = next.cubes;
+    sharedState.layers = next.layers;
+    sharedState.layerOrder = next.layerOrder;
+    spatialIndex = buildSpatialIndex(next.cubes);
+    pruneSelectedCubes();
+  };
+
+  ymap.observeDeep(syncFromYDoc);
+
+  provider.awareness.setLocalState({
+    ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
+    name: "Unknown",
   });
 
   const actions = {
     /**
-     * Execute any serializable @blocks/core Command against the shared document.
+     * Execute any serializable @blocks/core Command atomically against the Y.Doc.
      */
     dispatch: (command: Command): CommandResult => {
-      const result = applyCommand(sharedState, command, { spatialIndex });
+      const result = applyCommandToYDoc(ydoc, command, {
+        spatialIndex,
+        origin: LOCAL_ORIGIN,
+      });
 
       if (result.changed) {
         if (
@@ -130,7 +164,6 @@ export const createStore = (model: Model) => {
         if (command.type === "reset_scene") {
           Object.assign(localState, cloneDeep(DEFAULT_LOCAL_STATE));
         } else {
-          pruneSelectedCubes();
           capture();
         }
       }
@@ -143,10 +176,14 @@ export const createStore = (model: Model) => {
     },
 
     addCubes: (positions: Position[]) => {
+      const expanded = hasSymmetry(localState.symmetry)
+        ? expandSymmetryPositions(positions, localState.symmetry)
+        : positions;
       actions.dispatch({
         type: "add_cubes",
-        positions,
+        positions: expanded,
         color: localState.color,
+        material: localState.material,
         layer: localState.activeLayer,
       });
     },
@@ -160,7 +197,39 @@ export const createStore = (model: Model) => {
     },
 
     updateCubesColor: (ids: string[]) => {
-      actions.updateCubes(ids, { color: localState.color });
+      actions.updateCubes(ids, {
+        color: localState.color,
+        material: localState.material,
+      });
+    },
+
+    floodFill: (start: Position) => {
+      actions.dispatch({
+        type: "flood_fill",
+        start,
+        color: localState.color,
+        material: localState.material,
+      });
+    },
+
+    extrudeFace: (start: Position, direction: Position) => {
+      actions.dispatch({
+        type: "extrude_face",
+        start,
+        direction,
+      });
+    },
+
+    fillSphere: (center: Position, radius: number, hollow = false) => {
+      actions.dispatch({
+        type: "fill_sphere",
+        center,
+        radius,
+        hollow,
+        color: localState.color,
+        material: localState.material,
+        layer: localState.activeLayer,
+      });
     },
 
     removeSelected: () => {
@@ -175,6 +244,17 @@ export const createStore = (model: Model) => {
       if (localState.selected.length) {
         actions.updateCubes([...localState.selected], { color });
       }
+    },
+
+    setMaterial: (material: MaterialId) => {
+      localState.material = material;
+      if (localState.selected.length) {
+        actions.updateCubes([...localState.selected], { material });
+      }
+    },
+
+    toggleSymmetry: (axis: keyof SymmetryAxes) => {
+      localState.symmetry[axis] = !localState.symmetry[axis];
     },
 
     setPosition: (position: Position | null) => {
@@ -207,6 +287,7 @@ export const createStore = (model: Model) => {
           type: "fill_box",
           bounds,
           color: localState.color,
+          material: localState.material,
           layer: localState.activeLayer,
         });
       } else if (mode === SELECT_MODE) {
@@ -221,6 +302,7 @@ export const createStore = (model: Model) => {
           type: "paint_box",
           bounds,
           color: localState.color,
+          material: localState.material,
         });
       }
     },
@@ -255,10 +337,13 @@ export const createStore = (model: Model) => {
     clientId: provider.awareness.clientID,
     actions,
     destroy: () => {
-      unsubscribeCubes();
+      ymap.unobserveDeep(syncFromYDoc);
       ydoc.destroy();
       provider.destroy();
       undoManager.destroy();
     },
   };
 };
+
+export type EditorStore = ReturnType<typeof createStore>;
+export type EditorActions = EditorStore["actions"];

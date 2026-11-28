@@ -1,24 +1,31 @@
 import { describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import {
   applyCommand,
+  applyCommandToYDoc,
   buildSpatialIndex,
   CommandSchema,
   coordKey,
   createDefaultSceneState,
   createEmptyEncodedDocument,
+  createEmptyYDoc,
   decodeSceneState,
   DEFAULT_LAYER_ID,
   encodeSceneState,
+  expandSymmetryPositions,
   getAdjacentPosition,
   getBoundingBoxFromPoints,
   getCubeIdsInBounds,
   getNextLayerId,
   getOrderedLayers,
   getPositionsFromBounds,
+  getSpherePositions,
   getVisibleCubes,
   hasCubeAtLayer,
   parseCoordKey,
+  readSceneStateFromYDoc,
   snapPosition,
+  YJS_ROOT_MAP,
 } from "../index";
 
 describe("@blocks/core math", () => {
@@ -221,5 +228,96 @@ describe("@blocks/core Yjs codec", () => {
     expect(decoded.layerOrder).toEqual(state.layerOrder);
     expect(decoded.layers).toEqual(state.layers);
     expect(decoded.cubes).toEqual(state.cubes);
+  });
+
+  it("supports symmetry, sphere, flood fill, extrude, and atomic Yjs undo/redo", () => {
+    const mirrored = expandSymmetryPositions([[2, 0, 3]], { x: true, z: true }, 21);
+    expect(mirrored).toEqual([
+      [2, 0, 3],
+      [18, 0, 3],
+      [2, 0, 17],
+      [18, 0, 17],
+    ]);
+
+    const sphere = getSpherePositions([5, 5, 5], 1);
+    expect(sphere).toHaveLength(7); // center + 6 axial neighbors
+
+    const ydoc = createEmptyYDoc();
+    const ymap = ydoc.getMap(YJS_ROOT_MAP);
+    const undoManager = new Y.UndoManager(ymap, {
+      captureTimeout: Infinity,
+      trackedOrigins: new Set(["local"]),
+    });
+
+    // Place a 2x1 red platform with emissive material
+    applyCommandToYDoc(
+      ydoc,
+      {
+        type: "add_cubes",
+        positions: [
+          [0, 0, 0],
+          [1, 0, 0],
+        ],
+        color: "#ff0000",
+        material: "emissive",
+        layer: DEFAULT_LAYER_ID,
+      },
+      { origin: "local" }
+    );
+    undoManager.stopCapturing();
+
+    // Extrude upward (+Y) -> should add 2 cubes above
+    applyCommandToYDoc(
+      ydoc,
+      {
+        type: "extrude_face",
+        start: [0, 0, 0],
+        direction: [0, 1, 0],
+      },
+      { origin: "local" }
+    );
+    undoManager.stopCapturing();
+
+    let snap = readSceneStateFromYDoc(ydoc);
+    expect(Object.keys(snap.cubes)).toHaveLength(4);
+    expect(Object.values(snap.cubes).every((c) => c.material === "emissive")).toBe(
+      true
+    );
+
+    // Flood fill all 4 connected red emissive cubes to blue glass
+    applyCommandToYDoc(
+      ydoc,
+      {
+        type: "flood_fill",
+        start: [0, 0, 0],
+        color: "#0000ff",
+        material: "glass",
+      },
+      { origin: "local" }
+    );
+    undoManager.stopCapturing();
+
+    snap = readSceneStateFromYDoc(ydoc);
+    expect(Object.values(snap.cubes).every((c) => c.color === "#0000ff")).toBe(
+      true
+    );
+    expect(Object.values(snap.cubes).every((c) => c.material === "glass")).toBe(
+      true
+    );
+
+    // Undo restores red emissive
+    undoManager.undo();
+    snap = readSceneStateFromYDoc(ydoc);
+    expect(Object.values(snap.cubes).every((c) => c.color === "#ff0000")).toBe(
+      true
+    );
+
+    // Undo again removes the extruded cubes
+    undoManager.undo();
+    snap = readSceneStateFromYDoc(ydoc);
+    expect(Object.keys(snap.cubes)).toHaveLength(2);
+
+    undoManager.destroy();
+    ydoc.destroy();
   });
 });

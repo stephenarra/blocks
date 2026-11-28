@@ -65,7 +65,6 @@
     "tailwindcss-animate": "^1.0.5",
     "three": "^0.148.0",
     "valtio": "^1.9.0",
-    "valtio-yjs": "^0.5.0",
     "y-presence": "^0.2.3",
     "y-websocket": "^1.4.5",
     "yjs": "^13.5.44",
