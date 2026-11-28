@@ -24,7 +24,7 @@
     "prebuild": "npm run db:generate",
     "predev": "npm run db:generate",
     "studio": "npm run with-env prisma studio",
-    "with-env": "dotenv -e ../../.env --"
+    "with-env": "dotenv -e ../../.env.local -e ../../.env --"
   },
   "dependencies": {
     "@prisma/client": "^4.10.1"

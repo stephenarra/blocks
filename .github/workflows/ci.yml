@@ -8,6 +8,7 @@ on:
 
 env:
   DATABASE_URL: "postgres://postgres:secret@localhost:5432"
+  DATABASE_URL_UNPOOLED: "postgres://postgres:secret@localhost:5432"
   GOOGLE_CLIENT_ID: "123"
   GOOGLE_CLIENT_SECRET: "123"
   NEXTAUTH_SECRET: "secret"

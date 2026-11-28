@@ -18,7 +18,7 @@
     "test:e2e": "playwright test",
     "test": "npm run test:unit",
     "codegen": "playwright codegen --load-storage playwright/.auth/user.json http://localhost:3000",
-    "with-env": "dotenv -e ../../.env --"
+    "with-env": "dotenv -e ../../.env.local -e ../../.env --"
   },
   "dependencies": {
     "@blocks/core": "*",
@@ -73,7 +73,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.0.0",
-    "@playwright/test": "^1.31.1",
+    "@playwright/test": "^1.52.0",
     "@react-three/test-renderer": "^8.1.2",
     "@testing-library/dom": "^9.3.4",
     "@testing-library/jest-dom": "^5.16.5",
