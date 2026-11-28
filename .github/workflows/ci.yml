@@ -73,8 +73,8 @@ jobs:
       - name: Install Playwright Browsers
         run: npx playwright install --with-deps
 
-      - name: Push Database Schema
-        run: npx turbo run db:push
+      - name: Apply Database Migrations
+        run: npx turbo run db:migrate:deploy
 
       - name: Start and Test E2E
         run: |

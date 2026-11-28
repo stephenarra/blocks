@@ -36,10 +36,10 @@ Real-time collaborative 3D voxel/block editor built as a TypeScript monorepo.
    docker compose up -d
    ```
 
-4. **Generate Prisma client & push schema**
+4. **Generate Prisma client & apply migrations**
 
    ```bash
-   npx turbo run db:push
+   npx turbo run db:migrate:deploy
    ```
 
 5. **Run dev servers**

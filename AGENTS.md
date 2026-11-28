@@ -68,4 +68,7 @@ npm run test:e2e     # Playwright e2e tests (requires Postgres, Redis, and runni
 - **Authorization**:
   - Every mutating tRPC procedure in `apps/web/src/server/api/routers/model.ts` must verify `model.authorId === ctx.session.user.id`.
   - Internal snapshot sync in `apps/web/src/pages/api/internal/models/[id]/snapshot.ts` requires `Authorization: Bearer <SYNC_API_SECRET>`.
+- **Database migrations**:
+  - Create migrations locally with `npm --workspace=database run db:migrate:dev -- --name <name>`.
+  - Production deploys on Vercel automatically run `prisma migrate deploy` during `database:build` (via `packages/database/scripts/migrate-deploy.mjs --vercel-only`), and CI verifies `npx turbo run db:migrate:deploy`.
 - **TypeScript**: Strict mode is enabled across all workspaces. Do not add `.jsx` or untyped `.js` source files.

@@ -9,10 +9,10 @@
     "dist/**"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "node scripts/migrate-deploy.mjs --vercel-only && tsup",
     "clean": "rimraf .turbo node_modules dist",
-    "db:migrate:deploy": "prisma migrate deploy",
-    "db:migrate:dev": "prisma migrate dev",
+    "db:migrate:deploy": "npm run with-env node scripts/migrate-deploy.mjs",
+    "db:migrate:dev": "npm run with-env prisma migrate dev",
     "db:push": "npm run with-env prisma db push",
     "db:seed": "tsx src/seed.ts",
     "dev": "tsup --watch",
