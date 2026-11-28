@@ -1,23 +1,47 @@
-import * as dotenv from "dotenv";
-import express from "express";
-import cors from "cors";
+import { ModelRoom, type Env } from "./model-room";
 
-import websockets from "./websockets";
-import routes from "./routes";
+export { ModelRoom };
 
-dotenv.config();
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
 
-const port = process.env.PORT || 4444;
+const worker: ExportedHandler<Env> = {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
 
-const app = express();
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: corsHeaders });
+    }
 
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use("/", routes);
+    if (url.pathname === "/health" || url.pathname === "/health/") {
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          ...corsHeaders,
+        },
+      });
+    }
 
-const server = app.listen(port);
+    const roomId = url.pathname.slice(1).split("/")[0];
+    if (!roomId) {
+      return new Response("Missing model room id", {
+        status: 400,
+        headers: corsHeaders,
+      });
+    }
 
-websockets(server);
+    const id = env.MODEL_ROOM.idFromName(roomId);
+    const stub = env.MODEL_ROOM.get(id);
 
-console.log("started server on port:", port);
+    const headers = new Headers(request.headers);
+    headers.set("X-Blocks-Room-Id", roomId);
+
+    return stub.fetch(new Request(request, { headers }));
+  },
+};
+
+export default worker;

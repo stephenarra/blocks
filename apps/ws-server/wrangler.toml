@@ -1,0 +1,20 @@
+name = "blocks-ws-server"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[dev]
+port = 4444
+
+[[durable_objects.bindings]]
+name = "MODEL_ROOM"
+class_name = "ModelRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ModelRoom"]
+
+[vars]
+# Set WEB_APP_URL to your deployed Vercel URL (e.g. "https://blocks.vercel.app")
+# and set SYNC_API_SECRET via `wrangler secret put SYNC_API_SECRET`.
+WEB_APP_URL = "http://localhost:3000"

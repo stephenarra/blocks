@@ -4,10 +4,11 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   resolve: {
     alias: {
-      yjs: fileURLToPath(
-        new URL("../../node_modules/yjs/dist/yjs.cjs", import.meta.url)
+      "@blocks/core": fileURLToPath(
+        new URL("../../packages/core/src/index.ts", import.meta.url)
       ),
     },
+    dedupe: ["yjs"],
   },
   test: {
     environment: "node",

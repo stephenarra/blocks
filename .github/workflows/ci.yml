@@ -8,12 +8,12 @@ on:
 
 env:
   DATABASE_URL: "postgres://postgres:secret@localhost:5432"
-  REDIS_URL: "redis://127.0.0.1:6379/0"
   GOOGLE_CLIENT_ID: "123"
   GOOGLE_CLIENT_SECRET: "123"
   NEXTAUTH_SECRET: "secret"
   NEXTAUTH_URL: "http://localhost:3000"
   NEXT_PUBLIC_WS_SERVER: "ws://localhost:4444"
+  SYNC_API_SECRET: "ci-sync-secret"
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
   PLAYWRIGHT_BROWSERS_PATH: 0
 

@@ -1,0 +1,329 @@
+import * as Y from "yjs";
+import * as syncProtocol from "y-protocols/sync";
+import * as awarenessProtocol from "y-protocols/awareness";
+import * as encoding from "lib0/encoding";
+import * as decoding from "lib0/decoding";
+import { fromUint8Array, toUint8Array } from "js-base64";
+
+export interface Env {
+  MODEL_ROOM: DurableObjectNamespace;
+  WEB_APP_URL?: string;
+  SYNC_API_SECRET?: string;
+}
+
+const MESSAGE_SYNC = 0;
+const MESSAGE_AWARENESS = 1;
+const FLUSH_DEBOUNCE_MS = 5000;
+
+interface SocketAttachment {
+  roomId: string;
+  clientIds: number[];
+}
+
+interface SqlStorageLike {
+  exec: (query: string, ...bindings: unknown[]) => { toArray: () => Record<string, unknown>[] };
+}
+
+/**
+ * Durable Object hosting a single collaborative Blocks model room.
+ *
+ * - Speaks standard y-websocket binary framing (compatible with `y-websocket` WebsocketProvider).
+ * - Persists Y.Doc state immediately into SQLite-backed DO storage (available on Cloudflare Free plan).
+ * - Uses WebSocket Hibernation API so idle rooms cost $0.
+ * - Debounces snapshot flushes back to `apps/web` (Postgres/Neon) via DO alarms and on last disconnect.
+ */
+export class ModelRoom {
+  private readonly ctx: DurableObjectState;
+  private readonly env: Env;
+  private readonly doc: Y.Doc;
+  private readonly awareness: awarenessProtocol.Awareness;
+  private roomId: string | null = null;
+  private loaded = false;
+  private dirty = false;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.doc = new Y.Doc();
+    this.awareness = new awarenessProtocol.Awareness(this.doc);
+    this.awareness.setLocalState(null);
+
+    this.initSchema();
+
+    this.doc.on("update", (update: Uint8Array, origin: unknown) => {
+      if (origin === "hydrate") return;
+
+      this.saveToSqlite();
+      this.dirty = true;
+      void this.scheduleFlush();
+
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, MESSAGE_SYNC);
+      syncProtocol.writeUpdate(encoder, update);
+      this.broadcast(encoding.toUint8Array(encoder), origin as WebSocket | null);
+    });
+
+    this.awareness.on(
+      "update",
+      (
+        {
+          added,
+          updated,
+          removed,
+        }: { added: number[]; updated: number[]; removed: number[] },
+        origin: unknown
+      ) => {
+        const changedClients = added.concat(updated, removed);
+        if (origin && typeof origin === "object" && "deserializeAttachment" in origin) {
+          const ws = origin as WebSocket;
+          const attachment = this.getAttachment(ws);
+          const idSet = new Set(attachment.clientIds);
+          for (const id of added) idSet.add(id);
+          for (const id of removed) idSet.delete(id);
+          ws.serializeAttachment({
+            ...attachment,
+            clientIds: Array.from(idSet),
+          } satisfies SocketAttachment);
+        }
+
+        const encoder = encoding.createEncoder();
+        encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
+        encoding.writeVarUint8Array(
+          encoder,
+          awarenessProtocol.encodeAwarenessUpdate(this.awareness, changedClients)
+        );
+        this.broadcast(encoding.toUint8Array(encoder), null);
+      }
+    );
+  }
+
+  private get sql(): SqlStorageLike {
+    return (this.ctx.storage as unknown as { sql: SqlStorageLike }).sql;
+  }
+
+  private initSchema() {
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS yjs_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        data BLOB NOT NULL
+      )`
+    );
+  }
+
+  private getAttachment(ws: WebSocket): SocketAttachment {
+    const raw = ws.deserializeAttachment() as SocketAttachment | null;
+    return raw ?? { roomId: this.roomId ?? "default", clientIds: [] };
+  }
+
+  private saveToSqlite() {
+    const state = Y.encodeStateAsUpdate(this.doc);
+    this.sql.exec(
+      `INSERT INTO yjs_state (id, data) VALUES (1, ?)
+       ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
+      state
+    );
+  }
+
+  private async ensureLoaded(roomId: string): Promise<void> {
+    this.roomId = roomId;
+    if (this.loaded) return;
+
+    const rows = this.sql.exec(`SELECT data FROM yjs_state WHERE id = 1`).toArray();
+    const row = rows[0];
+    if (row?.data) {
+      const bytes =
+        row.data instanceof Uint8Array
+          ? row.data
+          : new Uint8Array(row.data as ArrayBuffer);
+      if (bytes.byteLength > 0) {
+        Y.applyUpdate(this.doc, bytes, "hydrate");
+      }
+      this.loaded = true;
+      return;
+    }
+
+    // Cold room: hydrate initial snapshot from apps/web (Postgres) if configured
+    if (this.env.WEB_APP_URL && this.env.SYNC_API_SECRET) {
+      try {
+        const res = await fetch(
+          `${this.env.WEB_APP_URL.replace(/\/$/, "")}/api/internal/models/${encodeURIComponent(roomId)}/snapshot`,
+          {
+            headers: {
+              Authorization: `Bearer ${this.env.SYNC_API_SECRET}`,
+            },
+          }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { data?: string };
+          if (json.data) {
+            Y.applyUpdate(this.doc, toUint8Array(json.data), "hydrate");
+            this.saveToSqlite();
+          }
+        }
+      } catch (err) {
+        console.error(`Failed to hydrate room "${roomId}" from web app:`, err);
+      }
+    }
+
+    this.loaded = true;
+  }
+
+  private async scheduleFlush(): Promise<void> {
+    const existing = await this.ctx.storage.getAlarm();
+    if (existing === null) {
+      await this.ctx.storage.setAlarm(Date.now() + FLUSH_DEBOUNCE_MS);
+    }
+  }
+
+  private async flushToWebApp(): Promise<void> {
+    if (!this.dirty || !this.roomId) return;
+    if (!this.env.WEB_APP_URL || !this.env.SYNC_API_SECRET) {
+      this.dirty = false;
+      return;
+    }
+
+    const base64 = fromUint8Array(Y.encodeStateAsUpdate(this.doc));
+    try {
+      const res = await fetch(
+        `${this.env.WEB_APP_URL.replace(/\/$/, "")}/api/internal/models/${encodeURIComponent(this.roomId)}/snapshot`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.env.SYNC_API_SECRET}`,
+          },
+          body: JSON.stringify({ data: base64 }),
+        }
+      );
+      if (res.ok) {
+        this.dirty = false;
+      } else {
+        console.error(
+          `Snapshot flush for "${this.roomId}" failed with HTTP ${res.status}`
+        );
+      }
+    } catch (err) {
+      console.error(`Snapshot flush for "${this.roomId}" errored:`, err);
+    }
+  }
+
+  private broadcast(message: Uint8Array, exclude: WebSocket | null) {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      try {
+        ws.send(message);
+      } catch {
+        // Ignore broken sockets; webSocketClose/webSocketError will clean up
+      }
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const upgradeHeader = request.headers.get("Upgrade");
+    if (upgradeHeader?.toLowerCase() !== "websocket") {
+      return new Response("Expected WebSocket upgrade", { status: 426 });
+    }
+
+    const url = new URL(request.url);
+    const roomId =
+      request.headers.get("X-Blocks-Room-Id") ||
+      url.pathname.slice(1).split("/")[0] ||
+      "default";
+
+    await this.ensureLoaded(roomId);
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({
+      roomId,
+      clientIds: [],
+    } satisfies SocketAttachment);
+
+    // Send Yjs Sync Step 1
+    const syncEncoder = encoding.createEncoder();
+    encoding.writeVarUint(syncEncoder, MESSAGE_SYNC);
+    syncProtocol.writeSyncStep1(syncEncoder, this.doc);
+    server.send(encoding.toUint8Array(syncEncoder));
+
+    // Send existing awareness states
+    const awarenessStates = this.awareness.getStates();
+    if (awarenessStates.size > 0) {
+      const awarenessEncoder = encoding.createEncoder();
+      encoding.writeVarUint(awarenessEncoder, MESSAGE_AWARENESS);
+      encoding.writeVarUint8Array(
+        awarenessEncoder,
+        awarenessProtocol.encodeAwarenessUpdate(
+          this.awareness,
+          Array.from(awarenessStates.keys())
+        )
+      );
+      server.send(encoding.toUint8Array(awarenessEncoder));
+    }
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const attachment = this.getAttachment(ws);
+    await this.ensureLoaded(attachment.roomId);
+
+    if (typeof message === "string") return;
+
+    const data = new Uint8Array(message);
+    const encoder = encoding.createEncoder();
+    const decoder = decoding.createDecoder(data);
+    const messageType = decoding.readVarUint(decoder);
+
+    switch (messageType) {
+      case MESSAGE_SYNC: {
+        encoding.writeVarUint(encoder, MESSAGE_SYNC);
+        syncProtocol.readSyncMessage(decoder, encoder, this.doc, ws);
+        if (encoding.length(encoder) > 1) {
+          ws.send(encoding.toUint8Array(encoder));
+        }
+        break;
+      }
+      case MESSAGE_AWARENESS: {
+        awarenessProtocol.applyAwarenessUpdate(
+          this.awareness,
+          decoding.readVarUint8Array(decoder),
+          ws
+        );
+        break;
+      }
+    }
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.cleanupSocket(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.cleanupSocket(ws);
+  }
+
+  private async cleanupSocket(ws: WebSocket): Promise<void> {
+    const attachment = this.getAttachment(ws);
+    if (attachment.clientIds.length > 0) {
+      awarenessProtocol.removeAwarenessStates(
+        this.awareness,
+        attachment.clientIds,
+        null
+      );
+    }
+
+    if (this.ctx.getWebSockets().length <= 1) {
+      await this.ensureLoaded(attachment.roomId);
+      await this.flushToWebApp();
+    }
+  }
+
+  async alarm(): Promise<void> {
+    if (this.roomId) {
+      await this.ensureLoaded(this.roomId);
+    }
+    await this.flushToWebApp();
+  }
+}

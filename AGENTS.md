@@ -13,12 +13,12 @@ blocks/
 │   └── eslint-config-custom/ # Shared ESLint config
 ├── apps/
 │   ├── web/                  # Next.js 13 (Pages Router), React Three Fiber, Valtio+Yjs store, tRPC, NextAuth
-│   └── ws-server/            # Express + ws Yjs sync server (Redis active sessions + Postgres persistence)
+│   └── ws-server/            # Cloudflare Worker + SQLite Durable Objects (ModelRoom) Yjs sync server
 ```
 
 ### Dependency Boundaries
-- `packages/core` MUST remain **zero-UI and runtime-agnostic** (no React, Three.js, DOM, Next.js, Express, or Prisma imports).
-- `apps/web` and `apps/ws-server` both import `@blocks/core` and `database`.
+- `packages/core` MUST remain **zero-UI and runtime-agnostic** (no React, Three.js, DOM, Next.js, or Prisma imports).
+- `apps/web` imports `@blocks/core` and `database`; `apps/ws-server` runs on Cloudflare Workers (importing `@blocks/core` and syncing snapshots to `apps/web`'s `/api/internal/models/[id]/snapshot` endpoint).
 - Never duplicate Yjs document structure, voxel math, or layer invariants in apps — put them in `packages/core`.
 
 ## Core Primitives (`@blocks/core`)
@@ -67,5 +67,5 @@ npm run test:e2e     # Playwright e2e tests (requires Postgres, Redis, and runni
   - Build it on `decodeSceneState` / `encodeSceneState` in `packages/core` (or a new `packages/*` package depending on `@blocks/core`).
 - **Authorization**:
   - Every mutating tRPC procedure in `apps/web/src/server/api/routers/model.ts` must verify `model.authorId === ctx.session.user.id`.
-  - WebSocket upgrade authorization plugs into `authorizeUpgrade` in `apps/ws-server/src/websockets/index.ts`.
+  - Internal snapshot sync in `apps/web/src/pages/api/internal/models/[id]/snapshot.ts` requires `Authorization: Bearer <SYNC_API_SECRET>`.
 - **TypeScript**: Strict mode is enabled across all workspaces. Do not add `.jsx` or untyped `.js` source files.
