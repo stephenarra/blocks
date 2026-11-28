@@ -27,9 +27,5 @@
   "engines": {
     "node": ">=20.0.0"
   },
-  "packageManager": "npm@10.9.9",
-  "dependencies": {
-    "@neon/config": "^1.14.8",
-    "@neon/env": "^2.1.11"
-  }
+  "packageManager": "npm@10.9.9"
 }
