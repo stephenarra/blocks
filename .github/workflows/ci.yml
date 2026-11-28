@@ -77,9 +77,15 @@ jobs:
         run: npx turbo run db:push
 
       - name: Start and Test E2E
-        run: npm run start &
-          sleep 5 &&
-          curl http://localhost:3000 -I &&
+        run: |
+          npm --workspace=web run start &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:3000 -I >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -f http://localhost:3000 -I
           npm run test:e2e
 
       - uses: actions/upload-artifact@v4
