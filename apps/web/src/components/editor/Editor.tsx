@@ -15,7 +15,7 @@ import Layers from "@/components/layout/Layers";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
 import Link from "next/link";
-import { useStore } from "@/stores/editor/useStore";
+import { useConnectionStatus, useStore } from "@/stores/editor/useStore";
 import { api } from "@/utils/api";
 
 import { EditModal } from "./EditModal";
@@ -25,6 +25,7 @@ const Editor = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const { id, flush } = useStore();
+  const connectionStatus = useConnectionStatus();
   const utils = api.useContext();
 
   const { data: model } = api.model.get.useQuery({ id });
@@ -61,6 +62,28 @@ const Editor = () => {
             >
               <div>{model.name}</div>
               <ChevronDown className="ml-1 h-4 w-4 text-gray-500" />
+            </div>
+            <div
+              data-testid="connection-status"
+              className="ml-3 flex items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600"
+              title={`Sync server: ${connectionStatus}`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  connectionStatus === "connected"
+                    ? "bg-emerald-500"
+                    : connectionStatus === "connecting"
+                    ? "animate-pulse bg-amber-400"
+                    : "bg-red-500"
+                }`}
+              />
+              <span>
+                {connectionStatus === "connected"
+                  ? "Connected"
+                  : connectionStatus === "connecting"
+                  ? "Connecting"
+                  : "Offline"}
+              </span>
             </div>
           </div>
           <div className="flex items-center gap-2">

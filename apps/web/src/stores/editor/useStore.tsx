@@ -61,6 +61,46 @@ export const useSelf = () => {
   return yPresence.useSelf(provider.awareness);
 };
 
+export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+
+export const useConnectionStatus = (): ConnectionStatus => {
+  const { provider } = useStore();
+  const [status, setStatus] = useState<ConnectionStatus>(() =>
+    provider.wsconnected ? "connected" : "connecting"
+  );
+
+  useEffect(() => {
+    if (typeof provider.on !== "function") return;
+    const handleStatus = (event: { status: ConnectionStatus }) => {
+      setStatus(event.status);
+    };
+    const handleClose = (event: CloseEvent | null) => {
+      if (event && event.code !== 1000) {
+        console.warn(
+          `[blocks] WebSocket closed (code=${event.code}, reason=${
+            event.reason || "none"
+          })`
+        );
+      }
+    };
+    const handleError = (event: Event) => {
+      console.warn("[blocks] WebSocket connection error:", event);
+    };
+    provider.on("status", handleStatus);
+    provider.on("connection-close", handleClose);
+    provider.on("connection-error", handleError);
+    return () => {
+      if (typeof provider.off === "function") {
+        provider.off("status", handleStatus);
+        provider.off("connection-close", handleClose);
+        provider.off("connection-error", handleError);
+      }
+    };
+  }, [provider]);
+
+  return status;
+};
+
 export const useActions = () => {
   const { actions } = useStore();
   return actions;

@@ -37,10 +37,7 @@ const worker: ExportedHandler<Env> = {
     const id = env.MODEL_ROOM.idFromName(roomId);
     const stub = env.MODEL_ROOM.get(id);
 
-    const headers = new Headers(request.headers);
-    headers.set("X-Blocks-Room-Id", roomId);
-
-    return stub.fetch(new Request(request, { headers }));
+    return stub.fetch(request);
   },
 };
 
