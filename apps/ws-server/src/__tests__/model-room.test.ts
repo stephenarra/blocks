@@ -234,4 +234,81 @@ describe("ModelRoom Durable Object", () => {
     expect(decoded.cubes["cube-hib"]?.color).toBe("#00ff00");
     expect(mock.getStoredMeta().dirty).toBe(false);
   });
+
+  it("re-flushes when a new edit arrives while a snapshot PUT is in flight", async () => {
+    const initialBase64 = createEmptyEncodedDocument();
+    let resolveFirstPut!: (res: Response) => void;
+    const firstPutPromise = new Promise<Response>((resolve) => {
+      resolveFirstPut = resolve;
+    });
+
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: initialBase64 }), { status: 200 })
+      )
+      .mockReturnValueOnce(firstPutPromise)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const mock = createMockDurableObjectState();
+    const env: Env = {
+      MODEL_ROOM: {} as DurableObjectNamespace,
+      WEB_APP_URL: "https://blocks.example.com",
+      SYNC_API_SECRET: "secret-123",
+    };
+
+    const room = new ModelRoom(mock.ctx, env);
+    const ws = new FakeSocket();
+    ws.serializeAttachment({ roomId: "model-race", clientIds: [] });
+    mock.sockets.push(ws);
+
+    const sendCube = async (clientDoc: Y.Doc, id: string, color: string) => {
+      const root = clientDoc.getMap("cubes");
+      const cubes = root.get("cubes") as Y.Map<unknown>;
+      const cube = new Y.Map();
+      cube.set("color", color);
+      cube.set("layer", "layer_1");
+      const pos = new Y.Array<number>();
+      pos.insert(0, [1, 0, 0]);
+      cube.set("position", pos);
+      cubes.set(id, cube);
+
+      const enc = encoding.createEncoder();
+      encoding.writeVarUint(enc, 0);
+      syncProtocol.writeUpdate(enc, Y.encodeStateAsUpdate(clientDoc));
+      const msg = encoding.toUint8Array(enc);
+      await room.webSocketMessage(
+        ws as unknown as WebSocket,
+        msg.buffer.slice(
+          msg.byteOffset,
+          msg.byteOffset + msg.byteLength
+        ) as ArrayBuffer
+      );
+    };
+
+    const clientDoc = decodeYDoc(initialBase64);
+    await sendCube(clientDoc, "cube-a", "#111111");
+
+    // Start alarm flush (first PUT is now in flight)
+    const alarmPromise = room.alarm();
+    await Promise.resolve();
+
+    // Second edit arrives while first PUT is still in flight
+    await sendCube(clientDoc, "cube-b", "#222222");
+
+    // Complete first PUT; flushLoop should detect version changed and send a second PUT
+    resolveFirstPut(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await alarmPromise;
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const finalPut = fetchMock.mock.calls[2]!;
+    const body = JSON.parse(finalPut[1].body as string) as { data: string };
+    const decoded = decodeSceneState(body.data);
+    expect(decoded.cubes["cube-a"]?.color).toBe("#111111");
+    expect(decoded.cubes["cube-b"]?.color).toBe("#222222");
+    expect(mock.getStoredMeta().dirty).toBe(false);
+  });
 });

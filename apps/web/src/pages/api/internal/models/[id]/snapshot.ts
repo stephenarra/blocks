@@ -4,6 +4,14 @@ import { z } from "zod";
 import { decodeSceneState } from "@blocks/core";
 import { prisma } from "database";
 
+export const config = {
+  api: {
+    bodyParser: {
+      sizeLimit: "10mb",
+    },
+  },
+};
+
 const putBodySchema = z.object({
   data: z.string().min(1),
 });

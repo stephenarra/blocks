@@ -47,6 +47,8 @@ export class ModelRoom {
   private roomId: string | null = null;
   private loaded = false;
   private dirty = false;
+  private version = 0;
+  private flushPromise: Promise<boolean> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -60,6 +62,7 @@ export class ModelRoom {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === "hydrate") return;
 
+      this.version += 1;
       this.saveToSqlite(true);
       this.dirty = true;
       if (typeof this.ctx.waitUntil === "function") {
@@ -231,6 +234,22 @@ export class ModelRoom {
   }
 
   private async flushToWebApp(): Promise<boolean> {
+    if (this.flushPromise) {
+      await this.flushPromise;
+    }
+
+    const run = this.flushLoop();
+    this.flushPromise = run;
+    try {
+      return await run;
+    } finally {
+      if (this.flushPromise === run) {
+        this.flushPromise = null;
+      }
+    }
+  }
+
+  private async flushLoop(): Promise<boolean> {
     const meta = this.readMeta();
     if (!this.roomId && meta.roomId) {
       this.roomId = meta.roomId;
@@ -246,33 +265,41 @@ export class ModelRoom {
       return true;
     }
 
-    const base64 = fromUint8Array(Y.encodeStateAsUpdate(this.doc));
-    try {
-      const res = await fetch(
-        `${this.env.WEB_APP_URL.replace(/\/$/, "")}/api/internal/models/${encodeURIComponent(this.roomId)}/snapshot`,
-        {
-          method: "PUT",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${this.env.SYNC_API_SECRET}`,
-          },
-          body: JSON.stringify({ data: base64 }),
+    // Re-flush if new edits arrive while a PUT is in flight (capped to avoid infinite loops)
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const flushVersion = this.version;
+      const base64 = fromUint8Array(Y.encodeStateAsUpdate(this.doc));
+      try {
+        const res = await fetch(
+          `${this.env.WEB_APP_URL.replace(/\/$/, "")}/api/internal/models/${encodeURIComponent(this.roomId)}/snapshot`,
+          {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${this.env.SYNC_API_SECRET}`,
+            },
+            body: JSON.stringify({ data: base64 }),
+          }
+        );
+        if (!res.ok) {
+          console.error(
+            `Snapshot flush for "${this.roomId}" failed with HTTP ${res.status}`
+          );
+          return false;
         }
-      );
-      if (res.ok) {
+      } catch (err) {
+        console.error(`Snapshot flush for "${this.roomId}" errored:`, err);
+        return false;
+      }
+
+      if (this.version === flushVersion) {
         this.dirty = false;
         this.writeMeta(this.roomId, false);
         return true;
-      } else {
-        console.error(
-          `Snapshot flush for "${this.roomId}" failed with HTTP ${res.status}`
-        );
-        return false;
       }
-    } catch (err) {
-      console.error(`Snapshot flush for "${this.roomId}" errored:`, err);
-      return false;
     }
+
+    return true;
   }
 
   private broadcast(message: Uint8Array, exclude: WebSocket | null) {
