@@ -43,7 +43,7 @@ All scene data and mutations flow through `packages/core`:
 Always run the hermetic check suite before finishing a change (requires no Docker, Postgres, or Redis):
 
 ```bash
-npm run check        # Runs typecheck + lint + test:unit across all workspaces via Turborepo
+SKIP_ENV_VALIDATION=1 npm run check  # Runs typecheck + lint + test:unit across all workspaces via Turborepo
 ```
 
 Individual commands:
@@ -53,8 +53,32 @@ npm run typecheck    # TypeScript check across all workspaces
 npm run lint         # ESLint across all workspaces
 npm run test:unit    # Hermetic Vitest unit tests (core, web frontend/server, ws-server)
 npm run build        # Full production build (requires .env or SKIP_ENV_VALIDATION=1 for web)
-npm run test:e2e     # Playwright e2e tests (requires Postgres, Redis, and running web/ws servers)
+npm run test:e2e     # Playwright e2e tests (requires Postgres and running web/ws servers)
+npm run test:smoke   # Playwright sync & save smoke test (apps/web/playwright/sync-save.spec.ts)
+npm run doctor       # One-command stack diagnostic (local by default; pass -- --prod [--model <id>])
 ```
+
+## Debugging & Diagnosis Playbook
+
+- **Full-stack health & sync check**:
+  ```bash
+  npm run doctor                              # Check local web + ws-server + live 2-client Yjs sync
+  npm run doctor -- --prod                    # Check Vercel prod + Cloudflare Worker + live 2-client sync
+  npm run doctor -- --prod --model <modelId>  # Compare Postgres vs Durable Object state for one model
+  ```
+- **Diagnostic HTTP endpoints**:
+  - `GET /api/health` (`apps/web`): verifies Postgres connectivity (`SELECT 1`), active DB env source/host, `NEXT_PUBLIC_WS_SERVER` host, and `SYNC_API_SECRET` presence.
+  - `GET /<roomId>/status` (`apps/ws-server`): returns `{ roomId, connectedSockets, dirty, hasData, byteLength, lastFlushStatus, lastFlushAt }` from the `ModelRoom` Durable Object.
+  - `POST /<roomId>/flush` (`apps/ws-server`): forces an immediate snapshot flush from the `ModelRoom` Durable Object to Postgres.
+- **Inspecting Vercel & Cloudflare logs**:
+  - Build logs: `npx vercel inspect <deployment-url-or-id> --logs`
+  - Runtime logs: `npx vercel logs --deployment block-art.vercel.app --since 30m`
+  - Env vars: `npx vercel env ls` (note: Neon Vercel integration exposes `DB_DATABASE_URL` / `DB_DATABASE_URL_UNPOOLED`, which take precedence over `DATABASE_URL`).
+  - Worker live tail: `cd apps/ws-server && npx wrangler tail --format pretty`
+  - Worker deploy: `cd apps/ws-server && npx wrangler deploy`
+- **Known gotchas**:
+  - `ModelRoom` uses Cloudflare's WebSocket Hibernation API — any state that must survive between edits, `alarm()`, and `webSocketClose()` (such as `room_id` and `dirty`) must live in DO SQLite (`room_meta`), never solely in memory.
+  - `y-websocket` logs a harmless `[Violation] Permissions policy violation: unload is not allowed in this document.` in Chrome, and an open WebSocket shows `101` / `(pending)` in DevTools Network tab.
 
 ## Conventions & Extension Points
 

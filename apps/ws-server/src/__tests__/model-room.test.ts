@@ -310,5 +310,23 @@ describe("ModelRoom Durable Object", () => {
     expect(decoded.cubes["cube-a"]?.color).toBe("#111111");
     expect(decoded.cubes["cube-b"]?.color).toBe("#222222");
     expect(mock.getStoredMeta().dirty).toBe(false);
+
+    // Verify GET /<roomId>/status reports clean diagnostic state
+    const statusRes = await room.fetch(
+      new Request("https://ws.example.com/model-race/status", {
+        method: "GET",
+      })
+    );
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as {
+      roomId: string;
+      dirty: boolean;
+      hasData: boolean;
+      lastFlushStatus: number;
+    };
+    expect(statusBody.roomId).toBe("model-race");
+    expect(statusBody.dirty).toBe(false);
+    expect(statusBody.hasData).toBe(true);
+    expect(statusBody.lastFlushStatus).toBe(200);
   });
 });

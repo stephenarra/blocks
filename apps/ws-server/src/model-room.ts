@@ -49,6 +49,8 @@ export class ModelRoom {
   private dirty = false;
   private version = 0;
   private flushPromise: Promise<boolean> | null = null;
+  private lastFlushStatus: number | null = null;
+  private lastFlushAt: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     this.ctx = ctx;
@@ -281,6 +283,8 @@ export class ModelRoom {
             body: JSON.stringify({ data: base64 }),
           }
         );
+        this.lastFlushStatus = res.status;
+        this.lastFlushAt = new Date().toISOString();
         if (!res.ok) {
           console.error(
             `Snapshot flush for "${this.roomId}" failed with HTTP ${res.status}`
@@ -288,6 +292,8 @@ export class ModelRoom {
           return false;
         }
       } catch (err) {
+        this.lastFlushStatus = 0;
+        this.lastFlushAt = new Date().toISOString();
         console.error(`Snapshot flush for "${this.roomId}" errored:`, err);
         return false;
       }
@@ -318,6 +324,29 @@ export class ModelRoom {
     const segments = url.pathname.slice(1).split("/").filter(Boolean);
     const roomId =
       request.headers.get("X-Blocks-Room-Id") || segments[0] || "default";
+
+    if (request.method === "GET" && segments[1] === "status") {
+      await this.ensureLoaded(roomId);
+      const stateBytes = Y.encodeStateAsUpdate(this.doc);
+      return new Response(
+        JSON.stringify({
+          roomId: this.roomId,
+          connectedSockets: this.ctx.getWebSockets().length,
+          dirty: this.dirty,
+          hasData: stateBytes.byteLength > 2,
+          byteLength: stateBytes.byteLength,
+          lastFlushStatus: this.lastFlushStatus,
+          lastFlushAt: this.lastFlushAt,
+        }),
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            ...corsHeaders,
+          },
+        }
+      );
+    }
 
     if (request.method === "POST" && segments[1] === "flush") {
       await this.ensureLoaded(roomId);
