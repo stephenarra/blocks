@@ -16,3 +16,6 @@ new_sqlite_classes = ["ModelRoom"]
 
 [vars]
 WEB_APP_URL = "https://block-art.vercel.app"
+
+[observability]
+enabled = true

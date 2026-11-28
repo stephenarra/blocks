@@ -287,10 +287,13 @@ export class ModelRoom {
         this.lastFlushAt = new Date().toISOString();
         if (!res.ok) {
           console.error(
-            `Snapshot flush for "${this.roomId}" failed with HTTP ${res.status}`
+            `[ModelRoom] Snapshot flush for "${this.roomId}" failed with HTTP ${res.status} (${base64.length}B)`
           );
           return false;
         }
+        console.log(
+          `[ModelRoom] Snapshot flushed for "${this.roomId}" (${base64.length}B)`
+        );
       } catch (err) {
         this.lastFlushStatus = 0;
         this.lastFlushAt = new Date().toISOString();

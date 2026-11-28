@@ -88,6 +88,9 @@ export default async function handler(
         where: { id },
         data: { data: parsed.data.data },
       });
+      console.log(
+        `[snapshot] Saved model ${id} (${parsed.data.data.length}B)`
+      );
     }
 
     return res.status(200).json({ ok: true });
