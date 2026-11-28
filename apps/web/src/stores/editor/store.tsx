@@ -91,6 +91,17 @@ const AWARENESS_PROPS = ["color", "position", "mode"] as const;
 const LOCAL_ORIGIN = "local";
 const wsServerUrl = env.NEXT_PUBLIC_WS_SERVER || "ws://localhost:4444";
 
+const getHttpServerUrl = (rawWsUrl: string): string | null => {
+  try {
+    const parsed = new URL(rawWsUrl);
+    const protocol = parsed.protocol === "wss:" ? "https:" : "http:";
+    return `${protocol}//${parsed.host}`;
+  } catch {
+    return null;
+  }
+};
+const httpServerUrl = getHttpServerUrl(wsServerUrl);
+
 export const getBaseDocument = (docStr: string) => decodeYDoc(docStr);
 
 const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
@@ -137,6 +148,34 @@ export const createStore = (model: Model) => {
   };
 
   ymap.observeDeep(syncFromYDoc);
+
+  const handleProviderSync = (isSynced: boolean) => {
+    if (isSynced) {
+      syncFromYDoc();
+    }
+  };
+  if (typeof provider.on === "function") {
+    provider.on("sync", handleProviderSync);
+  }
+
+  const flush = async () => {
+    if (!httpServerUrl || typeof fetch !== "function") return;
+    try {
+      await fetch(`${httpServerUrl}/${encodeURIComponent(model.id)}/flush`, {
+        method: "POST",
+        keepalive: true,
+      });
+    } catch {
+      // Best-effort flush; the Durable Object alarm will also persist to Postgres
+    }
+  };
+
+  const handlePageHide = () => {
+    void flush();
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", handlePageHide);
+  }
 
   provider.awareness.setLocalState({
     ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
@@ -336,11 +375,19 @@ export const createStore = (model: Model) => {
     undoManager,
     clientId: provider.awareness.clientID,
     actions,
+    flush,
     destroy: () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pagehide", handlePageHide);
+      }
+      if (typeof provider.off === "function") {
+        provider.off("sync", handleProviderSync);
+      }
       ymap.unobserveDeep(syncFromYDoc);
-      ydoc.destroy();
       provider.destroy();
       undoManager.destroy();
+      ydoc.destroy();
+      void flush();
     },
   };
 };

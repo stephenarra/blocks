@@ -27,6 +27,8 @@ class FakeSocket {
 
 const createMockDurableObjectState = () => {
   let storedData: Uint8Array | null = null;
+  let storedRoomId: string | null = null;
+  let storedDirty = 0;
   let alarmAt: number | null = null;
   const sockets: FakeSocket[] = [];
 
@@ -43,6 +45,21 @@ const createMockDurableObjectState = () => {
               toArray: () => (storedData ? [{ data: storedData }] : []),
             };
           }
+          if (query.includes("INSERT INTO room_meta")) {
+            if (bindings[0] !== null && bindings[0] !== undefined) {
+              storedRoomId = bindings[0] as string;
+            }
+            storedDirty = Number(bindings[1] ?? 0);
+            return { toArray: () => [] };
+          }
+          if (query.includes("SELECT room_id, dirty FROM room_meta")) {
+            return {
+              toArray: () =>
+                storedRoomId !== null || storedDirty !== 0
+                  ? [{ room_id: storedRoomId, dirty: storedDirty }]
+                  : [],
+            };
+          }
           return { toArray: () => [] };
         },
       },
@@ -55,12 +72,16 @@ const createMockDurableObjectState = () => {
       sockets.push(ws);
     },
     getWebSockets: () => sockets,
+    waitUntil: (promise: Promise<unknown>) => {
+      void promise;
+    },
   };
 
   return {
     ctx: ctx as unknown as DurableObjectState,
     sockets,
     getStoredData: () => storedData,
+    getStoredMeta: () => ({ roomId: storedRoomId, dirty: Boolean(storedDirty) }),
     getAlarmAt: () => alarmAt,
   };
 };
@@ -143,5 +164,74 @@ describe("ModelRoom Durable Object", () => {
     const decoded = decodeSceneState(body.data);
     expect(decoded.cubes["cube-1"]?.color).toBe("#ff0000");
     expect(decoded.cubes["cube-1"]?.position).toEqual([1, 2, 3]);
+    expect(mock.getStoredMeta().dirty).toBe(false);
+  });
+
+  it("flushes persisted dirty state after Durable Object hibernation", async () => {
+    const initialBase64 = createEmptyEncodedDocument();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: initialBase64 }), { status: 200 })
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: true }), { status: 200 })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const mock = createMockDurableObjectState();
+    const env: Env = {
+      MODEL_ROOM: {} as DurableObjectNamespace,
+      WEB_APP_URL: "https://blocks.example.com",
+      SYNC_API_SECRET: "secret-123",
+    };
+
+    // First instance receives an update then hibernates before alarm fires
+    const room1 = new ModelRoom(mock.ctx, env);
+    const ws = new FakeSocket();
+    ws.serializeAttachment({ roomId: "model-hibernated", clientIds: [] });
+    mock.sockets.push(ws);
+
+    const clientDoc = decodeYDoc(initialBase64);
+    const root = clientDoc.getMap("cubes");
+    const cubes = root.get("cubes") as Y.Map<unknown>;
+    const cube = new Y.Map();
+    cube.set("color", "#00ff00");
+    cube.set("layer", "layer_1");
+    const pos = new Y.Array<number>();
+    pos.insert(0, [2, 0, 2]);
+    cube.set("position", pos);
+    cubes.set("cube-hib", cube);
+
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 0);
+    syncProtocol.writeUpdate(enc, Y.encodeStateAsUpdate(clientDoc));
+    const msg = encoding.toUint8Array(enc);
+    await room1.webSocketMessage(
+      ws as unknown as WebSocket,
+      msg.buffer.slice(
+        msg.byteOffset,
+        msg.byteOffset + msg.byteLength
+      ) as ArrayBuffer
+    );
+
+    expect(mock.getStoredMeta()).toEqual({
+      roomId: "model-hibernated",
+      dirty: true,
+    });
+
+    // Simulate hibernation: brand-new ModelRoom instance with fresh memory, same SQLite storage
+    const room2 = new ModelRoom(mock.ctx, env);
+    await room2.alarm();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const putCall = fetchMock.mock.calls[1]!;
+    expect(putCall[0]).toBe(
+      "https://blocks.example.com/api/internal/models/model-hibernated/snapshot"
+    );
+    const body = JSON.parse(putCall[1].body as string) as { data: string };
+    const decoded = decodeSceneState(body.data);
+    expect(decoded.cubes["cube-hib"]?.color).toBe("#00ff00");
+    expect(mock.getStoredMeta().dirty).toBe(false);
   });
 });

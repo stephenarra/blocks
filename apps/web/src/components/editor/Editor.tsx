@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useRouter } from "next/router";
 import { ChevronDown, ChevronLeft, Menu, X } from "lucide-react";
 
 import Users from "@/components/layout/Users";
@@ -20,13 +21,22 @@ import { api } from "@/utils/api";
 import { EditModal } from "./EditModal";
 
 const Editor = () => {
+  const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
-  const { id } = useStore();
+  const { id, flush } = useStore();
+  const utils = api.useContext();
 
   const { data: model } = api.model.get.useQuery({ id });
 
   if (!model) return null;
+
+  const handleBackClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    e.preventDefault();
+    await flush();
+    await utils.model.getMine.invalidate();
+    await router.push("/dashboard");
+  };
 
   return (
     <>
@@ -38,6 +48,7 @@ const Editor = () => {
               href="/dashboard"
               data-testid="back"
               className="mr-4 rounded bg-gray-100 p-2"
+              onClick={handleBackClick}
             >
               <ChevronLeft className="h-4 w-4" />
             </Link>

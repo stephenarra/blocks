@@ -13,7 +13,14 @@ export interface Env {
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
-const FLUSH_DEBOUNCE_MS = 5000;
+const FLUSH_DEBOUNCE_MS = 1500;
+const FLUSH_RETRY_MS = 5000;
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
 
 interface SocketAttachment {
   roomId: string;
@@ -53,9 +60,13 @@ export class ModelRoom {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === "hydrate") return;
 
-      this.saveToSqlite();
+      this.saveToSqlite(true);
       this.dirty = true;
-      void this.scheduleFlush();
+      if (typeof this.ctx.waitUntil === "function") {
+        this.ctx.waitUntil(this.scheduleFlush());
+      } else {
+        void this.scheduleFlush();
+      }
 
       const encoder = encoding.createEncoder();
       encoding.writeVarUint(encoder, MESSAGE_SYNC);
@@ -108,6 +119,35 @@ export class ModelRoom {
         data BLOB NOT NULL
       )`
     );
+    this.sql.exec(
+      `CREATE TABLE IF NOT EXISTS room_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        room_id TEXT,
+        dirty INTEGER NOT NULL DEFAULT 0
+      )`
+    );
+  }
+
+  private readMeta(): { roomId: string | null; dirty: boolean } {
+    const rows = this.sql
+      .exec(`SELECT room_id, dirty FROM room_meta WHERE id = 1`)
+      .toArray();
+    const row = rows[0];
+    return {
+      roomId: typeof row?.room_id === "string" ? row.room_id : null,
+      dirty: Boolean(row?.dirty),
+    };
+  }
+
+  private writeMeta(roomId: string | null, dirty: boolean) {
+    this.sql.exec(
+      `INSERT INTO room_meta (id, room_id, dirty) VALUES (1, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         room_id = COALESCE(excluded.room_id, room_meta.room_id),
+         dirty = excluded.dirty`,
+      roomId,
+      dirty ? 1 : 0
+    );
   }
 
   private getAttachment(ws: WebSocket): SocketAttachment {
@@ -115,17 +155,32 @@ export class ModelRoom {
     return raw ?? { roomId: this.roomId ?? "default", clientIds: [] };
   }
 
-  private saveToSqlite() {
+  private saveToSqlite(markDirty = false) {
     const state = Y.encodeStateAsUpdate(this.doc);
     this.sql.exec(
       `INSERT INTO yjs_state (id, data) VALUES (1, ?)
        ON CONFLICT(id) DO UPDATE SET data = excluded.data`,
       state
     );
+    if (markDirty) {
+      this.writeMeta(this.roomId, true);
+    }
   }
 
-  private async ensureLoaded(roomId: string): Promise<void> {
-    this.roomId = roomId;
+  private async ensureLoaded(roomId?: string): Promise<void> {
+    const meta = this.readMeta();
+    if (roomId) {
+      this.roomId = roomId;
+      if (meta.roomId !== roomId) {
+        this.writeMeta(roomId, meta.dirty);
+      }
+    } else if (!this.roomId && meta.roomId) {
+      this.roomId = meta.roomId;
+    }
+    if (meta.dirty) {
+      this.dirty = true;
+    }
+
     if (this.loaded) return;
 
     const rows = this.sql.exec(`SELECT data FROM yjs_state WHERE id = 1`).toArray();
@@ -143,10 +198,10 @@ export class ModelRoom {
     }
 
     // Cold room: hydrate initial snapshot from apps/web (Postgres) if configured
-    if (this.env.WEB_APP_URL && this.env.SYNC_API_SECRET) {
+    if (this.roomId && this.env.WEB_APP_URL && this.env.SYNC_API_SECRET) {
       try {
         const res = await fetch(
-          `${this.env.WEB_APP_URL.replace(/\/$/, "")}/api/internal/models/${encodeURIComponent(roomId)}/snapshot`,
+          `${this.env.WEB_APP_URL.replace(/\/$/, "")}/api/internal/models/${encodeURIComponent(this.roomId)}/snapshot`,
           {
             headers: {
               Authorization: `Bearer ${this.env.SYNC_API_SECRET}`,
@@ -157,29 +212,38 @@ export class ModelRoom {
           const json = (await res.json()) as { data?: string };
           if (json.data) {
             Y.applyUpdate(this.doc, toUint8Array(json.data), "hydrate");
-            this.saveToSqlite();
+            this.saveToSqlite(false);
           }
         }
       } catch (err) {
-        console.error(`Failed to hydrate room "${roomId}" from web app:`, err);
+        console.error(`Failed to hydrate room "${this.roomId}" from web app:`, err);
       }
     }
 
     this.loaded = true;
   }
 
-  private async scheduleFlush(): Promise<void> {
+  private async scheduleFlush(delayMs = FLUSH_DEBOUNCE_MS): Promise<void> {
     const existing = await this.ctx.storage.getAlarm();
     if (existing === null) {
-      await this.ctx.storage.setAlarm(Date.now() + FLUSH_DEBOUNCE_MS);
+      await this.ctx.storage.setAlarm(Date.now() + delayMs);
     }
   }
 
-  private async flushToWebApp(): Promise<void> {
-    if (!this.dirty || !this.roomId) return;
+  private async flushToWebApp(): Promise<boolean> {
+    const meta = this.readMeta();
+    if (!this.roomId && meta.roomId) {
+      this.roomId = meta.roomId;
+    }
+    if (meta.dirty) {
+      this.dirty = true;
+    }
+
+    if (!this.dirty || !this.roomId) return true;
     if (!this.env.WEB_APP_URL || !this.env.SYNC_API_SECRET) {
       this.dirty = false;
-      return;
+      this.writeMeta(this.roomId, false);
+      return true;
     }
 
     const base64 = fromUint8Array(Y.encodeStateAsUpdate(this.doc));
@@ -197,13 +261,17 @@ export class ModelRoom {
       );
       if (res.ok) {
         this.dirty = false;
+        this.writeMeta(this.roomId, false);
+        return true;
       } else {
         console.error(
           `Snapshot flush for "${this.roomId}" failed with HTTP ${res.status}`
         );
+        return false;
       }
     } catch (err) {
       console.error(`Snapshot flush for "${this.roomId}" errored:`, err);
+      return false;
     }
   }
 
@@ -219,16 +287,27 @@ export class ModelRoom {
   }
 
   async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const segments = url.pathname.slice(1).split("/").filter(Boolean);
+    const roomId =
+      request.headers.get("X-Blocks-Room-Id") || segments[0] || "default";
+
+    if (request.method === "POST" && segments[1] === "flush") {
+      await this.ensureLoaded(roomId);
+      const ok = await this.flushToWebApp();
+      return new Response(JSON.stringify({ ok }), {
+        status: ok ? 200 : 502,
+        headers: {
+          "Content-Type": "application/json",
+          ...corsHeaders,
+        },
+      });
+    }
+
     const upgradeHeader = request.headers.get("Upgrade");
     if (upgradeHeader?.toLowerCase() !== "websocket") {
       return new Response("Expected WebSocket upgrade", { status: 426 });
     }
-
-    const url = new URL(request.url);
-    const roomId =
-      request.headers.get("X-Blocks-Room-Id") ||
-      url.pathname.slice(1).split("/")[0] ||
-      "default";
 
     await this.ensureLoaded(roomId);
 
@@ -283,6 +362,9 @@ export class ModelRoom {
         if (encoding.length(encoder) > 1) {
           ws.send(encoding.toUint8Array(encoder));
         }
+        if (this.dirty) {
+          await this.scheduleFlush();
+        }
         break;
       }
       case MESSAGE_AWARENESS: {
@@ -321,9 +403,10 @@ export class ModelRoom {
   }
 
   async alarm(): Promise<void> {
-    if (this.roomId) {
-      await this.ensureLoaded(this.roomId);
+    await this.ensureLoaded();
+    const ok = await this.flushToWebApp();
+    if (!ok && this.dirty) {
+      await this.scheduleFlush(FLUSH_RETRY_MS);
     }
-    await this.flushToWebApp();
   }
 }
