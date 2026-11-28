@@ -1,18 +1,16 @@
 import { useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
-import { Model } from "database";
+import { type Model } from "database";
+import { decodeSceneState, getVisibleCubes } from "@blocks/core";
 import { CubesRenderer } from "@/components/editor/Cubes";
-import { SharedState, getBaseDocument } from "@/stores/editor/store";
 import { OrbitControls } from "@react-three/drei";
 
 import { SIZE } from "@/lib/utils";
 
 const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
   const data = useMemo(() => {
-    const ydoc = getBaseDocument(model.data);
-    const map = ydoc.getMap("cubes").toJSON() as SharedState;
-    if (!map.cubes) return [];
-    return Object.keys(map.cubes).map((id) => ({ ...map.cubes[id], id }));
+    const state = decodeSceneState(model.data);
+    return getVisibleCubes(state);
   }, [model.data]);
 
   return (

@@ -10,6 +10,6 @@ export default defineConfig({
     alias: {
       "@/": fileURLToPath(new URL("./src/", import.meta.url)),
     },
-    threads: false,
+    pool: "forks",
   },
 });

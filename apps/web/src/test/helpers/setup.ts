@@ -1,28 +1,41 @@
 import { vi, afterAll, beforeAll } from "vitest";
 import "@testing-library/jest-dom";
-
-// Polyfill "window.fetch" used in the React component.
 import "whatwg-fetch";
 
-// setup msw mock server
-// import { server } from "./src/test/helpers/mocks/server";
-// beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
-// afterAll(() => server.close());
-// afterEach(() => server.resetHandlers());
+vi.mock("y-websocket", () => {
+  const clientID = 1;
+  const WebsocketProvider = vi.fn().mockImplementation(() => {
+    const map = new Map<number, Record<string, unknown>>();
+    return {
+      on: vi.fn(),
+      off: vi.fn(),
+      awareness: {
+        clientID,
+        setLocalState: (data: Record<string, unknown>) => {
+          map.set(clientID, data);
+        },
+        setLocalStateField: (prop: string, value: unknown) => {
+          map.set(clientID, {
+            ...map.get(clientID),
+            [prop]: value,
+          });
+        },
+        getLocalState: () => map.get(clientID),
+        getStates: () => map,
+        on: vi.fn(),
+        off: vi.fn(),
+      },
+      destroy: vi.fn(),
+    };
+  });
+  return { WebsocketProvider };
+});
 
 beforeAll(() => {
-  // if (global.window) {
-  //   // @ts-expect-error: Missing files
-  //   // import("vitest-canvas-mock");
-  // }
-
-  vi.mock("y-webrtc");
-  vi.mock("y-websocket");
-
   // https://github.com/radix-ui/primitives/issues/420#issuecomment-771615182
   global.ResizeObserver = class ResizeObserver {
-    cb: (d: any) => void;
-    constructor(cb: any) {
+    cb: (d: unknown) => void;
+    constructor(cb: (d: unknown) => void) {
       this.cb = cb;
     }
     observe() {
@@ -30,10 +43,10 @@ beforeAll(() => {
     }
     unobserve() {}
     disconnect() {}
-  };
+  } as unknown as typeof ResizeObserver;
 
   global.DOMRect = {
-    // @ts-expect-error type
+    // @ts-expect-error jsdom polyfill
     fromRect: () => ({
       top: 0,
       left: 0,
@@ -44,18 +57,15 @@ beforeAll(() => {
     }),
   };
 
-  // @ts-expect-error type
+  // @ts-expect-error react act flag
   global.IS_REACT_ACT_ENVIRONMENT = true;
 });
 
 afterAll(() => {
-  vi.unmock("y-webrtc");
-  vi.unmock("y-websocket");
-
-  // @ts-expect-error type
+  // @ts-expect-error cleanup
   delete global.ResizeObserver;
-  // @ts-expect-error type
+  // @ts-expect-error cleanup
   delete global.DOMRect;
-  // @ts-expect-error type
+  // @ts-expect-error cleanup
   delete global.IS_REACT_ACT_ENVIRONMENT;
 });

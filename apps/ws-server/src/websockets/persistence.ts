@@ -1,11 +1,12 @@
 import * as Y from "yjs";
-import WSSharedDoc from "./WSSharedDoc";
-import { fromUint8Array, toUint8Array } from "js-base64";
-
+import { toUint8Array } from "js-base64";
+import { encodeYDoc } from "@blocks/core";
 import { prisma } from "database";
 import { RedisPersistence } from "y-redis";
 
-const redisOpts = process.env.REDIS_URL as any;
+import type WSSharedDoc from "./WSSharedDoc";
+
+const redisOpts = process.env.REDIS_URL as unknown as Record<string, unknown>;
 const provider = new RedisPersistence({ redisOpts });
 
 /*
@@ -14,19 +15,22 @@ const provider = new RedisPersistence({ redisOpts });
  *
  * Prisma is updated as soon as everyone leaves the session
  */
+export interface PersistenceAdapter {
+  bindState: (docName: string, ydoc: WSSharedDoc) => Promise<unknown>;
+  writeState: (docName: string, ydoc: WSSharedDoc) => Promise<void>;
+}
 
-const persistence = {
+const persistence: PersistenceAdapter & { provider: RedisPersistence } = {
   provider,
   bindState: async (docName: string, ydoc: WSSharedDoc) => {
-    // get from redis
     const doc = provider.docs.get(docName);
     if (doc) {
       return doc;
     }
 
-    // initialize doc from prisma
+    // Initialize doc from Postgres
     const model = await prisma.model.findUnique({ where: { id: docName } });
-    if (model && model.data) {
+    if (model?.data) {
       Y.applyUpdate(ydoc, toUint8Array(model.data));
     }
 
@@ -34,8 +38,7 @@ const persistence = {
     return provider.bindState(docName, ydoc);
   },
   writeState: async (docName: string, ydoc: WSSharedDoc) => {
-    const documentState = Y.encodeStateAsUpdate(ydoc);
-    const base64Encoded = fromUint8Array(documentState);
+    const base64Encoded = encodeYDoc(ydoc);
 
     provider.clearDocument(docName);
 

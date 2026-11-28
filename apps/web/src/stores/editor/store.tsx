@@ -1,291 +1,240 @@
 import { proxy, subscribe } from "valtio";
-
 import * as Y from "yjs";
 import { bind } from "valtio-yjs";
-import { toUint8Array } from "js-base64";
-import { get, set, cloneDeep, xor, pick } from "lodash";
-// import { WebrtcProvider } from "y-webrtc";
+import { cloneDeep, xor, pick } from "lodash";
 import { WebsocketProvider } from "y-websocket";
 import { type Model } from "database";
+import type * as THREE from "three";
 
-import { generateId, getNextId } from "@/lib/utils";
+import {
+  applyCommand,
+  buildSpatialIndex,
+  COLOR_MODE,
+  createDefaultSceneState,
+  decodeYDoc,
+  DEFAULT_COLOR,
+  DEFAULT_LAYER_ID,
+  DRAW_MODE,
+  ERASE_MODE,
+  getCubeIdsInBounds,
+  SELECT_MODE,
+  YJS_ROOT_MAP,
+  type Bounds3,
+  type Command,
+  type CommandResult,
+  type Cube,
+  type Layer,
+  type Position,
+  type SharedState,
+  type SpatialIndex,
+  type ToolMode,
+} from "@blocks/core";
+
 import { env } from "@/env.mjs";
 
-export const DRAW_MODE = "draw" as const;
-export const SELECT_MODE = "select" as const;
-export const ERASE_MODE = "erase" as const;
-export const COLOR_MODE = "color" as const;
-const MODES = [DRAW_MODE, SELECT_MODE, ERASE_MODE, COLOR_MODE] as const;
-
-type Mode = (typeof MODES)[number];
-
-export type Position = [x: number, y: number, z: number];
-
-export interface Layer {
-  name: string;
-  visible: boolean;
-}
-
-export interface Cube {
-  position: Position;
-  color: string;
-  layer: string;
-}
-
-export interface SharedState {
-  cubes: { [key: string]: Cube };
-  layers: { [key: string]: Layer };
-  layerOrder: string[];
-}
+export {
+  DRAW_MODE,
+  SELECT_MODE,
+  ERASE_MODE,
+  COLOR_MODE,
+  type Position,
+  type Layer,
+  type Cube,
+  type SharedState,
+  type Command,
+  type CommandResult,
+  type ToolMode as Mode,
+};
 
 export interface LocalState {
   color: string;
   position: Position | null;
   activeLayer: string;
   selected: string[];
-  mode: Mode;
+  mode: ToolMode;
 }
 
 export interface AwarenessProps {
   name: string;
   color: string;
-  mode: Mode;
+  mode: ToolMode;
   position: Position;
 }
 
-export const DEFAULT_SHARED_STATE: SharedState = {
-  cubes: {},
-  layers: { layer_1: { name: "Layer 1", visible: true } },
-  layerOrder: ["layer_1"],
-};
+export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
 
 const DEFAULT_LOCAL_STATE: LocalState = {
-  color: "#3C82F6",
+  color: DEFAULT_COLOR,
   position: null,
-  activeLayer: "layer_1",
+  activeLayer: DEFAULT_LAYER_ID,
   selected: [],
   mode: DRAW_MODE,
 };
-const AWARENESS_PROPS = ["color", "position", "mode"];
+
+const AWARENESS_PROPS = ["color", "position", "mode"] as const;
 const wsServerUrl = env.NEXT_PUBLIC_WS_SERVER || "ws://localhost:4444";
 
-export const getBaseDocument = (docStr: string) => {
-  const ydoc = new Y.Doc();
-  Y.applyUpdate(ydoc, toUint8Array(docStr));
-  return ydoc;
-};
+export const getBaseDocument = (docStr: string) => decodeYDoc(docStr);
+
+const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
+  min: [box.min.x, box.min.y, box.min.z],
+  max: [box.max.x, box.max.y, box.max.z],
+});
 
 export const createStore = (model: Model) => {
   const ydoc = getBaseDocument(model.data);
-
-  // const provider = new WebrtcProvider(model.id, ydoc, {
-  //   signaling: [
-  //     "ws://localhost:4444/",
-  //     // "wss://voxel-server.onrender.com/",
-  //     // "wss://signaling.yjs.dev",
-  //     // "wss://y-webrtc-signaling-us.herokuapp.com",
-  //   ],
-  // });
-
   const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc);
-  provider.on("status", (event: any) => {
-    console.log(event.status); // logs "connected" or "disconnected"
-  });
 
-  const ymap = ydoc.getMap("cubes");
+  const ymap = ydoc.getMap(YJS_ROOT_MAP);
 
   // To give more control of undo stack, all commits are made manually
   const undoManager = new Y.UndoManager(ymap, { captureTimeout: Infinity });
   const capture = () => undoManager.stopCapturing();
 
-  const sharedState = proxy<SharedState>(cloneDeep(DEFAULT_SHARED_STATE));
+  const sharedState = proxy<SharedState>(createDefaultSceneState());
   const localState = proxy<LocalState>(cloneDeep(DEFAULT_LOCAL_STATE));
   bind(sharedState as never, ymap);
 
-  // initialize user with name
   provider.awareness.setLocalState({
     ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
     name: "Unknown",
   });
 
-  // make sure all selected are defined and visible
-  const _updateSelectedCubes = () => {
+  const pruneSelectedCubes = () => {
     localState.selected = localState.selected.filter((id) => {
       const layer = sharedState.cubes[id]?.layer;
-      return layer && sharedState.layers[layer]?.visible;
+      return Boolean(layer && sharedState.layers[layer]?.visible);
     });
   };
-  let positionMap: ReturnType<typeof getCubeMap> = {};
-  subscribe(sharedState.cubes, () => {
-    positionMap = getCubeMap(sharedState.cubes);
+
+  let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.cubes);
+  const unsubscribeCubes = subscribe(sharedState, () => {
+    spatialIndex = buildSpatialIndex(sharedState.cubes);
   });
 
   const actions = {
-    reset: () => {
-      Object.entries(cloneDeep(DEFAULT_SHARED_STATE)).forEach(
-        ([key, value]) => {
-          sharedState[key as keyof SharedState] = value;
-        }
-      );
-      Object.entries(cloneDeep(DEFAULT_LOCAL_STATE)).forEach(([key, value]) => {
-        localState[key as keyof LocalState] = value;
-      });
-    },
-    addCubes: (positions: Position[]) => {
-      if (!positions.length) return;
-      if (!localState.color || !localState.activeLayer) {
-        return;
-      }
-      if (!sharedState.layers[localState.activeLayer]?.visible) {
-        return;
-      }
+    /**
+     * Execute any serializable @blocks/core Command against the shared document.
+     */
+    dispatch: (command: Command): CommandResult => {
+      const result = applyCommand(sharedState, command, { spatialIndex });
 
-      positions.forEach((pos) => {
-        const existing = get(positionMap, pos, null);
+      if (result.changed) {
         if (
-          existing &&
-          existing.find(
-            (id) => sharedState.cubes[id]?.layer === localState.activeLayer
-          )
+          command.type === "remove_layer" &&
+          localState.activeLayer === command.id
         ) {
-          // cube exists
-          return;
+          localState.activeLayer =
+            sharedState.layerOrder[0] ?? DEFAULT_LAYER_ID;
         }
+        if (command.type === "reset_scene") {
+          Object.assign(localState, cloneDeep(DEFAULT_LOCAL_STATE));
+        } else {
+          pruneSelectedCubes();
+          capture();
+        }
+      }
 
-        const id = generateId();
-        sharedState.cubes[id] = {
-          position: pos,
-          color: localState.color,
-          layer: localState.activeLayer,
-        };
-      });
-      capture();
+      return result;
     },
+
+    reset: () => {
+      actions.dispatch({ type: "reset_scene" });
+    },
+
+    addCubes: (positions: Position[]) => {
+      actions.dispatch({
+        type: "add_cubes",
+        positions,
+        color: localState.color,
+        layer: localState.activeLayer,
+      });
+    },
+
     removeCubes: (ids: string[]) => {
-      if (!ids.length) return;
-
-      ids.forEach((id) => {
-        delete sharedState.cubes[id];
-      });
-      _updateSelectedCubes();
-      capture();
+      actions.dispatch({ type: "remove_cubes", ids });
     },
+
     updateCubes: (ids: string[], data: Partial<Cube>) => {
-      if (!ids.length) return;
-
-      ids.forEach((id) => {
-        if (!sharedState.cubes[id]) return;
-        sharedState.cubes[id] = { ...sharedState.cubes[id], ...data };
-      });
-      capture();
+      actions.dispatch({ type: "update_cubes", ids, patch: data });
     },
+
     updateCubesColor: (ids: string[]) => {
       actions.updateCubes(ids, { color: localState.color });
     },
+
     removeSelected: () => {
       if (!localState.selected.length) return;
-
-      actions.removeCubes(localState.selected);
+      actions.removeCubes([...localState.selected]);
       localState.selected = [];
     },
+
     setColor: (color: string) => {
       localState.color = color;
       provider.awareness.setLocalStateField("color", color);
-      actions.updateCubes(localState.selected, { color });
+      if (localState.selected.length) {
+        actions.updateCubes([...localState.selected], { color });
+      }
     },
 
     setPosition: (position: Position | null) => {
       localState.position = position;
       provider.awareness.setLocalStateField("position", position);
     },
+
     setActiveLayer: (activeLayer: string) => {
       localState.activeLayer = activeLayer;
     },
+
     setUser: (data: { name: string }) => {
       provider.awareness.setLocalStateField("name", data.name);
     },
-    setMode: (mode: Mode) => {
+
+    setMode: (mode: ToolMode) => {
       if (mode !== SELECT_MODE) {
         localState.selected = [];
       }
-
       provider.awareness.setLocalStateField("mode", mode);
       localState.mode = mode;
     },
 
-    // this might want to be the in the component
-    // could be boxSelect, boxDraw, boxErase
     onBoxSelect: (box: THREE.Box3, append?: boolean) => {
+      const bounds = box3ToBounds3(box);
       const mode = localState.mode;
 
-      const positions = getPositionsFromBox(box);
-      const cubes = Object.keys(sharedState.cubes).filter((id) => {
-        const cube = sharedState.cubes[id];
-        const position = cube.position;
-        return (
-          sharedState.layers[cube.layer]?.visible &&
-          position[0] >= box.min.x &&
-          position[0] <= box.max.x &&
-          position[1] >= box.min.y &&
-          position[1] <= box.max.y &&
-          position[2] >= box.min.z &&
-          position[2] <= box.max.z
-        );
-      });
-
       if (mode === DRAW_MODE) {
-        actions.addCubes(positions);
+        actions.dispatch({
+          type: "fill_box",
+          bounds,
+          color: localState.color,
+          layer: localState.activeLayer,
+        });
       } else if (mode === SELECT_MODE) {
-        actions.selectCubes(cubes, append);
+        const ids = getCubeIdsInBounds(sharedState, bounds, {
+          visibleOnly: true,
+        });
+        actions.selectCubes(ids, append);
       } else if (mode === ERASE_MODE) {
-        actions.removeCubes(cubes);
+        actions.dispatch({ type: "erase_box", bounds });
       } else if (mode === COLOR_MODE) {
-        actions.updateCubesColor(cubes);
+        actions.dispatch({
+          type: "paint_box",
+          bounds,
+          color: localState.color,
+        });
       }
     },
 
-    // layers
-    addLayer: () => {
-      const id = getNextId("layer_", Object.keys(sharedState.layers));
-      sharedState.layers[id] = {
-        name: `Layer ${sharedState.layerOrder.length + 1}`,
-        visible: true,
-      };
-      sharedState.layerOrder.push(id);
-      capture();
+    addLayer: (name?: string) => {
+      actions.dispatch({ type: "add_layer", name });
     },
+
     updateLayer: (id: string, data: Partial<Layer>) => {
-      sharedState.layers[id] = { ...sharedState.layers[id], ...data };
-      _updateSelectedCubes();
-      capture();
+      actions.dispatch({ type: "update_layer", id, patch: data });
     },
+
     removeLayer: (id: string) => {
-      // don't allow removing all layers
-      if (sharedState.layerOrder.length <= 1) {
-        return;
-      }
-
-      const index = sharedState.layerOrder.findIndex(
-        (layerId) => layerId === id
-      );
-      if (index > -1) {
-        sharedState.layerOrder.splice(index, 1);
-      }
-      delete sharedState.layers[id];
-
-      // update active layer
-      if (localState.activeLayer === id) {
-        localState.activeLayer = sharedState.layerOrder[0];
-      }
-
-      // remove cubes in layer
-      const cubesInLayer = Object.keys(sharedState.cubes).filter(
-        (cubeId) => sharedState.cubes[cubeId].layer === id
-      );
-      actions.removeCubes(cubesInLayer);
-
-      _updateSelectedCubes();
-      capture();
+      actions.dispatch({ type: "remove_layer", id });
     },
 
     selectCubes: (ids: string[], append?: boolean) => {
@@ -306,34 +255,10 @@ export const createStore = (model: Model) => {
     clientId: provider.awareness.clientID,
     actions,
     destroy: () => {
+      unsubscribeCubes();
       ydoc.destroy();
       provider.destroy();
       undoManager.destroy();
     },
   };
-};
-
-const getCubeMap = (cubes: SharedState["cubes"]) => {
-  const map: {
-    [key: string]: { [key: string]: { [key: string]: string[] } };
-  } = {};
-  Object.keys(cubes).forEach((id) => {
-    const pos = cubes[id].position;
-    let value = get(map, pos, null);
-    value = [...(value ? value : []), id];
-    set(map, pos, value);
-  });
-  return map;
-};
-
-const getPositionsFromBox = (box: THREE.Box3) => {
-  const positions = [];
-  for (let i = box.min.x; i < box.max.x; i++) {
-    for (let j = box.min.y; j < box.max.y; j++) {
-      for (let k = box.min.z; k < box.max.z; k++) {
-        positions.push([i + 0.5, j + 0.5, k + 0.5] as Position);
-      }
-    }
-  }
-  return positions;
 };

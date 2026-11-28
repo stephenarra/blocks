@@ -1,12 +1,10 @@
 {
+  "extends": "tsconfig/base.json",
   "compilerOptions": {
-    "skipLibCheck": true,
-    "target": "es6",
+    "target": "es2022",
     "module": "commonjs",
     "moduleResolution": "node",
-    "allowJs": true,
     "resolveJsonModule": true,
-    "esModuleInterop": true,
     "outDir": "./dist",
     "rootDir": "src"
   },

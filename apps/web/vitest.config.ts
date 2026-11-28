@@ -4,19 +4,21 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      "@/": fileURLToPath(new URL("./src/", import.meta.url)),
+      "@blocks/core": fileURLToPath(
+        new URL("../../packages/core/src/index.ts", import.meta.url)
+      ),
+    },
+    dedupe: ["yjs", "three", "valtio"],
+  },
   test: {
     globals: true,
     setupFiles: ["src/test/helpers/setup.ts"],
     environment: "jsdom",
     exclude: [...configDefaults.exclude, "**/playwright/**", "src/server"],
-    alias: {
-      "@/": fileURLToPath(new URL("./src/", import.meta.url)),
-    },
-    deps: {
-      inline: ["vitest-canvas-mock"],
-    },
-    // For this config, check https://github.com/vitest-dev/vitest/issues/740
-    threads: false,
+    pool: "forks",
     environmentOptions: {
       jsdom: {
         resources: "usable",

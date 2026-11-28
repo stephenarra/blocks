@@ -1,17 +1,17 @@
 import ModelCard from "../viewer";
-import { Model } from "database";
+import { type Model, type User } from "database";
 import Link from "next/link";
-
 import { formatRelative } from "date-fns";
+
+export type ModelWithAuthor = Model & { author?: User | null };
 
 export default function ModelGrid({
   models,
   getLink = (m) => `/m/${m.id}`,
 }: {
-  models: Model[];
-  getLink?: (m: Model) => string;
+  models: ModelWithAuthor[];
+  getLink?: (m: ModelWithAuthor) => string;
 }) {
-  console.log(models);
   return (
     <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {models.map((model) => (

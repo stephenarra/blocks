@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { OrbitControls, GizmoHelper, GizmoViewcube } from "@react-three/drei";
-import { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import { Vector3 } from "three";
 
 import Cubes from "./Cubes";
 import Background from "./Background";
@@ -10,7 +11,6 @@ import KeyboardEvents from "./KeyboardEvents";
 import PointerControls from "./PointerControls";
 import SelectedCubes from "./SelectedCubes";
 import { SIZE } from "@/lib/utils";
-import { Vector3 } from "three";
 
 export default function Scene() {
   const [drag, setDrag] = useState(false);
@@ -21,16 +21,11 @@ export default function Scene() {
   };
 
   return (
-    // <ContextMenu></ContextMenu>
     <Canvas
       data-testid="scene"
       shadows
       gl={{ alpha: false }}
       camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
-      // onContextMenu={(e) => {
-      //   // needed to make orbit controls and radix context menu work together
-      //   e.defaultPrevented = false;
-      // }}
     >
       <color attach="background" args={["white"]} />
       <KeyboardEvents />
@@ -46,22 +41,6 @@ export default function Scene() {
         </group>
         <Cubes />
       </PointerControls>
-
-      {/* Paint Brush */}
-      {/* <BrushControls {...dragProps}/> */}
-
-      {/* Box Select */}
-      {/* <DraggableBox {...dragProps}>
-        <Background />
-      </DraggableBox> */}
-
-      {/* Draggable Box */}
-      {/* <Draggable {...dragProps}>
-        <mesh>
-          <boxGeometry />
-          <meshNormalMaterial />
-        </mesh>
-      </Draggable> */}
 
       <Orbit drag={drag} />
     </Canvas>

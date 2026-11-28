@@ -7,9 +7,22 @@
     "CI",
     "PORT",
     "DATABASE_URL",
-    "REDIS_URL"
+    "REDIS_URL",
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "NEXT_PUBLIC_WS_SERVER",
+    "NEXTAUTH_SECRET",
+    "NEXTAUTH_URL",
+    "VERCEL_URL",
+    "VERCEL",
+    "CALLBACK_URL",
+    "CALLBACK_TIMEOUT",
+    "CALLBACK_OBJECTS",
+    "CALLBACK_DEBOUNCE_WAIT",
+    "CALLBACK_DEBOUNCE_MAXWAIT",
+    "GC"
   ],
-  "pipeline": {
+  "tasks": {
     "db:generate": {
       "inputs": ["prisma/schema.prisma"],
       "cache": false
@@ -37,17 +50,26 @@
         "VERCEL_URL",
         "VERCEL"
       ],
-      "outputs": [".next/**"]
+      "outputs": [".next/**", "!.next/cache/**"]
     },
     "start": {
       "dependsOn": ["^build", "^db:generate"]
     },
     "db:migrate:deploy": {},
     "db:seed": {},
-    "lint": {},
-    "test": {
-      "dependsOn": ["^build", "^db:generate"],
+    "lint": {
+      "dependsOn": ["^build"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build", "db:generate", "^db:generate"]
+    },
+    "test:unit": {
+      "dependsOn": ["^build", "db:generate", "^db:generate"],
       "inputs": ["src/**/*.tsx", "src/**/*.ts", "test/**/*.ts", "test/**/*.tsx"]
+    },
+    "test:e2e": {
+      "dependsOn": ["^build", "^db:generate"],
+      "cache": false
     }
   }
 }

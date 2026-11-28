@@ -1,0 +1,117 @@
+import { z } from "zod";
+
+export const DEFAULT_GRID_SIZE = 21;
+export const BLOCK_SIZE = 1;
+export const DEFAULT_LAYER_ID = "layer_1";
+export const DEFAULT_LAYER_NAME = "Layer 1";
+export const DEFAULT_COLOR = "#3C82F6";
+
+export const DRAW_MODE = "draw" as const;
+export const SELECT_MODE = "select" as const;
+export const ERASE_MODE = "erase" as const;
+export const COLOR_MODE = "color" as const;
+
+export const TOOL_MODES = [
+  DRAW_MODE,
+  SELECT_MODE,
+  ERASE_MODE,
+  COLOR_MODE,
+] as const;
+
+export const ToolModeSchema = z.enum(TOOL_MODES);
+export type ToolMode = z.infer<typeof ToolModeSchema>;
+
+export const PositionSchema = z.tuple([z.number(), z.number(), z.number()]);
+export type Position = [x: number, y: number, z: number];
+
+export const Bounds3Schema = z.object({
+  min: PositionSchema,
+  max: PositionSchema,
+});
+export type Bounds3 = z.infer<typeof Bounds3Schema>;
+
+export const LayerSchema = z.object({
+  name: z.string(),
+  visible: z.boolean(),
+});
+export type Layer = z.infer<typeof LayerSchema>;
+
+export const CubeSchema = z.object({
+  position: PositionSchema,
+  color: z.string(),
+  layer: z.string(),
+});
+export type Cube = z.infer<typeof CubeSchema>;
+export type Block = Cube;
+
+export const SceneStateSchema = z.object({
+  cubes: z.record(z.string(), CubeSchema),
+  layers: z.record(z.string(), LayerSchema),
+  layerOrder: z.array(z.string()),
+});
+export type SceneState = z.infer<typeof SceneStateSchema>;
+export type SharedState = SceneState;
+
+export const createDefaultSceneState = (): SceneState => ({
+  cubes: {},
+  layers: {
+    [DEFAULT_LAYER_ID]: { name: DEFAULT_LAYER_NAME, visible: true },
+  },
+  layerOrder: [DEFAULT_LAYER_ID],
+});
+
+export const CommandSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("add_cubes"),
+    positions: z.array(PositionSchema),
+    color: z.string(),
+    layer: z.string(),
+  }),
+  z.object({
+    type: z.literal("remove_cubes"),
+    ids: z.array(z.string()),
+  }),
+  z.object({
+    type: z.literal("update_cubes"),
+    ids: z.array(z.string()),
+    patch: CubeSchema.partial(),
+  }),
+  z.object({
+    type: z.literal("fill_box"),
+    bounds: Bounds3Schema,
+    color: z.string(),
+    layer: z.string(),
+  }),
+  z.object({
+    type: z.literal("erase_box"),
+    bounds: Bounds3Schema,
+  }),
+  z.object({
+    type: z.literal("paint_box"),
+    bounds: Bounds3Schema,
+    color: z.string(),
+  }),
+  z.object({
+    type: z.literal("add_layer"),
+    id: z.string().optional(),
+    name: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("update_layer"),
+    id: z.string(),
+    patch: LayerSchema.partial(),
+  }),
+  z.object({
+    type: z.literal("remove_layer"),
+    id: z.string(),
+  }),
+  z.object({
+    type: z.literal("reorder_layers"),
+    layerOrder: z.array(z.string()),
+  }),
+  z.object({
+    type: z.literal("reset_scene"),
+  }),
+]);
+
+export type Command = z.infer<typeof CommandSchema>;

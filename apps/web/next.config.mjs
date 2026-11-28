@@ -15,7 +15,7 @@ const config = {
     domains: ["lh3.googleusercontent.com"],
   },
 
-  transpilePackages: ["database"],
+  transpilePackages: ["database", "@blocks/core"],
   
   /** We already do linting and typechecking as separate tasks in CI */
   eslint: { ignoreDuringBuilds: !!process.env.CI },

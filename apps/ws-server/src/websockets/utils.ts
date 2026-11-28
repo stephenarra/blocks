@@ -1,31 +1,40 @@
+import type { IncomingMessage } from "http";
+import type WebSocket from "ws";
 import * as awarenessProtocol from "y-protocols/dist/awareness.cjs";
 import * as syncProtocol from "y-protocols/dist/sync.cjs";
 import { encoding, decoding, map } from "lib0";
-import { persistence } from "./persistence";
 
+import { persistence, type PersistenceAdapter } from "./persistence";
 import WSSharedDoc from "./WSSharedDoc";
 
 const wsReadyStateConnecting = 0;
 const wsReadyStateOpen = 1;
-const wsReadyStateClosing = 2; // eslint-disable-line
-const wsReadyStateClosed = 3; // eslint-disable-line
 
 export const docs: Map<string, WSSharedDoc> = new Map();
 
 const messageSync = 0;
 const messageAwareness = 1;
-// const messageAuth = 2
 
-export const getYDoc = (docname: string, gc = true): WSSharedDoc =>
+export const getYDoc = (
+  docname: string,
+  gc = true,
+  adapter: PersistenceAdapter = persistence
+): WSSharedDoc =>
   map.setIfUndefined(docs, docname, () => {
     const doc = new WSSharedDoc(docname);
     doc.gc = gc;
-    persistence.bindState(docname, doc);
+    doc.ready = adapter.bindState(docname, doc).catch((err) => {
+      console.error(`Failed to bind state for doc "${docname}":`, err);
+    });
     docs.set(docname, doc);
     return doc;
   });
 
-const messageListener = (conn: any, doc: WSSharedDoc, message: Uint8Array) => {
+const messageListener = (
+  conn: WebSocket,
+  doc: WSSharedDoc,
+  message: Uint8Array
+) => {
   try {
     const encoder = encoding.createEncoder();
     const decoder = decoding.createDecoder(message);
@@ -35,9 +44,6 @@ const messageListener = (conn: any, doc: WSSharedDoc, message: Uint8Array) => {
         encoding.writeVarUint(encoder, messageSync);
         syncProtocol.readSyncMessage(decoder, encoder, doc, null);
 
-        // If the `encoder` only contains the type of reply message and no
-        // message, there is no need to send the message. When `encoder` only
-        // contains the type of reply, its length is 1.
         if (encoding.length(encoder) > 1) {
           send(doc, conn, encoding.toUint8Array(encoder));
         }
@@ -57,7 +63,11 @@ const messageListener = (conn: any, doc: WSSharedDoc, message: Uint8Array) => {
   }
 };
 
-const closeConn = (doc: WSSharedDoc, conn: any) => {
+const closeConn = (
+  doc: WSSharedDoc,
+  conn: WebSocket,
+  adapter: PersistenceAdapter = persistence
+) => {
   if (doc.conns.has(conn)) {
     const controlledIds = doc.conns.get(conn);
     doc.conns.delete(conn);
@@ -71,72 +81,93 @@ const closeConn = (doc: WSSharedDoc, conn: any) => {
     }
 
     if (doc.conns.size === 0) {
-      // if persisted, we store state and destroy ydocument
-      persistence.writeState(doc.name, doc).then(() => {
-        doc.destroy();
-      });
+      adapter
+        .writeState(doc.name, doc)
+        .catch((err) => {
+          console.error(`Failed to write state for doc "${doc.name}":`, err);
+        })
+        .finally(() => {
+          doc.destroy();
+        });
       docs.delete(doc.name);
     }
   }
   conn.close();
 };
 
-export const send = (doc: WSSharedDoc, conn: any, m: Uint8Array) => {
+export const send = (doc: WSSharedDoc, conn: WebSocket, m: Uint8Array) => {
   if (
     conn.readyState !== wsReadyStateConnecting &&
     conn.readyState !== wsReadyStateOpen
   ) {
     closeConn(doc, conn);
+    return;
   }
 
   try {
     conn.send(m, (err) => {
-      err != null && closeConn(doc, conn);
+      if (err != null) {
+        closeConn(doc, conn);
+      }
     });
-  } catch (e) {
+  } catch {
     closeConn(doc, conn);
   }
 };
 
 const pingTimeout = 30000;
 
-export const setupWSConnection = (
-  conn: any,
-  req: any,
-  { docName = req.url.slice(1).split("?")[0], gc = true } = {}
+export const setupWSConnection = async (
+  conn: WebSocket,
+  req: IncomingMessage,
+  {
+    docName = (req.url ?? "/").slice(1).split("?")[0] || "default",
+    gc = true,
+    adapter = persistence,
+  }: { docName?: string; gc?: boolean; adapter?: PersistenceAdapter } = {}
 ) => {
   conn.binaryType = "arraybuffer";
 
-  // get doc, initialize if it does not exist yet
-  const doc = getYDoc(docName, gc);
+  const doc = getYDoc(docName, gc, adapter);
   doc.conns.set(conn, new Set());
 
-  // listen and reply to events
-  conn.on("message", (message: ArrayBuffer) =>
-    messageListener(conn, doc, new Uint8Array(message))
-  );
+  // Buffer incoming messages until persistence finishes hydrating the doc
+  const pendingMessages: Uint8Array[] = [];
+  let hydrated = false;
+
+  conn.on("message", (message: ArrayBuffer | Buffer) => {
+    const data =
+      message instanceof ArrayBuffer
+        ? new Uint8Array(message)
+        : new Uint8Array(message.buffer, message.byteOffset, message.byteLength);
+    if (!hydrated) {
+      pendingMessages.push(data);
+      return;
+    }
+    messageListener(conn, doc, data);
+  });
 
   // Check if connection is still alive
   let pongReceived = true;
   const pingInterval = setInterval(() => {
     if (!pongReceived) {
       if (doc.conns.has(conn)) {
-        closeConn(doc, conn);
+        closeConn(doc, conn, adapter);
       }
       clearInterval(pingInterval);
     } else if (doc.conns.has(conn)) {
       pongReceived = false;
       try {
         conn.ping();
-      } catch (e) {
-        closeConn(doc, conn);
+      } catch {
+        closeConn(doc, conn, adapter);
         clearInterval(pingInterval);
       }
     }
   }, pingTimeout);
 
   conn.on("close", () => {
-    closeConn(doc, conn);
+    closeConn(doc, conn, adapter);
     clearInterval(pingInterval);
   });
 
@@ -144,26 +175,37 @@ export const setupWSConnection = (
     pongReceived = true;
   });
 
-  // put the following in a variables in a block so the interval handlers don't keep in in
-  // scope
-  {
-    // send sync step 1
-    const encoder = encoding.createEncoder();
-    encoding.writeVarUint(encoder, messageSync);
-    syncProtocol.writeSyncStep1(encoder, doc);
-    send(doc, conn, encoding.toUint8Array(encoder));
-    const awarenessStates = doc.awareness.getStates();
-    if (awarenessStates.size > 0) {
-      const encoder = encoding.createEncoder();
-      encoding.writeVarUint(encoder, messageAwareness);
-      encoding.writeVarUint8Array(
-        encoder,
-        awarenessProtocol.encodeAwarenessUpdate(
-          doc.awareness,
-          Array.from(awarenessStates.keys())
-        )
-      );
-      send(doc, conn, encoding.toUint8Array(encoder));
-    }
+  // Wait for Postgres/Redis hydration before sending initial sync state
+  await doc.ready;
+  hydrated = true;
+
+  if (!doc.conns.has(conn)) {
+    return;
+  }
+
+  // Flush any messages that arrived during hydration
+  for (const msg of pendingMessages) {
+    messageListener(conn, doc, msg);
+  }
+  pendingMessages.length = 0;
+
+  // Send sync step 1
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, messageSync);
+  syncProtocol.writeSyncStep1(encoder, doc);
+  send(doc, conn, encoding.toUint8Array(encoder));
+
+  const awarenessStates = doc.awareness.getStates();
+  if (awarenessStates.size > 0) {
+    const awarenessEncoder = encoding.createEncoder();
+    encoding.writeVarUint(awarenessEncoder, messageAwareness);
+    encoding.writeVarUint8Array(
+      awarenessEncoder,
+      awarenessProtocol.encodeAwarenessUpdate(
+        doc.awareness,
+        Array.from(awarenessStates.keys())
+      )
+    );
+    send(doc, conn, encoding.toUint8Array(awarenessEncoder));
   }
 };

@@ -1,73 +1,64 @@
-# Turborepo starter
+# Blocks
 
-This is an official npm starter turborepo.
+Real-time collaborative 3D voxel/block editor built as a TypeScript monorepo.
 
-## What's inside?
+## Architecture
 
-This turborepo uses [npm](https://www.npmjs.com/) as a package manager. It includes the following packages/apps:
+- **`packages/core` (`@blocks/core`)**: Zero-UI voxel domain primitives — Zod schemas, spatial index, grid math, serializable scene commands, and Yjs document codec.
+- **`packages/database` (`database`)**: Prisma schema and PostgreSQL client.
+- **`apps/web`**: Next.js + React Three Fiber 3D editor & viewer, Valtio/Yjs real-time store, tRPC API, NextAuth (Google).
+- **`apps/ws-server`**: Express + WebSocket Yjs sync server with Redis session caching and PostgreSQL persistence.
 
-### Apps and Packages
+## Prerequisites
 
-- `docs`: a [Next.js](https://nextjs.org/) app
-- `web`: another [Next.js](https://nextjs.org/) app
-- `ui`: a stub React component library shared by both `web` and `docs` applications
-- `eslint-config-custom`: `eslint` configurations (includes `eslint-config-next` and `eslint-config-prettier`)
-- `tsconfig`: `tsconfig.json`s used throughout the monorepo
+- Node.js >= 20 (tested on Node 22)
+- Docker (for local PostgreSQL and Redis)
 
-Each package/app is 100% [TypeScript](https://www.typescriptlang.org/).
+## Getting Started
 
-### Utilities
+1. **Install dependencies**
 
-This turborepo has some additional tools already setup for you:
+   ```bash
+   npm install
+   ```
 
-- [TypeScript](https://www.typescriptlang.org/) for static type checking
-- [ESLint](https://eslint.org/) for code linting
-- [Prettier](https://prettier.io) for code formatting
+2. **Configure environment**
 
-### Build
+   ```bash
+   cp .env.example .env
+   ```
 
-To build all apps and packages, run the following command:
+   Fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` if testing OAuth sign-in locally.
 
-```
-cd my-turborepo
-npm run build
-```
+3. **Start Postgres and Redis**
 
-### Develop
+   ```bash
+   docker compose up -d
+   ```
 
-To develop all apps and packages, run the following command:
+4. **Generate Prisma client & push schema**
 
-```
-cd my-turborepo
-npm run dev
-```
+   ```bash
+   npx turbo run db:push
+   ```
 
-### Remote Caching
+5. **Run dev servers**
 
-Turborepo can use a technique known as [Remote Caching](https://turbo.build/repo/docs/core-concepts/remote-caching) to share cache artifacts across machines, enabling you to share build caches with your team and CI/CD pipelines.
+   ```bash
+   npm run dev
+   ```
 
-By default, Turborepo will cache locally. To enable Remote Caching you will need an account with Vercel. If you don't have an account you can [create one](https://vercel.com/signup), then enter the following commands:
+   - Web app: `http://localhost:3000`
+   - WebSocket server: `ws://localhost:4444`
 
-```
-cd my-turborepo
-npx turbo login
-```
+## Scripts
 
-This will authenticate the Turborepo CLI with your [Vercel account](https://vercel.com/docs/concepts/personal-accounts/overview).
-
-Next, you can link your Turborepo to your Remote Cache by running the following command from the root of your turborepo:
-
-```
-npx turbo link
-```
-
-## Useful Links
-
-Learn more about the power of Turborepo:
-
-- [Tasks](https://turbo.build/repo/docs/core-concepts/monorepos/running-tasks)
-- [Caching](https://turbo.build/repo/docs/core-concepts/caching)
-- [Remote Caching](https://turbo.build/repo/docs/core-concepts/remote-caching)
-- [Filtering](https://turbo.build/repo/docs/core-concepts/monorepos/filtering)
-- [Configuration Options](https://turbo.build/repo/docs/reference/configuration)
-- [CLI Usage](https://turbo.build/repo/docs/reference/command-line-reference)
+| Command | Description |
+| --- | --- |
+| `npm run check` | Run `typecheck`, `lint`, and `test:unit` across all workspaces |
+| `npm run typecheck` | Run TypeScript type checking |
+| `npm run lint` | Run ESLint across all workspaces |
+| `npm run test:unit` | Run hermetic unit tests (no DB/Redis required) |
+| `npm run test:e2e` | Run Playwright E2E tests |
+| `npm run build` | Build all packages and apps |
+| `npm run format` | Format with Prettier |

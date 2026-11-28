@@ -3,15 +3,17 @@ import { render } from "@testing-library/react";
 import type { RenderOptions } from "@testing-library/react";
 import ReactThreeTestRenderer from "@react-three/test-renderer";
 
+import { createEmptyEncodedDocument } from "@blocks/core";
 import { createStore } from "@/stores/editor/store";
 import { StoreContext } from "@/stores/editor/useStore";
 import { SessionProvider } from "next-auth/react";
 
-const testModel = {
-  id: "test_model",
-  data: "AQfq7dfVBQAnAQVjdWJlcwVjdWJlcwEnAQVjdWJlcwZsYXllcnMBJwDq7dfVBQEHbGF5ZXJfMQEoAOrt19UFAgRuYW1lAXcHTGF5ZXIgMSgA6u3X1QUCB3Zpc2libGUBeCcBBWN1YmVzCmxheWVyT3JkZXIACADq7dfVBQUBdwdsYXllcl8xAA==",
-  name: "Test Model",
-} as any;
+const createTestModel = () =>
+  ({
+    id: "test_model",
+    data: createEmptyEncodedDocument(),
+    name: "Test Model",
+  }) as any;
 
 const session = {
   user: { id: "user1", name: "User1", email: "user1@example.com" },
@@ -29,7 +31,7 @@ export const renderWithProviders = (
   ui: React.ReactElement,
   {
     // preloadedState = {},
-    store = createStore(testModel),
+    store = createStore(createTestModel()),
     ...renderOptions
   }: ExtendedRenderOptions = {}
 ) => {
@@ -54,7 +56,7 @@ interface ThreeRenderOptions {
 
 export const renderReactThreeWithProvider = async (
   ui: React.ReactElement,
-  { store = createStore(testModel) }: ThreeRenderOptions = {}
+  { store = createStore(createTestModel()) }: ThreeRenderOptions = {}
 ) => {
   const renderer = await ReactThreeTestRenderer.create(
     <SessionProvider session={session}>

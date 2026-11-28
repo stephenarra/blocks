@@ -1,11 +1,26 @@
-import { expect, it, describe } from "vitest";
-import { type inferProcedureInput } from "@trpc/server";
-import { createInnerTRPCContext } from "@/server/api/trpc";
-import { appRouter, type AppRouter } from "@/server/api/root";
-import { type RouterInputs } from "@/utils/api";
+import { expect, it, describe, vi } from "vitest";
 import { mockDeep } from "vitest-mock-extended";
-import { Session } from "next-auth";
-import { PrismaClient } from "database";
+import { type Session } from "next-auth";
+import { type Model, type PrismaClient } from "database";
+
+vi.mock("database", () => ({
+  prisma: {},
+}));
+
+import { createInnerTRPCContext } from "@/server/api/trpc";
+import { appRouter } from "@/server/api/root";
+import { type RouterInputs } from "@/utils/api";
+
+const makeModel = (overrides: Partial<Model> = {}): Model => ({
+  id: "model1",
+  name: "Untitled",
+  data: "",
+  published: false,
+  authorId: "user1",
+  createdAt: new Date("2026-01-01T00:00:00Z"),
+  updatedAt: new Date("2026-01-01T00:00:00Z"),
+  ...overrides,
+});
 
 describe("router", () => {
   it("unauthed user should not be able to create a model", async () => {
@@ -24,24 +39,68 @@ describe("router", () => {
     const ctx = createInnerTRPCContext({ session, prisma });
     const caller = appRouter.createCaller(ctx);
 
-    const mockModel = {
+    const mockModel = makeModel({
       name: "Untitled",
       authorId: "test-user-id",
-    };
+    });
 
-    await prisma.model.create.mockResolvedValue(mockModel);
+    prisma.model.create.mockResolvedValue(mockModel);
 
-    // const input: RouterInputs["model"]["create"] = {};
     const model = await caller.model.create();
 
-    expect(prisma.model.create).toHaveBeenCalled();
     expect(prisma.model.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining(mockModel),
+        data: expect.objectContaining({
+          name: "Untitled",
+          authorId: "test-user-id",
+        }),
       })
     );
 
     expect(model).toEqual(mockModel);
+  });
+
+  it("only owner can update a model", async () => {
+    const prisma = mockDeep<PrismaClient>();
+    const caller1 = appRouter.createCaller(
+      createInnerTRPCContext({
+        session: {
+          expires: new Date().toISOString(),
+          user: { id: "user1", name: "User1" },
+        },
+        prisma,
+      })
+    );
+    const caller2 = appRouter.createCaller(
+      createInnerTRPCContext({
+        session: {
+          expires: new Date().toISOString(),
+          user: { id: "user2", name: "User2" },
+        },
+        prisma,
+      })
+    );
+
+    const existing = makeModel({ authorId: "user2" });
+    const updated = makeModel({
+      authorId: "user2",
+      name: "Renamed",
+      published: true,
+    });
+
+    prisma.model.findUnique.mockResolvedValue(existing);
+    prisma.model.update.mockResolvedValue(updated);
+
+    const input: RouterInputs["model"]["update"] = {
+      id: "model1",
+      data: { name: "Renamed", published: true },
+    };
+
+    await expect(caller1.model.update(input)).rejects.toThrowError(
+      /Only owner/
+    );
+    const result = await caller2.model.update(input);
+    expect(result).toEqual(updated);
   });
 
   it("only owner can delete a model", async () => {
@@ -65,9 +124,9 @@ describe("router", () => {
       })
     );
 
-    const mockModel = { name: "", authorId: "user2" };
-    await prisma.model.findUnique.mockResolvedValue(mockModel);
-    await prisma.model.delete.mockResolvedValue(mockModel);
+    const mockModel = makeModel({ name: "", authorId: "user2" });
+    prisma.model.findUnique.mockResolvedValue(mockModel);
+    prisma.model.delete.mockResolvedValue(mockModel);
 
     const input: RouterInputs["model"]["delete"] = { id: "model1" };
 

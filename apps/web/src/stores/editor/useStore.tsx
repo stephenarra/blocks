@@ -8,9 +8,9 @@ import React, {
 import { type Model } from "database";
 import { useSnapshot } from "valtio";
 import * as yPresence from "y-presence";
-import { pick, uniq } from "lodash";
+import { uniq } from "lodash";
 
-import { createStore, AwarenessProps } from "./store";
+import { createStore, type AwarenessProps } from "./store";
 
 type StoreProps = ReturnType<typeof createStore>;
 
@@ -36,7 +36,7 @@ export const StoreProvider = ({
       };
     },
     // don't rebuild document for existing model
-    [model.id] // eslint-disable-line
+    [model.id] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   if (store === undefined) return null;
@@ -70,16 +70,29 @@ export const useUndoStack = () => {
   const { undoManager } = useStore();
   const [stacks, setStacks] = useState<{
     undoStack: typeof undoManager.undoStack;
-    redoStack: typeof undoManager.undoStack;
-  }>({ undoStack: [], redoStack: [] });
+    redoStack: typeof undoManager.redoStack;
+  }>(() => ({
+    undoStack: [...undoManager.undoStack],
+    redoStack: [...undoManager.redoStack],
+  }));
 
-  undoManager.on("stack-item-added", () => {
-    setStacks(pick(undoManager, ["undoStack", "redoStack"]));
-  });
+  useEffect(() => {
+    const syncStacks = () => {
+      setStacks({
+        undoStack: [...undoManager.undoStack],
+        redoStack: [...undoManager.redoStack],
+      });
+    };
 
-  undoManager.on("stack-item-popped", () => {
-    setStacks(pick(undoManager, ["undoStack", "redoStack"]));
-  });
+    syncStacks();
+    undoManager.on("stack-item-added", syncStacks);
+    undoManager.on("stack-item-popped", syncStacks);
+
+    return () => {
+      undoManager.off("stack-item-added", syncStacks);
+      undoManager.off("stack-item-popped", syncStacks);
+    };
+  }, [undoManager]);
 
   return stacks;
 };
@@ -98,26 +111,41 @@ export const useVisibleCubes = () => {
   const { cubes, layers } = useSharedState();
   return useMemo(() => {
     return Object.keys(cubes)
-      .filter((id) => layers[cubes[id].layer].visible)
-      .map((id) => ({ id, ...cubes[id] }));
+      .filter((id) => {
+        const cube = cubes[id];
+        return Boolean(cube && layers[cube.layer]?.visible);
+      })
+      .map((id) => ({ id, ...cubes[id]! }));
   }, [cubes, layers]);
 };
 
 export const useSelectedCubes = () => {
   const { cubes } = useSharedState();
   const { selected } = useLocalState();
-  return selected.map((id) => ({ id, ...cubes[id] }));
+  return useMemo(
+    () =>
+      selected
+        .filter((id) => Boolean(cubes[id]))
+        .map((id) => ({ id, ...cubes[id]! })),
+    [cubes, selected]
+  );
 };
 
 export const useUsedColors = () => {
   const { cubes } = useSharedState();
-  return uniq(Object.values(cubes).map((d) => d.color));
+  return useMemo(
+    () => uniq(Object.values(cubes).map((d) => d.color)),
+    [cubes]
+  );
 };
 
 export const useLayers = () => {
   const { layers, layerOrder } = useSharedState();
   return useMemo(
-    () => layerOrder.map((id) => ({ id, ...layers[id] })),
+    () =>
+      layerOrder
+        .filter((id) => Boolean(layers[id]))
+        .map((id) => ({ id, ...layers[id]! })),
     [layers, layerOrder]
   );
 };

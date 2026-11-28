@@ -1,37 +1,44 @@
 import http from "http";
 import * as Y from "yjs";
-import WSSharedDoc from "./WSSharedDoc";
+import type WSSharedDoc from "./WSSharedDoc";
 
 const CALLBACK_URL = process.env.CALLBACK_URL
   ? new URL(process.env.CALLBACK_URL)
   : null;
-const CALLBACK_TIMEOUT = parseInt(process.env.CALLBACK_TIMEOUT || "5000");
-const CALLBACK_OBJECTS = process.env.CALLBACK_OBJECTS
-  ? JSON.parse(process.env.CALLBACK_OBJECTS)
+const CALLBACK_TIMEOUT = parseInt(process.env.CALLBACK_TIMEOUT || "5000", 10);
+const CALLBACK_OBJECTS: Record<string, string> = process.env.CALLBACK_OBJECTS
+  ? (JSON.parse(process.env.CALLBACK_OBJECTS) as Record<string, string>)
   : {};
 
-export const isCallbackSet = !!CALLBACK_URL;
+export const isCallbackSet = Boolean(CALLBACK_URL);
 
 export const callbackHandler = (
-  update: Uint8Array,
-  origin: any,
-  doc: WSSharedDoc
+  _update: Uint8Array,
+  _origin: unknown,
+  doc: Y.Doc
 ) => {
-  const room = doc.name;
-  const dataToSend = { room, data: {} };
-  const sharedObjectList = Object.keys(CALLBACK_OBJECTS);
-  sharedObjectList.forEach((sharedObjectName) => {
-    const sharedObjectType = CALLBACK_OBJECTS[sharedObjectName];
-    dataToSend.data[sharedObjectName] = {
-      type: sharedObjectType,
-      content: getContent(sharedObjectName, sharedObjectType, doc).toJSON(),
-    };
-  });
-  callbackRequest(CALLBACK_URL, CALLBACK_TIMEOUT, dataToSend);
+  if (!CALLBACK_URL) return;
+  const wsDoc = doc as WSSharedDoc;
+  const room = wsDoc.name;
+  const data: Record<string, { type: string; content: unknown }> = {};
+
+  for (const [sharedObjectName, sharedObjectType] of Object.entries(
+    CALLBACK_OBJECTS
+  )) {
+    const content = getContent(sharedObjectName, sharedObjectType, wsDoc);
+    if (content) {
+      data[sharedObjectName] = {
+        type: sharedObjectType,
+        content: content.toJSON(),
+      };
+    }
+  }
+
+  callbackRequest(CALLBACK_URL, CALLBACK_TIMEOUT, { room, data });
 };
 
 const callbackRequest = (url: URL, timeout: number, data: object) => {
-  const _data = JSON.stringify(data);
+  const payload = JSON.stringify(data);
   const options = {
     hostname: url.hostname,
     port: url.port,
@@ -40,20 +47,20 @@ const callbackRequest = (url: URL, timeout: number, data: object) => {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Content-Length": _data.length,
+      "Content-Length": Buffer.byteLength(payload),
     },
   };
 
   const req = http.request(options);
   req.on("timeout", () => {
     console.warn("Callback request timed out.");
-    req.abort();
+    req.destroy();
   });
   req.on("error", (e) => {
     console.error("Callback request error.", e);
-    req.abort();
+    req.destroy();
   });
-  req.write(_data);
+  req.write(payload);
   req.end();
 };
 
@@ -61,7 +68,7 @@ const getContent = (
   objName: string,
   objType: string,
   doc: WSSharedDoc
-): Y.AbstractType<any> => {
+): { toJSON: () => unknown } | null => {
   switch (objType) {
     case "Array":
       return doc.getArray(objName);
@@ -71,9 +78,7 @@ const getContent = (
       return doc.getText(objName);
     case "XmlFragment":
       return doc.getXmlFragment(objName);
-    // case "XmlElement":
-    //   return doc.getXmlElement(objName);
-    // default:
-    //   return {};
+    default:
+      return null;
   }
 };
