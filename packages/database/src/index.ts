@@ -28,7 +28,9 @@ function normalizeDatabaseUrl(rawUrl: string | undefined): string | undefined {
 
 const globalForPrisma = globalThis as unknown as { prisma: PrismaClient };
 
-const databaseUrl = normalizeDatabaseUrl(process.env.DATABASE_URL);
+const databaseUrl = normalizeDatabaseUrl(
+  process.env.DB_DATABASE_URL || process.env.DATABASE_URL
+);
 
 export const prisma =
   globalForPrisma.prisma ||
