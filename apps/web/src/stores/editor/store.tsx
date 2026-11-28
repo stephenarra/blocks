@@ -114,7 +114,11 @@ const hasSymmetry = (axes: SymmetryAxes) =>
 
 export const createStore = (model: Model) => {
   const ydoc = getBaseDocument(model.data);
-  const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc);
+  // Disable BroadcastChannel so every tab syncs exclusively through the authoritative
+  // Cloudflare Durable Object room (prevents stale tabs from cross-talking locally).
+  const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc, {
+    disableBc: true,
+  });
 
   const ymap = ydoc.getMap(YJS_ROOT_MAP);
 
@@ -173,8 +177,26 @@ export const createStore = (model: Model) => {
   const handlePageHide = () => {
     void flush();
   };
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      void flush();
+    } else if (
+      document.visibilityState === "visible" &&
+      !provider.wsconnected &&
+      typeof provider.connect === "function"
+    ) {
+      provider.connect();
+    }
+  };
+  const handleOnline = () => {
+    if (!provider.wsconnected && typeof provider.connect === "function") {
+      provider.connect();
+    }
+  };
   if (typeof window !== "undefined") {
     window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
   }
 
   provider.awareness.setLocalState({
@@ -379,6 +401,8 @@ export const createStore = (model: Model) => {
     destroy: () => {
       if (typeof window !== "undefined") {
         window.removeEventListener("pagehide", handlePageHide);
+        window.removeEventListener("online", handleOnline);
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
       }
       if (typeof provider.off === "function") {
         provider.off("sync", handleProviderSync);

@@ -16,6 +16,7 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
   return (
     <Canvas
       shadows
+      frameloop={orbit ? "always" : "demand"}
       camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
     >
       <ambientLight intensity={0.3} />

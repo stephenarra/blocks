@@ -9,6 +9,8 @@ vi.mock("y-websocket", () => {
     return {
       on: vi.fn(),
       off: vi.fn(),
+      connect: vi.fn(),
+      wsconnected: false,
       awareness: {
         clientID,
         setLocalState: (data: Record<string, unknown>) => {
