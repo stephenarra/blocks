@@ -94,3 +94,26 @@ export const playRotateSound = () => {
 export const playUndoSound = () => {
   playTone(360, 220, 0.075, "sine", 0.06);
 };
+
+export const playSnapSound = () => {
+  playTone(310, 560, 0.055, "triangle", 0.09, 0);
+  playTone(620, 740, 0.045, "sine", 0.05, 0.035);
+};
+
+export const playWarningSound = () => {
+  playTone(220, 180, 0.09, "sawtooth", 0.05, 0);
+};
+
+export const playLaunchSound = () => {
+  playTone(140, 420, 0.24, "sawtooth", 0.07, 0);
+  playTone(280, 760, 0.28, "triangle", 0.08, 0.08);
+};
+
+export const playLaserSound = () => {
+  playTone(980, 260, 0.08, "sawtooth", 0.055);
+};
+
+export const playExplosionSound = () => {
+  playTone(140, 42, 0.26, "sawtooth", 0.11, 0);
+  playTone(95, 36, 0.32, "triangle", 0.09, 0.03);
+};

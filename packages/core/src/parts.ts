@@ -1,8 +1,37 @@
 import { z } from "zod";
+import type { MaterialId } from "./materials";
 import { createRegistry } from "./registry";
 
 export type PartCategory = "shape" | "functional" | "decor";
 export type PartColliderKind = "box" | "convex_hull" | "cylinder" | "sphere";
+export type PartPortKind = "structural" | "mount" | "exhaust" | "muzzle";
+
+export interface PartPort {
+  id: string;
+  /** Outward cardinal normal in local part space (e.g. [0, 0, -1] = forward) */
+  normal: readonly [number, number, number];
+  kind: PartPortKind;
+  /** Port kinds this port can mate with face-to-face */
+  accepts?: readonly PartPortKind[];
+}
+
+export interface PartShipStats {
+  isCore?: boolean;
+  /** Forward thrust force along the part's local -Z axis (opposite +Z exhaust) */
+  thrust?: number;
+  /** Rotational steering authority (Nm) */
+  turnTorque?: number;
+  /** Forward laser firepower per shot */
+  firepower?: number;
+  /** Structural hit points before the part breaks off */
+  hp?: number;
+  /** Default Shipyard accent color */
+  defaultColor?: string;
+  /** Default Shipyard surface material */
+  defaultMaterial?: MaterialId;
+  /** Short one-line role hint for the Shipyard dock */
+  hint?: string;
+}
 
 export const QuarterTurnSchema = z.tuple([
   z.number().int().min(0).max(3),
@@ -27,6 +56,18 @@ export const SHAPED_PART_KINDS = [
 
 export type ShapedPartKind = (typeof SHAPED_PART_KINDS)[number];
 
+export const SHIP_PART_KINDS = [
+  "cockpit",
+  "hull",
+  "wing",
+  "thruster",
+  "gyro",
+  "blaster",
+  "shield",
+] as const;
+
+export type ShipPartKind = (typeof SHIP_PART_KINDS)[number];
+
 export interface PartPhysicsDefaults {
   mass: number;
   friction: number;
@@ -41,6 +82,10 @@ export interface PartDefinition {
   /** Grid footprint in cells (default [1, 1, 1]) */
   footprint?: [number, number, number];
   physics: PartPhysicsDefaults;
+  /** Typed snap sockets / clearance faces in local part space */
+  ports?: readonly PartPort[];
+  /** Optional contraption / ship functional properties */
+  ship?: PartShipStats;
   defaultProps?: Record<string, unknown>;
   /** Cost in budget-limited party games (default 1) */
   budgetCost?: number;
@@ -52,6 +97,15 @@ const DEFAULT_PHYSICS: PartPhysicsDefaults = {
   restitution: 0.1,
   collider: "box",
 };
+
+const ALL_SIX_STRUCTURAL_PORTS: readonly PartPort[] = [
+  { id: "front", normal: [0, 0, -1], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "back", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "right", normal: [1, 0, 0], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "left", normal: [-1, 0, 0], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "top", normal: [0, 1, 0], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "bottom", normal: [0, -1, 0], kind: "structural", accepts: ["structural", "mount"] },
+];
 
 export const BUILTIN_PARTS: readonly PartDefinition[] = [
   {
@@ -109,6 +163,130 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     category: "shape",
     physics: { ...DEFAULT_PHYSICS, mass: 0.7, collider: "convex_hull" },
     budgetCost: 1,
+  },
+  // ── Functional Contraption / Ship Parts ────────────────────────────────────
+  {
+    kind: "cockpit",
+    label: "Cockpit",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 2.0, collider: "box" },
+    ports: ALL_SIX_STRUCTURAL_PORTS,
+    ship: {
+      isCore: true,
+      thrust: 4,
+      turnTorque: 6,
+      hp: 4,
+      defaultColor: "#38BDF8",
+      defaultMaterial: "glossy",
+      hint: "Command core — keep it protected!",
+    },
+    budgetCost: 0,
+  },
+  {
+    kind: "hull",
+    label: "Hull",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 1.0, collider: "box" },
+    ports: ALL_SIX_STRUCTURAL_PORTS,
+    ship: {
+      hp: 2,
+      defaultColor: "#CBD5E1",
+      defaultMaterial: "matte",
+      hint: "Structural frame with 6 snap ports",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "wing",
+    label: "Wing",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.6, collider: "convex_hull" },
+    ports: [
+      { id: "mount_left", normal: [-1, 0, 0], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "mount_right", normal: [1, 0, 0], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "back", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "top", normal: [0, 1, 0], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "bottom", normal: [0, -1, 0], kind: "structural", accepts: ["structural", "mount"] },
+    ],
+    ship: {
+      turnTorque: 3,
+      hp: 2,
+      defaultColor: "#F97316",
+      defaultMaterial: "glossy",
+      hint: "Light aero fin — mounts engines or blasters",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "thruster",
+    label: "Thruster",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 1.2, collider: "cylinder" },
+    ports: [
+      { id: "mount", normal: [0, 0, -1], kind: "mount", accepts: ["structural"] },
+      { id: "exhaust", normal: [0, 0, 1], kind: "exhaust" },
+    ],
+    ship: {
+      thrust: 14,
+      hp: 2,
+      defaultColor: "#EF4444",
+      defaultMaterial: "metallic",
+      hint: "Main booster — keep rear exhaust clear",
+    },
+    budgetCost: 2,
+  },
+  {
+    kind: "gyro",
+    label: "Gyro",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.9, collider: "box" },
+    ports: ALL_SIX_STRUCTURAL_PORTS,
+    ship: {
+      thrust: 2,
+      turnTorque: 12,
+      hp: 2,
+      defaultColor: "#A855F7",
+      defaultMaterial: "emissive",
+      hint: "Reaction wheel — crisp, agile steering",
+    },
+    budgetCost: 2,
+  },
+  {
+    kind: "blaster",
+    label: "Blaster",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.8, collider: "box" },
+    ports: [
+      { id: "mount", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "muzzle", normal: [0, 0, -1], kind: "muzzle" },
+    ],
+    ship: {
+      firepower: 1,
+      hp: 2,
+      defaultColor: "#FACC15",
+      defaultMaterial: "metallic",
+      hint: "Laser cannon — keep front line-of-fire clear",
+    },
+    budgetCost: 2,
+  },
+  {
+    kind: "shield",
+    label: "Shield",
+    category: "functional",
+    physics: { ...DEFAULT_PHYSICS, mass: 1.4, restitution: 0.7, collider: "box" },
+    ports: [
+      { id: "mount", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_left", normal: [-1, 0, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_right", normal: [1, 0, 0], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 5,
+      defaultColor: "#22D3EE",
+      defaultMaterial: "emissive",
+      hint: "Heavy bumper — absorbs 5 asteroid hits",
+    },
+    budgetCost: 2,
   },
 ];
 
@@ -192,4 +370,59 @@ export const getAutoRotationForNormal = (
   if (nz > 0.5) return [1, 0, 0];
   if (nz < -0.5) return [3, 0, 0];
   return [...DEFAULT_ROTATION];
+};
+
+/**
+ * Exact 90° integer rotation of a 3D vector by a QuarterTurn [rx, ry, rz]
+ * using Three.js's default "XYZ" Euler order (Z applied first, then Y, then X).
+ */
+export const rotateVectorByQuarterTurn = (
+  vec: readonly [number, number, number],
+  rotation?: QuarterTurn | null
+): [number, number, number] => {
+  let [x, y, z] = vec;
+  if (!rotation) return [x, y, z];
+  const rx = ((rotation[0] % 4) + 4) % 4;
+  const ry = ((rotation[1] % 4) + 4) % 4;
+  const rz = ((rotation[2] % 4) + 4) % 4;
+
+  // Apply Z rotation
+  for (let i = 0; i < rz; i++) {
+    const nx = -y;
+    const ny = x;
+    x = nx;
+    y = ny;
+  }
+  // Apply Y rotation
+  for (let i = 0; i < ry; i++) {
+    const nx = z;
+    const nz = -x;
+    x = nx;
+    z = nz;
+  }
+  // Apply X rotation
+  for (let i = 0; i < rx; i++) {
+    const ny = -z;
+    const nz = y;
+    y = ny;
+    z = nz;
+  }
+
+  return [
+    x === 0 ? 0 : x,
+    y === 0 ? 0 : y,
+    z === 0 ? 0 : z,
+  ];
+};
+
+/**
+ * Mirrors a QuarterTurn across the X = 0 plane (useful for symmetric wings/side parts).
+ */
+export const mirrorQuarterTurnX = (
+  rotation?: QuarterTurn | null
+): QuarterTurn => {
+  if (!rotation) return [0, 0, 0];
+  const [rx, ry, rz] = rotation;
+  const wrap = (v: number) => ((v % 4) + 4) % 4;
+  return [wrap(rx), wrap(-ry), wrap(-rz)];
 };

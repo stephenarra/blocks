@@ -97,6 +97,7 @@ const Home: NextPage = () => {
             initial="initial"
             animate="animate"
             transition={{ duration: 0.5 }}
+            className="flex flex-wrap items-center justify-center gap-3 lg:justify-start"
           >
             {user ? (
               <Link href="/dashboard">
@@ -107,6 +108,9 @@ const Home: NextPage = () => {
                 Get Started
               </Button>
             )}
+            <Link href="/shipyard">
+              <Button variant="outline">Play Shipyard 🚀</Button>
+            </Link>
           </motion.div>
         </div>
       </div>

@@ -1,0 +1,698 @@
+import { coordKey } from "./math";
+import {
+  DEFAULT_ROTATION,
+  getPartDefinition,
+  mirrorQuarterTurnX,
+  rotateVectorByQuarterTurn,
+  type PartPort,
+  type QuarterTurn,
+  type ShipPartKind,
+} from "./parts";
+import {
+  DEFAULT_LAYER_ID,
+  DEFAULT_LAYER_NAME,
+  SCENE_SCHEMA_VERSION,
+  WORLD_PRESETS,
+  type Part,
+  type Position,
+  type SceneState,
+} from "./schema";
+
+export interface WorldPort {
+  partId: string;
+  port: PartPort;
+  worldNormal: [number, number, number];
+  targetPos: Position;
+}
+
+export interface OpenSocket {
+  /** World grid coordinate where the candidate part would be placed */
+  position: Position;
+  /** ID of the existing part owning the mated port */
+  hostPartId: string;
+  /** Outward normal from the host part toward `position` */
+  hostNormal: [number, number, number];
+  /** Auto-oriented QuarterTurn so the candidate part mates cleanly */
+  autoRotation: QuarterTurn;
+  /** True when the socket sits on the primary y = 0 ship deck */
+  isDeck: boolean;
+}
+
+export type PlacementStatus = "valid" | "warning" | "invalid";
+
+export interface SocketPlacementResult {
+  position: Position;
+  rotation: QuarterTurn;
+  status: PlacementStatus;
+  warnings: string[];
+  mirrorPosition?: Position;
+  mirrorRotation?: QuarterTurn;
+}
+
+export interface ShipWarning {
+  code:
+    | "no_core"
+    | "no_thrust"
+    | "detached_parts"
+    | "exhaust_blocked"
+    | "muzzle_blocked"
+    | "off_center_thrust";
+  message: string;
+  partIds?: string[];
+}
+
+export interface ShipDiagnostics {
+  hasCore: boolean;
+  coreId: string | null;
+  partCount: number;
+  attachedIds: string[];
+  detachedIds: string[];
+  blockedExhaustIds: string[];
+  blockedMuzzleIds: string[];
+  totalMass: number;
+  /** Net forward (-Z) thrust from attached unobstructed thrusters + core */
+  totalThrust: number;
+  /** Steering authority from core, gyros, and wings */
+  totalTurnTorque: number;
+  /** Number of unobstructed forward-facing blasters */
+  totalFirepower: number;
+  totalHp: number;
+  budgetUsed: number;
+  centerOfMass: Position;
+  /**
+   * Signed yaw torque imbalance caused by off-center forward thrusters.
+   * Negative = pulls left (-X), Positive = pulls right (+X), ~0 = balanced.
+   */
+  thrustImbalance: number;
+  warnings: ShipWarning[];
+  readiness: "ready" | "warning" | "invalid";
+}
+
+const FALLBACK_STRUCTURAL_PORTS: readonly PartPort[] = [
+  { id: "front", normal: [0, 0, -1], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "back", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "right", normal: [1, 0, 0], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "left", normal: [-1, 0, 0], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "top", normal: [0, 1, 0], kind: "structural", accepts: ["structural", "mount"] },
+  { id: "bottom", normal: [0, -1, 0], kind: "structural", accepts: ["structural", "mount"] },
+];
+
+export const getPartPorts = (kind: string): readonly PartPort[] => {
+  const def = getPartDefinition(kind);
+  return def.ports ?? FALLBACK_STRUCTURAL_PORTS;
+};
+
+export const canPortsMate = (a: PartPort, b: PartPort): boolean =>
+  Boolean(a.accepts?.includes(b.kind) && b.accepts?.includes(a.kind));
+
+export const getWorldPortsForPart = (
+  partId: string,
+  part: Pick<Part, "kind" | "position" | "rotation">
+): WorldPort[] => {
+  const ports = getPartPorts(part.kind);
+  return ports.map((port) => {
+    const worldNormal = rotateVectorByQuarterTurn(port.normal, part.rotation);
+    return {
+      partId,
+      port,
+      worldNormal,
+      targetPos: [
+        part.position[0] + worldNormal[0],
+        part.position[1] + worldNormal[1],
+        part.position[2] + worldNormal[2],
+      ],
+    };
+  });
+};
+
+const CANDIDATE_ROTATIONS: readonly QuarterTurn[] = [
+  [0, 0, 0],
+  [0, 1, 0],
+  [0, 2, 0],
+  [0, 3, 0],
+  [0, 0, 2],
+  [1, 0, 0],
+  [3, 0, 0],
+  [0, 0, 1],
+  [0, 0, 3],
+];
+
+const normalsOpposite = (
+  a: readonly [number, number, number],
+  b: readonly [number, number, number]
+): boolean => a[0] === -b[0] && a[1] === -b[1] && a[2] === -b[2];
+
+const hasMatingPortAtRotation = (
+  candidateKind: string,
+  rotation: QuarterTurn,
+  hostPort: PartPort,
+  hostNormal: readonly [number, number, number]
+): boolean => {
+  const candidatePorts = getPartPorts(candidateKind);
+  for (const cp of candidatePorts) {
+    if (!canPortsMate(hostPort, cp)) continue;
+    const wn = rotateVectorByQuarterTurn(cp.normal, rotation);
+    if (normalsOpposite(wn, hostNormal)) {
+      return true;
+    }
+  }
+  return false;
+};
+
+/**
+ * Computes the most intuitive auto-orientation QuarterTurn for attaching
+ * `candidateKind` onto a host port with outward normal `hostNormal`.
+ */
+export const computeBestSocketRotation = (
+  candidateKind: string,
+  hostPort: PartPort,
+  hostNormal: readonly [number, number, number],
+  preferredRotation?: QuarterTurn | null
+): QuarterTurn | null => {
+  if (
+    preferredRotation &&
+    hasMatingPortAtRotation(candidateKind, preferredRotation, hostPort, hostNormal)
+  ) {
+    return [...preferredRotation];
+  }
+
+  // Wing special-case: keep swept trailing edge facing aft (+Z) on both left & right mounts
+  if (candidateKind === "wing") {
+    if (hostNormal[0] > 0) return [0, 0, 0];
+    if (hostNormal[0] < 0) return [0, 0, 2];
+  }
+
+  // Shield special-case: orient curved bumper outward along the host normal
+  if (candidateKind === "shield") {
+    if (hostNormal[2] < 0) return [0, 0, 0]; // nose
+    if (hostNormal[0] > 0) return [0, 3, 0]; // starboard
+    if (hostNormal[0] < 0) return [0, 1, 0]; // port
+    if (hostNormal[2] > 0) return [0, 2, 0]; // rear
+  }
+
+  for (const rot of CANDIDATE_ROTATIONS) {
+    if (hasMatingPortAtRotation(candidateKind, rot, hostPort, hostNormal)) {
+      return [...rot];
+    }
+  }
+  return null;
+};
+
+/**
+ * Lists all open, valid snap sockets in the current scene for a given part kind.
+ * Deduplicates by target cell coordinate, prioritizing main-deck horizontal mounts.
+ */
+export const getOpenSockets = (
+  parts: Record<string, Pick<Part, "kind" | "position" | "rotation">>,
+  candidateKind: string
+): OpenSocket[] => {
+  const occupied = new Set<string>();
+  for (const part of Object.values(parts)) {
+    occupied.add(coordKey(part.position));
+  }
+
+  const byTarget = new Map<string, OpenSocket>();
+
+  for (const [partId, part] of Object.entries(parts)) {
+    const worldPorts = getWorldPortsForPart(partId, part);
+    for (const wp of worldPorts) {
+      if (!wp.port.accepts || wp.port.accepts.length === 0) continue;
+      const key = coordKey(wp.targetPos);
+      if (occupied.has(key)) continue;
+
+      const autoRotation = computeBestSocketRotation(
+        candidateKind,
+        wp.port,
+        wp.worldNormal
+      );
+      if (!autoRotation) continue;
+
+      const isHorizontal = wp.worldNormal[1] === 0;
+      const existing = byTarget.get(key);
+      if (!existing || (isHorizontal && existing.hostNormal[1] !== 0)) {
+        byTarget.set(key, {
+          position: wp.targetPos,
+          hostPartId: partId,
+          hostNormal: wp.worldNormal,
+          autoRotation,
+          isDeck: wp.targetPos[1] === 0,
+        });
+      }
+    }
+  }
+
+  return Array.from(byTarget.values());
+};
+
+/**
+ * Evaluates placing `candidateKind` at `targetPos` (with optional Mirror X)
+ * and returns instant green / amber / red feedback before the user clicks.
+ */
+export const evaluateSocketPlacement = (
+  parts: Record<string, Part>,
+  candidateKind: string,
+  targetPos: Position,
+  rotation: QuarterTurn,
+  mirrorX = false
+): SocketPlacementResult => {
+  const key = coordKey(targetPos);
+  const occupied = new Map<string, { id: string; part: Part }>();
+  for (const [id, part] of Object.entries(parts)) {
+    occupied.set(coordKey(part.position), { id, part });
+  }
+
+  if (occupied.has(key)) {
+    return {
+      position: targetPos,
+      rotation,
+      status: "invalid",
+      warnings: ["Space is already occupied"],
+    };
+  }
+
+  // Check if at least one adjacent part has a valid mating port
+  let mated = false;
+  const candidatePorts = getWorldPortsForPart("__preview__", {
+    kind: candidateKind,
+    position: targetPos,
+    rotation,
+  });
+
+  for (const cp of candidatePorts) {
+    const neighbor = occupied.get(coordKey(cp.targetPos));
+    if (!neighbor) continue;
+    const neighborPorts = getWorldPortsForPart(neighbor.id, neighbor.part);
+    for (const np of neighborPorts) {
+      if (normalsOpposite(cp.worldNormal, np.worldNormal) && canPortsMate(cp.port, np.port)) {
+        mated = true;
+        break;
+      }
+    }
+    if (mated) break;
+  }
+
+  if (!mated) {
+    return {
+      position: targetPos,
+      rotation,
+      status: "invalid",
+      warnings: ["Must snap to an open structural port"],
+    };
+  }
+
+  // Build hypothetical ship with the placed part (+ mirror twin if enabled)
+  const nextParts: Record<string, Part> = {
+    ...parts,
+    __preview__: {
+      position: targetPos,
+      rotation,
+      kind: candidateKind,
+      color: "#FFFFFF",
+      layer: DEFAULT_LAYER_ID,
+      material: "matte",
+    },
+  };
+
+  let mirrorPosition: Position | undefined;
+  let mirrorRotation: QuarterTurn | undefined;
+
+  if (mirrorX && targetPos[0] !== 0) {
+    const mp: Position = [-targetPos[0], targetPos[1], targetPos[2]];
+    const mKey = coordKey(mp);
+    if (!occupied.has(mKey)) {
+      const mr =
+        candidateKind === "wing"
+          ? ([rotation[0], rotation[1], (rotation[2] + 2) % 4] as QuarterTurn)
+          : mirrorQuarterTurnX(rotation);
+      mirrorPosition = mp;
+      mirrorRotation = mr;
+      nextParts.__preview_mirror__ = {
+        position: mp,
+        rotation: mr,
+        kind: candidateKind,
+        color: "#FFFFFF",
+        layer: DEFAULT_LAYER_ID,
+        material: "matte",
+      };
+    }
+  }
+
+  const diag = analyzeShip(nextParts);
+  const warnings: string[] = [];
+
+  if (
+    diag.blockedExhaustIds.includes("__preview__") ||
+    diag.blockedExhaustIds.includes("__preview_mirror__")
+  ) {
+    warnings.push("Thruster exhaust is blocked!");
+  } else if (diag.blockedExhaustIds.length > 0) {
+    warnings.push("Blocks an existing thruster exhaust!");
+  }
+
+  if (
+    diag.blockedMuzzleIds.includes("__preview__") ||
+    diag.blockedMuzzleIds.includes("__preview_mirror__")
+  ) {
+    warnings.push("Blaster line of fire is blocked!");
+  } else if (diag.blockedMuzzleIds.length > 0) {
+    warnings.push("Blocks an existing blaster!");
+  }
+
+  if (Math.abs(diag.thrustImbalance) > 0.65) {
+    warnings.push(
+      diag.thrustImbalance > 0
+        ? "Off-center thrust — ship will pull left"
+        : "Off-center thrust — ship will pull right"
+    );
+  }
+
+  return {
+    position: targetPos,
+    rotation,
+    status: warnings.length > 0 ? "warning" : "valid",
+    warnings,
+    mirrorPosition,
+    mirrorRotation,
+  };
+};
+
+/**
+ * Pure structural & flight diagnostics for a ship built from `@blocks/core` Parts.
+ * Used both live in the Shipyard HUD and on every impact in Stage 2 Flight!
+ */
+export const analyzeShip = (
+  parts: Record<string, Pick<Part, "kind" | "position" | "rotation">>
+): ShipDiagnostics => {
+  const entries = Object.entries(parts);
+  const byCoord = new Map<string, { id: string; part: Pick<Part, "kind" | "position" | "rotation"> }>();
+  let coreId: string | null = null;
+
+  for (const [id, part] of entries) {
+    byCoord.set(coordKey(part.position), { id, part });
+    const def = getPartDefinition(part.kind);
+    if (def.ship?.isCore && !coreId) {
+      coreId = id;
+    }
+  }
+
+  // Precompute world ports per part
+  const worldPortsById = new Map<string, WorldPort[]>();
+  for (const [id, part] of entries) {
+    worldPortsById.set(id, getWorldPortsForPart(id, part));
+  }
+
+  // BFS from Cockpit Core across valid mated port pairs
+  const attachedSet = new Set<string>();
+  if (coreId) {
+    const queue: string[] = [coreId];
+    attachedSet.add(coreId);
+
+    while (queue.length > 0) {
+      const currentId = queue.shift()!;
+      const ports = worldPortsById.get(currentId) ?? [];
+
+      for (const wp of ports) {
+        if (!wp.port.accepts || wp.port.accepts.length === 0) continue;
+        const neighbor = byCoord.get(coordKey(wp.targetPos));
+        if (!neighbor || attachedSet.has(neighbor.id)) continue;
+
+        const neighborPorts = worldPortsById.get(neighbor.id) ?? [];
+        const mates = neighborPorts.some(
+          (np) =>
+            normalsOpposite(wp.worldNormal, np.worldNormal) &&
+            canPortsMate(wp.port, np.port)
+        );
+        if (mates) {
+          attachedSet.add(neighbor.id);
+          queue.push(neighbor.id);
+        }
+      }
+    }
+  }
+
+  const attachedIds: string[] = [];
+  const detachedIds: string[] = [];
+  for (const [id] of entries) {
+    if (attachedSet.has(id)) {
+      attachedIds.push(id);
+    } else {
+      detachedIds.push(id);
+    }
+  }
+
+  // Clearance checks for exhausts & muzzles on attached parts
+  const blockedExhaustSet = new Set<string>();
+  const blockedMuzzleSet = new Set<string>();
+
+  for (const id of attachedIds) {
+    const ports = worldPortsById.get(id) ?? [];
+    for (const wp of ports) {
+      if (wp.port.kind === "exhaust") {
+        // Check 2 cells behind the nozzle for unobstructed thrust
+        for (let step = 1; step <= 2; step++) {
+          const checkPos: Position = [
+            wp.targetPos[0] + wp.worldNormal[0] * (step - 1),
+            wp.targetPos[1] + wp.worldNormal[1] * (step - 1),
+            wp.targetPos[2] + wp.worldNormal[2] * (step - 1),
+          ];
+          if (byCoord.has(coordKey(checkPos))) {
+            blockedExhaustSet.add(id);
+            break;
+          }
+        }
+      } else if (wp.port.kind === "muzzle") {
+        // Check 8 cells in front of the muzzle so you don't shoot your own hull
+        for (let step = 1; step <= 8; step++) {
+          const checkPos: Position = [
+            wp.targetPos[0] + wp.worldNormal[0] * (step - 1),
+            wp.targetPos[1] + wp.worldNormal[1] * (step - 1),
+            wp.targetPos[2] + wp.worldNormal[2] * (step - 1),
+          ];
+          if (byCoord.has(coordKey(checkPos))) {
+            blockedMuzzleSet.add(id);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // Compute physical & combat stats across attached parts
+  let totalMass = 0;
+  let weightedX = 0;
+  let weightedY = 0;
+  let weightedZ = 0;
+  let totalThrust = 0;
+  let totalTurnTorque = 0;
+  let totalFirepower = 0;
+  let totalHp = 0;
+  let budgetUsed = 0;
+
+  const activeThrusters: Array<{ x: number; thrust: number }> = [];
+
+  for (const id of attachedIds) {
+    const part = parts[id];
+    if (!part) continue;
+    const def = getPartDefinition(part.kind);
+    const mass = def.physics.mass;
+    totalMass += mass;
+    weightedX += part.position[0] * mass;
+    weightedY += part.position[1] * mass;
+    weightedZ += part.position[2] * mass;
+
+    totalHp += def.ship?.hp ?? 1;
+    totalTurnTorque += def.ship?.turnTorque ?? 0;
+    budgetUsed += def.budgetCost ?? 1;
+
+    if (def.ship?.thrust && !blockedExhaustSet.has(id)) {
+      // Forward thrust direction is local -Z rotated into world space
+      const thrustDir = rotateVectorByQuarterTurn([0, 0, -1], part.rotation);
+      const forwardComponent = Math.max(0, -thrustDir[2]);
+      const effectiveThrust = def.ship.thrust * forwardComponent;
+      totalThrust += effectiveThrust;
+      if (effectiveThrust > 0 && !def.ship.isCore) {
+        activeThrusters.push({ x: part.position[0], thrust: effectiveThrust });
+      }
+    }
+
+    if (def.ship?.firepower && !blockedMuzzleSet.has(id)) {
+      totalFirepower += def.ship.firepower;
+    }
+  }
+
+  const centerOfMass: Position =
+    totalMass > 0
+      ? [weightedX / totalMass, weightedY / totalMass, weightedZ / totalMass]
+      : [0, 0, 0];
+
+  // Torque around Y: a thruster at +X pushing toward -Z induces counter-clockwise (left) yaw
+  let thrustImbalance = 0;
+  for (const t of activeThrusters) {
+    thrustImbalance += (t.x - centerOfMass[0]) * (t.thrust / 10);
+  }
+
+  const warnings: ShipWarning[] = [];
+  if (!coreId) {
+    warnings.push({
+      code: "no_core",
+      message: "Ship needs a Cockpit Core to fly",
+    });
+  }
+  if (detachedIds.length > 0) {
+    warnings.push({
+      code: "detached_parts",
+      message: `${detachedIds.length} part${detachedIds.length > 1 ? "s" : ""} disconnected from Cockpit`,
+      partIds: detachedIds,
+    });
+  }
+  if (blockedExhaustSet.size > 0) {
+    warnings.push({
+      code: "exhaust_blocked",
+      message: "Thruster exhaust is blocked by hull",
+      partIds: Array.from(blockedExhaustSet),
+    });
+  }
+  if (blockedMuzzleSet.size > 0) {
+    warnings.push({
+      code: "muzzle_blocked",
+      message: "Blaster line of fire is blocked",
+      partIds: Array.from(blockedMuzzleSet),
+    });
+  }
+  if (totalThrust <= 4) {
+    warnings.push({
+      code: "no_thrust",
+      message: "Add a Thruster on the back for boost!",
+    });
+  }
+  if (Math.abs(thrustImbalance) > 0.65) {
+    warnings.push({
+      code: "off_center_thrust",
+      message:
+        thrustImbalance > 0
+          ? "Off-center thrust — ship pulls left"
+          : "Off-center thrust — ship pulls right",
+    });
+  }
+
+  const readiness: ShipDiagnostics["readiness"] = !coreId
+    ? "invalid"
+    : warnings.length > 0
+      ? "warning"
+      : "ready";
+
+  return {
+    hasCore: Boolean(coreId),
+    coreId,
+    partCount: entries.length,
+    attachedIds,
+    detachedIds,
+    blockedExhaustIds: Array.from(blockedExhaustSet),
+    blockedMuzzleIds: Array.from(blockedMuzzleSet),
+    totalMass,
+    totalThrust,
+    totalTurnTorque,
+    totalFirepower,
+    totalHp,
+    budgetUsed,
+    centerOfMass,
+    thrustImbalance,
+    warnings,
+    readiness,
+  };
+};
+
+// ── Starter Ship Blueprints ───────────────────────────────────────────────────
+
+export type ShipBlueprintId = "core" | "dart" | "gunship";
+
+export interface ShipBlueprintPart {
+  kind: ShipPartKind;
+  position: Position;
+  rotation?: QuarterTurn;
+  color?: string;
+}
+
+export interface ShipBlueprint {
+  id: ShipBlueprintId;
+  label: string;
+  tagline: string;
+  parts: readonly ShipBlueprintPart[];
+}
+
+export const SHIP_BLUEPRINTS: readonly ShipBlueprint[] = [
+  {
+    id: "core",
+    label: "Core Only",
+    tagline: "Blank cockpit — snap your own ship",
+    parts: [{ kind: "cockpit", position: [0, 0, 0] }],
+  },
+  {
+    id: "dart",
+    label: "Star Dart",
+    tagline: "Fast nimble twin-thruster scout",
+    parts: [
+      { kind: "cockpit", position: [0, 0, 0] },
+      { kind: "blaster", position: [0, 0, -1] },
+      { kind: "hull", position: [0, 0, 1] },
+      { kind: "wing", position: [1, 0, 0], rotation: [0, 0, 0] },
+      { kind: "wing", position: [-1, 0, 0], rotation: [0, 0, 2] },
+      { kind: "thruster", position: [1, 0, 1] },
+      { kind: "thruster", position: [-1, 0, 1] },
+    ],
+  },
+  {
+    id: "gunship",
+    label: "Vanguard",
+    tagline: "Shielded twin-blaster cruiser",
+    parts: [
+      { kind: "cockpit", position: [0, 0, 0] },
+      { kind: "shield", position: [0, 0, -1] },
+      { kind: "hull", position: [0, 0, 1] },
+      { kind: "gyro", position: [0, 0, 2] },
+      { kind: "hull", position: [1, 0, 0] },
+      { kind: "hull", position: [-1, 0, 0] },
+      { kind: "blaster", position: [1, 0, -1] },
+      { kind: "blaster", position: [-1, 0, -1] },
+      { kind: "wing", position: [2, 0, 0], rotation: [0, 0, 0] },
+      { kind: "wing", position: [-2, 0, 0], rotation: [0, 0, 2] },
+      { kind: "thruster", position: [1, 0, 1] },
+      { kind: "thruster", position: [-1, 0, 1] },
+      { kind: "thruster", position: [0, 0, 3] },
+    ],
+  },
+];
+
+export const createShipSceneFromBlueprint = (
+  blueprintId: ShipBlueprintId = "core"
+): SceneState => {
+  const bp =
+    SHIP_BLUEPRINTS.find((b) => b.id === blueprintId) ?? SHIP_BLUEPRINTS[0]!;
+  const parts: Record<string, Part> = {};
+
+  bp.parts.forEach((item, idx) => {
+    const def = getPartDefinition(item.kind);
+    parts[`ship_${idx + 1}`] = {
+      position: [...item.position],
+      rotation: item.rotation ? [...item.rotation] : [...DEFAULT_ROTATION],
+      kind: item.kind,
+      color: item.color ?? def.ship?.defaultColor ?? "#CBD5E1",
+      layer: DEFAULT_LAYER_ID,
+      material: def.ship?.defaultMaterial ?? "matte",
+    };
+  });
+
+  return {
+    version: SCENE_SCHEMA_VERSION,
+    bounds: WORLD_PRESETS.workshop.bounds,
+    parts,
+    assemblies: {},
+    layers: {
+      [DEFAULT_LAYER_ID]: {
+        name: DEFAULT_LAYER_NAME,
+        visible: true,
+      },
+    },
+    layerOrder: [DEFAULT_LAYER_ID],
+  };
+};
