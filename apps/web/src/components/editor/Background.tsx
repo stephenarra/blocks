@@ -1,31 +1,127 @@
-import { type ThreeElements } from "@react-three/fiber";
-import { SIZE } from "@/lib/utils";
+import { useMemo } from "react";
+import * as THREE from "three";
+import { Grid } from "@react-three/drei";
+import { useLocalState, useSharedState } from "@/stores/editor/useStore";
+import { getEnvironmentPreset } from "./environments";
 
-const Plane = (props: ThreeElements["mesh"]) => (
-  <mesh {...props} receiveShadow castShadow name="ground">
-    <planeGeometry args={[SIZE, SIZE]} />
-    <meshStandardMaterial transparent={true} opacity={0.2} />
-  </mesh>
-);
+const FLOOR_EXTENT = 240;
 
 const Background = () => {
+  const { bounds } = useSharedState();
+  const { symmetry, environment, playMode } = useLocalState();
+  const env = getEnvironmentPreset(environment);
+
+  const padGeometry = useMemo(() => {
+    if (!bounds) return null;
+    const minX = bounds.min[0] - 0.5;
+    const maxX = bounds.max[0] + 0.5;
+    const minZ = bounds.min[2] - 0.5;
+    const maxZ = bounds.max[2] + 0.5;
+    const pts = [
+      new THREE.Vector3(minX, -0.48, minZ),
+      new THREE.Vector3(maxX, -0.48, minZ),
+      new THREE.Vector3(maxX, -0.48, maxZ),
+      new THREE.Vector3(minX, -0.48, maxZ),
+      new THREE.Vector3(minX, -0.48, minZ),
+    ];
+    return new THREE.BufferGeometry().setFromPoints(pts);
+  }, [bounds]);
+
+  const padSize = useMemo(() => {
+    if (!bounds) return null;
+    const width = bounds.max[0] - bounds.min[0] + 1;
+    const depth = bounds.max[2] - bounds.min[2] + 1;
+    const centerX = (bounds.min[0] + bounds.max[0]) / 2;
+    const centerZ = (bounds.min[2] + bounds.max[2]) / 2;
+    return { width, depth, centerX, centerZ };
+  }, [bounds]);
+
+  const mirrorSpan = padSize ? Math.max(padSize.width, padSize.depth) : 48;
+  const mirrorHeight = bounds ? bounds.max[1] - bounds.min[1] + 1 : 24;
+
   return (
-    <>
-      {/* Bottom */}
-      <Plane
+    <group>
+      {/* Large shadow-receiving & raycastable ground floor at y = -0.5 */}
+      <mesh
+        name="ground"
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[SIZE / 2, -0.01, SIZE / 2]}
+        position={[0, -0.5, 0]}
+        receiveShadow
+      >
+        <planeGeometry args={[FLOOR_EXTENT, FLOOR_EXTENT]} />
+        <shadowMaterial transparent opacity={0.18} />
+      </mesh>
+
+      {/* Infinite fading studio grid */}
+      <Grid
+        position={[0.5, -0.495, 0.5]}
+        args={[FLOOR_EXTENT, FLOOR_EXTENT]}
+        cellSize={1}
+        cellThickness={0.6}
+        cellColor={env.gridCellColor}
+        sectionSize={8}
+        sectionThickness={1.2}
+        sectionColor={env.gridSectionColor}
+        fadeDistance={85}
+        fadeStrength={1.6}
+        infiniteGrid
       />
 
-      {/* Left */}
-      <Plane position={[SIZE / 2, SIZE / 2, -0.01]} />
+      {/* Optional baseplate tint & crisp border when finite WorldBounds is active */}
+      {padSize && (
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[padSize.centerX, -0.498, padSize.centerZ]}
+          receiveShadow
+        >
+          <planeGeometry args={[padSize.width, padSize.depth]} />
+          <meshStandardMaterial
+            color={env.padFillColor}
+            transparent
+            opacity={0.32}
+            roughness={0.95}
+          />
+        </mesh>
+      )}
+      {padGeometry && (
+        <lineLoop geometry={padGeometry}>
+          <lineBasicMaterial
+            color={env.padBorderColor}
+            transparent
+            opacity={0.75}
+          />
+        </lineLoop>
+      )}
 
-      {/* Right */}
-      <Plane
-        rotation={[0, Math.PI / 2, 0]}
-        position={[-0.01, SIZE / 2, SIZE / 2]}
-      />
-    </>
+      {/* Visual Symmetry Mirror Planes (visible in Edit mode when Mirror X/Z is enabled) */}
+      {!playMode && symmetry.x && (
+        <mesh
+          position={[0, mirrorHeight / 2 - 0.5, 0]}
+          rotation={[0, Math.PI / 2, 0]}
+        >
+          <planeGeometry args={[mirrorSpan, mirrorHeight]} />
+          <meshBasicMaterial
+            color="#3B82F6"
+            transparent
+            opacity={0.08}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+      {!playMode && symmetry.z && (
+        <mesh position={[0, mirrorHeight / 2 - 0.5, 0]}>
+          <planeGeometry args={[mirrorSpan, mirrorHeight]} />
+          <meshBasicMaterial
+            color="#EC4899"
+            transparent
+            opacity={0.08}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      )}
+    </group>
   );
 };
 

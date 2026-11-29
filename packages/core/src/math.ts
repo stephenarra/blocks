@@ -1,4 +1,10 @@
-import { Bounds3, DEFAULT_GRID_SIZE, Position, SymmetryAxes } from "./schema";
+import {
+  Bounds3,
+  DEFAULT_WORLD_BOUNDS,
+  Position,
+  SymmetryAxes,
+  WorldBounds,
+} from "./schema";
 
 export const FACE_DIRECTIONS: readonly Position[] = [
   [1, 0, 0],
@@ -17,25 +23,34 @@ export const parseCoordKey = (key: string): Position => {
   if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
     throw new Error(`Invalid coordinate key: "${key}"`);
   }
-  return [parts[0], parts[1], parts[2]];
+  return [parts[0]!, parts[1]!, parts[2]!];
 };
 
+/**
+ * Clamps a position to optional WorldBounds.
+ * When `bounds === null` (infinite sandbox), only floors Y at 0 so parts stay above ground.
+ */
 export const clampPosition = (
   pos: readonly [number, number, number],
-  gridSize = DEFAULT_GRID_SIZE
-): Position => [
-  Math.max(0, Math.min(gridSize, pos[0])),
-  Math.max(0, Math.min(gridSize, pos[1])),
-  Math.max(0, Math.min(gridSize, pos[2])),
-];
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
+): Position => {
+  if (!bounds) {
+    return [pos[0], Math.max(0, pos[1]), pos[2]];
+  }
+  return [
+    Math.max(bounds.min[0], Math.min(bounds.max[0], pos[0])),
+    Math.max(bounds.min[1], Math.min(bounds.max[1], pos[1])),
+    Math.max(bounds.min[2], Math.min(bounds.max[2], pos[2])),
+  ];
+};
 
 export const snapPosition = (
   pos: readonly [number, number, number],
-  gridSize = DEFAULT_GRID_SIZE
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
 ): Position =>
   clampPosition(
     [Math.round(pos[0]), Math.round(pos[1]), Math.round(pos[2])],
-    gridSize
+    bounds
   );
 
 export const getFaceDirection = (faceIndex: number): Position | null => {
@@ -93,39 +108,39 @@ export const getPositionsFromBounds = (bounds: Bounds3): Position[] => {
 };
 
 /**
- * Mirrors positions across the center of the grid along enabled symmetry axes.
+ * Mirrors positions across the centered origin (x = 0, z = 0) along enabled symmetry axes.
  */
 export const expandSymmetryPositions = (
   positions: readonly Position[],
   axes: SymmetryAxes,
-  gridSize = DEFAULT_GRID_SIZE
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
 ): Position[] => {
-  const mirrorMax = gridSize - 1;
   let current: Position[] = positions.map((p) => [p[0], p[1], p[2]]);
 
   if (axes.x) {
     current = [
       ...current,
-      ...current.map((p): Position => [mirrorMax - p[0], p[1], p[2]]),
+      ...current.map((p): Position => [-p[0], p[1], p[2]]),
     ];
   }
   if (axes.y) {
+    const mirrorY = bounds ? bounds.min[1] + bounds.max[1] : 0;
     current = [
       ...current,
-      ...current.map((p): Position => [p[0], mirrorMax - p[1], p[2]]),
+      ...current.map((p): Position => [p[0], mirrorY - p[1], p[2]]),
     ];
   }
   if (axes.z) {
     current = [
       ...current,
-      ...current.map((p): Position => [p[0], p[1], mirrorMax - p[2]]),
+      ...current.map((p): Position => [p[0], p[1], -p[2]]),
     ];
   }
 
   const seen = new Set<string>();
   const unique: Position[] = [];
   for (const p of current) {
-    const clamped = clampPosition(p, gridSize);
+    const clamped = clampPosition(p, bounds);
     const key = coordKey(clamped);
     if (!seen.has(key)) {
       seen.add(key);
@@ -141,9 +156,9 @@ export const expandSymmetryPositions = (
 export const getSpherePositions = (
   center: Position,
   radius: number,
-  options: { hollow?: boolean; gridSize?: number } = {}
+  options: { hollow?: boolean; bounds?: WorldBounds } = {}
 ): Position[] => {
-  const { hollow = false, gridSize = DEFAULT_GRID_SIZE } = options;
+  const { hollow = false, bounds = DEFAULT_WORLD_BOUNDS } = options;
   const r = Math.max(0, Math.round(radius));
   const r2 = (r + 0.25) * (r + 0.25);
   const innerR2 = hollow ? Math.max(0, r - 0.85) * Math.max(0, r - 0.85) : -1;
@@ -157,16 +172,9 @@ export const getSpherePositions = (
           const x = Math.round(center[0] + dx);
           const y = Math.round(center[1] + dy);
           const z = Math.round(center[2] + dz);
-          if (
-            x >= 0 &&
-            x <= gridSize &&
-            y >= 0 &&
-            y <= gridSize &&
-            z >= 0 &&
-            z <= gridSize
-          ) {
-            positions.push([x, y, z]);
-          }
+          if (y < 0) continue;
+          if (bounds && !isPositionInBounds([x, y, z], bounds)) continue;
+          positions.push([x, y, z]);
         }
       }
     }

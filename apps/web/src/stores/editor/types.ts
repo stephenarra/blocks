@@ -15,6 +15,7 @@ import {
 
 export type EditorUiMode = "toybox" | "studio";
 export type CameraViewPreset = "iso" | "front" | "side" | "top";
+export type EnvironmentId = "studio" | "toybox" | "night";
 
 export interface CameraAction {
   seq: number;
@@ -38,6 +39,7 @@ export interface LocalState {
   uiMode: EditorUiMode;
   playMode: boolean;
   turntableMode: boolean;
+  environment: EnvironmentId;
   cameraAction: CameraAction | null;
 }
 
@@ -66,6 +68,7 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   uiMode: "studio",
   playMode: false,
   turntableMode: true,
+  environment: "studio",
   cameraAction: null,
 };
 

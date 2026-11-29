@@ -210,6 +210,7 @@ export const applyCommand = (
     case "fill_sphere": {
       const positions = getSpherePositions(command.center, command.radius, {
         hollow: command.hollow,
+        bounds: state.bounds,
       });
       return applyCommand(
         state,
@@ -537,9 +538,21 @@ export const applyCommand = (
       return result;
     }
 
+    case "set_world_bounds": {
+      state.bounds = command.bounds
+        ? {
+            min: [...command.bounds.min],
+            max: [...command.bounds.max],
+          }
+        : null;
+      result.changed = true;
+      return result;
+    }
+
     case "reset_scene": {
-      const defaults = createDefaultSceneState();
+      const defaults = createDefaultSceneState(state.bounds);
       state.version = defaults.version;
+      state.bounds = defaults.bounds;
       state.parts = defaults.parts;
       state.assemblies = defaults.assemblies;
       state.layers = defaults.layers;

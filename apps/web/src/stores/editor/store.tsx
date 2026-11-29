@@ -35,6 +35,7 @@ import {
   type SpatialIndex,
   type SymmetryAxes,
   type ToolMode,
+  type WorldBounds,
 } from "@blocks/core";
 
 import {
@@ -53,6 +54,7 @@ import {
   type CameraAction,
   type CameraViewPreset,
   type EditorUiMode,
+  type EnvironmentId,
   type LocalState,
 } from "./types";
 import { createRoomSync, getBaseDocument, LOCAL_ORIGIN } from "./sync";
@@ -141,6 +143,7 @@ export const createStore = (model: Model) => {
     if (!sync) return;
     const next = readSceneStateFromYDoc(sync.ydoc);
     sharedState.version = next.version;
+    sharedState.bounds = next.bounds;
     sharedState.parts = next.parts;
     sharedState.assemblies = next.assemblies;
     sharedState.layers = next.layers;
@@ -192,7 +195,7 @@ export const createStore = (model: Model) => {
 
     addCubes: (positions: Position[]) => {
       const expanded = hasSymmetry(localState.symmetry)
-        ? expandSymmetryPositions(positions, localState.symmetry)
+        ? expandSymmetryPositions(positions, localState.symmetry, sharedState.bounds)
         : positions;
       actions.dispatch({
         type: "add_parts",
@@ -357,6 +360,14 @@ export const createStore = (model: Model) => {
 
     setTurntableMode: (enabled: boolean) => {
       localState.turntableMode = enabled;
+    },
+
+    setEnvironment: (environment: EnvironmentId) => {
+      localState.environment = environment;
+    },
+
+    setWorldBounds: (bounds: WorldBounds) => {
+      actions.dispatch({ type: "set_world_bounds", bounds });
     },
 
     recenterCamera: () => {

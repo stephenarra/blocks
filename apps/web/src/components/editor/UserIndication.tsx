@@ -1,11 +1,20 @@
-import { getStampDefinition, rotateStampParts } from "@blocks/core";
+import {
+  expandSymmetryPositions,
+  getStampDefinition,
+  rotateStampParts,
+} from "@blocks/core";
 import {
   type AwarenessProps,
   COLOR_MODE,
   DRAW_MODE,
   STAMP_MODE,
 } from "@/stores/editor/store";
-import { useStore, useUsers } from "@/stores/editor/useStore";
+import {
+  useLocalState,
+  useSharedState,
+  useStore,
+  useUsers,
+} from "@/stores/editor/useStore";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 
 const arr = [DRAW_MODE, COLOR_MODE] as string[];
@@ -16,6 +25,8 @@ const getColor = (data: AwarenessProps) => {
 
 export default function UserIndication() {
   const { clientId } = useStore();
+  const { symmetry } = useLocalState();
+  const { bounds } = useSharedState();
   const users = useUsers();
 
   return (
@@ -23,7 +34,8 @@ export default function UserIndication() {
       {Array.from(users.entries())
         .filter(([, data]) => data.position)
         .map(([id, data]) => {
-          const opacity = id === clientId ? 0.5 : 0.3;
+          const isSelf = id === clientId;
+          const opacity = isSelf ? 0.5 : 0.3;
 
           if (data.mode === STAMP_MODE) {
             const stamp = getStampDefinition(data.activeStampId);
@@ -61,19 +73,32 @@ export default function UserIndication() {
             ? quarterTurnToRadians(data.partRotation)
             : ([0, 0, 0] as [number, number, number]);
 
+          const positions =
+            isSelf && isDraw && (symmetry.x || symmetry.y || symmetry.z)
+              ? expandSymmetryPositions(
+                  [data.position],
+                  symmetry,
+                  bounds as never
+                )
+              : [data.position];
+
           return (
-            <mesh
-              key={id}
-              position={data.position}
-              rotation={rotation}
-              geometry={geometry}
-            >
-              <meshBasicMaterial
-                color={getColor(data)}
-                opacity={opacity}
-                transparent={true}
-              />
-            </mesh>
+            <group key={id}>
+              {positions.map((pos, idx) => (
+                <mesh
+                  key={idx}
+                  position={pos}
+                  rotation={rotation}
+                  geometry={geometry}
+                >
+                  <meshBasicMaterial
+                    color={getColor(data)}
+                    opacity={idx === 0 ? opacity : opacity * 0.65}
+                    transparent={true}
+                  />
+                </mesh>
+              ))}
+            </group>
           );
         })}
     </>

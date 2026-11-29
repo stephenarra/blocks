@@ -47,8 +47,9 @@ describe("@blocks/core math", () => {
     expect(() => parseCoordKey("bad")).toThrow();
   });
 
-  it("snaps and clamps positions to grid bounds", () => {
-    expect(snapPosition([1.4, -5, 25.8])).toEqual([1, 0, 21]);
+  it("snaps and clamps positions to centered WorldBounds and supports unbounded", () => {
+    expect(snapPosition([1.4, -5, 40.8])).toEqual([1, 0, 24]);
+    expect(snapPosition([-50, 3.2, 40.8], null)).toEqual([-50, 3, 41]);
   });
 
   it("computes adjacent position including faceIndex 0 (+X)", () => {
@@ -297,12 +298,12 @@ describe("@blocks/core Yjs codec", () => {
   });
 
   it("supports symmetry, sphere, flood fill, extrude, assemblies, and atomic Yjs undo/redo", () => {
-    const mirrored = expandSymmetryPositions([[2, 0, 3]], { x: true, z: true }, 21);
+    const mirrored = expandSymmetryPositions([[2, 0, 3]], { x: true, z: true });
     expect(mirrored).toEqual([
       [2, 0, 3],
-      [18, 0, 3],
-      [2, 0, 17],
-      [18, 0, 17],
+      [-2, 0, 3],
+      [2, 0, -3],
+      [-2, 0, -3],
     ]);
 
     const sphere = getSpherePositions([5, 5, 5], 1);

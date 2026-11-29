@@ -54,6 +54,44 @@ export const Bounds3Schema = z.object({
 });
 export type Bounds3 = z.infer<typeof Bounds3Schema>;
 
+/** Optional finite build pad bounds; `null` means an unbounded infinite canvas (y >= 0). */
+export const WorldBoundsSchema = Bounds3Schema.nullable();
+export type WorldBounds = z.infer<typeof WorldBoundsSchema>;
+
+export type WorldPresetId = "workshop" | "diorama" | "unbounded";
+
+export interface WorldPreset {
+  id: WorldPresetId;
+  label: string;
+  bounds: WorldBounds;
+}
+
+export const WORLD_PRESETS: Record<WorldPresetId, WorldPreset> = {
+  workshop: {
+    id: "workshop",
+    label: "Workshop (16×16)",
+    bounds: { min: [-8, 0, -8], max: [8, 16, 8] },
+  },
+  diorama: {
+    id: "diorama",
+    label: "Diorama (48×48)",
+    bounds: { min: [-24, 0, -24], max: [24, 32, 24] },
+  },
+  unbounded: {
+    id: "unbounded",
+    label: "Infinite",
+    bounds: null,
+  },
+};
+
+export const WORLD_PRESET_LIST: readonly WorldPreset[] = [
+  WORLD_PRESETS.workshop,
+  WORLD_PRESETS.diorama,
+  WORLD_PRESETS.unbounded,
+];
+
+export const DEFAULT_WORLD_BOUNDS: WorldBounds = WORLD_PRESETS.diorama.bounds;
+
 export const SymmetryAxesSchema = z.object({
   x: z.boolean().optional(),
   y: z.boolean().optional(),
@@ -107,6 +145,7 @@ export type Assembly = z.infer<typeof AssemblySchema>;
 
 export const SceneStateSchema = z.object({
   version: z.literal(SCENE_SCHEMA_VERSION),
+  bounds: WorldBoundsSchema,
   parts: z.record(z.string(), PartSchema),
   assemblies: z.record(z.string(), AssemblySchema),
   layers: z.record(z.string(), LayerSchema),
@@ -132,8 +171,13 @@ export const createDefaultPart = (
     : {}),
 });
 
-export const createDefaultSceneState = (): SceneState => ({
+export const createDefaultSceneState = (
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
+): SceneState => ({
   version: SCENE_SCHEMA_VERSION,
+  bounds: bounds
+    ? { min: [...bounds.min], max: [...bounds.max] }
+    : null,
   parts: {},
   assemblies: {},
   layers: {
@@ -249,6 +293,10 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("reorder_layers"),
     layerOrder: z.array(z.string()),
+  }),
+  z.object({
+    type: z.literal("set_world_bounds"),
+    bounds: WorldBoundsSchema,
   }),
   z.object({
     type: z.literal("reset_scene"),

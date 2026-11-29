@@ -11,15 +11,17 @@ import KeyboardEvents from "./KeyboardEvents";
 import PointerControls from "./PointerControls";
 import SelectedCubes from "./SelectedCubes";
 import PlaySimulation from "./PlaySimulation";
-import { SIZE } from "@/lib/utils";
+import { getEnvironmentPreset } from "./environments";
 import { useLocalState, useSharedState } from "@/stores/editor/useStore";
 
-const DEFAULT_TARGET = new THREE.Vector3(SIZE / 2, SIZE / 2, SIZE / 2);
+const DEFAULT_TARGET = new THREE.Vector3(0, 2, 0);
+const DEFAULT_CAMERA_POS: [number, number, number] = [18, 15, 18];
 
 export default function Scene() {
   const [drag, setDrag] = useState(false);
-  const { playMode } = useLocalState();
+  const { playMode, environment } = useLocalState();
   const sharedState = useSharedState();
+  const env = getEnvironmentPreset(environment);
 
   const dragProps = {
     onDragStart: () => setDrag(true),
@@ -29,31 +31,28 @@ export default function Scene() {
   return (
     <Canvas
       data-testid="scene"
-      shadows
+      shadows="percentage"
       className="touch-none select-none"
-      gl={{ alpha: false }}
-      camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
+      gl={{ alpha: false, antialias: true }}
+      camera={{ fov: 45, position: DEFAULT_CAMERA_POS, near: 0.2, far: 300 }}
     >
-      <color attach="background" args={["white"]} />
+      <color attach="background" args={[env.background]} />
+      <fog attach="fog" args={[env.fogColor, env.fogNear, env.fogFar]} />
       {!playMode && <KeyboardEvents />}
 
-      <Lights />
+      <Lights environmentId={environment} />
 
       {!playMode && <UserIndication />}
       {!playMode && <SelectedCubes />}
 
       {playMode ? (
         <>
-          <group position={[-0.5, -0.5, -0.5]}>
-            <Background />
-          </group>
+          <Background />
           <PlaySimulation sceneState={sharedState as never} />
         </>
       ) : (
         <PointerControls {...dragProps}>
-          <group position={[-0.5, -0.5, -0.5]}>
-            <Background />
-          </group>
+          <Background />
           <Cubes />
         </PointerControls>
       )}
@@ -73,11 +72,11 @@ const Orbit = ({ drag }: { drag: boolean }) => {
     if (!controls || !cameraAction) return;
 
     const target = DEFAULT_TARGET.clone();
-    const dist = SIZE * 2.4;
+    const dist = 26;
 
     if (cameraAction.type === "recenter") {
       controls.target.copy(target);
-      camera.position.set(SIZE * 2, SIZE * 1.5, SIZE * 2);
+      camera.position.set(...DEFAULT_CAMERA_POS);
       controls.update();
       return;
     }
@@ -91,7 +90,7 @@ const Orbit = ({ drag }: { drag: boolean }) => {
       } else if (cameraAction.view === "top") {
         camera.position.set(target.x, target.y + dist, target.z + 0.01);
       } else {
-        camera.position.set(SIZE * 2, SIZE * 1.5, SIZE * 2);
+        camera.position.set(...DEFAULT_CAMERA_POS);
       }
       controls.update();
       return;
@@ -116,11 +115,11 @@ const Orbit = ({ drag }: { drag: boolean }) => {
         makeDefault
         enableDamping
         dampingFactor={0.08}
-        target={[SIZE / 2, SIZE / 2, SIZE / 2]}
-        minDistance={8}
-        maxDistance={100}
-        minPolarAngle={turntableMode ? 0.16 : 0}
-        maxPolarAngle={turntableMode ? Math.PI / 2 - 0.05 : Math.PI}
+        target={[DEFAULT_TARGET.x, DEFAULT_TARGET.y, DEFAULT_TARGET.z]}
+        minDistance={6}
+        maxDistance={120}
+        minPolarAngle={turntableMode ? 0.14 : 0}
+        maxPolarAngle={turntableMode ? Math.PI / 2 - 0.04 : Math.PI}
         touches={{
           ONE: THREE.TOUCH.ROTATE,
           TWO: THREE.TOUCH.DOLLY_PAN,
@@ -143,15 +142,31 @@ const Orbit = ({ drag }: { drag: boolean }) => {
   );
 };
 
-const Lights = () => {
+const Lights = ({ environmentId }: { environmentId: string }) => {
+  const env = getEnvironmentPreset(environmentId);
   return (
     <>
-      <ambientLight intensity={Math.PI * 0.35} />
-      <pointLight
+      <hemisphereLight
+        args={[env.hemiSky, env.hemiGround, env.hemiIntensity]}
+      />
+      <directionalLight
         castShadow
-        decay={0}
-        intensity={Math.PI * 0.8}
-        position={[200, 200, 0]}
+        color={env.keyColor}
+        intensity={env.keyIntensity}
+        position={env.keyPosition}
+        shadow-mapSize={[2048, 2048]}
+        shadow-bias={-0.0004}
+        shadow-camera-left={-36}
+        shadow-camera-right={36}
+        shadow-camera-top={36}
+        shadow-camera-bottom={-36}
+        shadow-camera-near={2}
+        shadow-camera-far={120}
+      />
+      <directionalLight
+        color={env.rimColor}
+        intensity={env.rimIntensity}
+        position={[-22, 18, -24]}
       />
     </>
   );

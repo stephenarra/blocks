@@ -9,10 +9,15 @@ import {
   getBoundingBoxFromPoints,
   getFaceDirection,
   type Position,
+  type WorldBounds,
 } from "@blocks/core";
 
 import { snap } from "@/lib/utils";
-import { useActions, useLocalState } from "@/stores/editor/useStore";
+import {
+  useActions,
+  useLocalState,
+  useSharedState,
+} from "@/stores/editor/useStore";
 import type { CubeRenderItem } from "./Cubes";
 import { quarterTurnToRadians } from "./parts/geometries";
 import { getTool } from "./tools/registry";
@@ -52,9 +57,13 @@ const getDominantDirection = (
   return [0, 0, tempNormal.z >= 0 ? 1 : -1];
 };
 
-const resolveHit = (evt: R3FEvent, hoverOut: boolean): ToolHit | null => {
+const resolveHit = (
+  evt: R3FEvent,
+  hoverOut: boolean,
+  bounds: WorldBounds
+): ToolHit | null => {
   if (evt.object.name === "ground") {
-    const snapped = snap(evt.point);
+    const snapped = snap(evt.point, bounds);
     return {
       position: [snapped.x, snapped.y, snapped.z],
       shiftKey: evt.shiftKey,
@@ -133,6 +142,7 @@ export default function PointerControls({
 }) {
   const actions = useActions();
   const { mode } = useLocalState();
+  const { bounds } = useSharedState();
   const tool = getTool(mode);
 
   const ref = useRef<THREE.Group>(null);
@@ -166,7 +176,7 @@ export default function PointerControls({
         if (evt.object.type === "Object" || dragInfo.current) return;
         evt.stopPropagation();
 
-        const hit = resolveHit(evt, tool.hoverOut);
+        const hit = resolveHit(evt, tool.hoverOut, bounds as never);
         actions.setPosition(hit ? hit.position : null);
       },
       onPointerOut: () => {
@@ -183,7 +193,7 @@ export default function PointerControls({
           }
         }
         evt.stopPropagation();
-        const hit = resolveHit(evt, tool.hoverOut);
+        const hit = resolveHit(evt, tool.hoverOut, bounds as never);
         dragInfo.current = { down: hit?.position ?? null };
       },
       onPointerUp: ({ event }) => {
@@ -202,7 +212,7 @@ export default function PointerControls({
         if (evt.delta > 10) return; // camera pan
         evt.stopPropagation();
 
-        const hit = resolveHit(evt, tool.hoverOut);
+        const hit = resolveHit(evt, tool.hoverOut, bounds as never);
         if (hit) {
           tool.onClick(actions, hit);
         }
@@ -214,7 +224,8 @@ export default function PointerControls({
           defaultControls.enabled = false;
         }
         const pos =
-          dragInfo.current?.down ?? resolveHit(evt, tool.hoverOut)?.position;
+          dragInfo.current?.down ??
+          resolveHit(evt, tool.hoverOut, bounds as never)?.position;
         if (!pos) return;
 
         dragInfo.current = { start: pos };
@@ -233,7 +244,7 @@ export default function PointerControls({
           actions.setPosition(null);
           return;
         }
-        const hit = resolveHit(evt, tool.hoverOut);
+        const hit = resolveHit(evt, tool.hoverOut, bounds as never);
         actions.setPosition(hit ? hit.position : null);
         if (!hit) return;
 

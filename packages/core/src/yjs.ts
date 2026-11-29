@@ -105,6 +105,11 @@ const ensureYDocInitialized = (ydoc: Y.Doc) => {
     root.set("version", SCENE_SCHEMA_VERSION);
   }
 
+  if (!root.has("bounds")) {
+    const defaults = createDefaultSceneState();
+    root.set("bounds", defaults.bounds);
+  }
+
   let partsMap = root.get("parts") as Y.Map<unknown> | undefined;
   if (!(partsMap instanceof Y.Map)) {
     partsMap = new Y.Map<unknown>();
@@ -200,8 +205,29 @@ export const readSceneStateFromYDoc = (ydoc: Y.Doc): SceneState => {
       ? raw.layerOrder
       : Object.keys(layers);
 
+  const bounds =
+    raw.bounds === null
+      ? null
+      : raw.bounds &&
+          Array.isArray(raw.bounds.min) &&
+          Array.isArray(raw.bounds.max)
+        ? {
+            min: [
+              raw.bounds.min[0],
+              raw.bounds.min[1],
+              raw.bounds.min[2],
+            ] as [number, number, number],
+            max: [
+              raw.bounds.max[0],
+              raw.bounds.max[1],
+              raw.bounds.max[2],
+            ] as [number, number, number],
+          }
+        : defaults.bounds;
+
   return {
     version: SCENE_SCHEMA_VERSION,
+    bounds,
     parts: normalizePartsRecord(raw.parts),
     assemblies: raw.assemblies ?? {},
     layers,
@@ -221,6 +247,12 @@ export const encodeSceneState = (state: SceneState): string => {
   const root = ydoc.getMap<unknown>(YJS_ROOT_MAP);
 
   root.set("version", SCENE_SCHEMA_VERSION);
+  root.set(
+    "bounds",
+    state.bounds
+      ? { min: [...state.bounds.min], max: [...state.bounds.max] }
+      : null
+  );
 
   const partsMap = new Y.Map<unknown>();
   for (const [id, part] of Object.entries(state.parts)) {
@@ -265,8 +297,18 @@ export const applyCommandToYDoc = (
   }
 
   ydoc.transact(() => {
-    const { partsMap, assembliesMap, layersMap, layerOrder } =
+    const { root, partsMap, assembliesMap, layersMap, layerOrder } =
       ensureYDocInitialized(ydoc);
+
+    if (command.type === "set_world_bounds") {
+      root.set(
+        "bounds",
+        state.bounds
+          ? { min: [...state.bounds.min], max: [...state.bounds.max] }
+          : null
+      );
+      return;
+    }
 
     if (command.type === "reset_scene") {
       for (const key of Array.from(partsMap.keys())) {

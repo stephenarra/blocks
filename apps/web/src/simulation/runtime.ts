@@ -85,15 +85,15 @@ export const createSimulationRuntime = async (
   const [gx, gy, gz] = options.gravity ?? [0, -14, 0];
   const world = new RAPIER.World({ x: gx, y: gy, z: gz });
 
-  // Static ground plane matching the editor floor (y = -0.5)
+  // Static ground plane matching the centered editor floor (y = -0.5)
   const groundY = options.groundY ?? -0.5;
-  const floorHalfSize = DEFAULT_GRID_SIZE * 4;
+  const floorHalfSize = DEFAULT_GRID_SIZE * 8;
   const floorCollider = RAPIER.ColliderDesc.cuboid(
     floorHalfSize,
     0.5,
     floorHalfSize
   )
-    .setTranslation(DEFAULT_GRID_SIZE / 2, groundY - 0.5, DEFAULT_GRID_SIZE / 2)
+    .setTranslation(0, groundY - 0.5, 0)
     .setFriction(0.8)
     .setRestitution(0.2);
   world.createCollider(floorCollider);

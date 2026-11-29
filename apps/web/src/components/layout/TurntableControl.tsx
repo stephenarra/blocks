@@ -1,19 +1,46 @@
 import { useRef } from "react";
 import {
   Compass,
+  Grid,
   Lock,
+  Moon,
   RotateCcw,
+  Sparkles,
+  Sun,
   Unlock,
   Volume2,
   VolumeX,
 } from "lucide-react";
+import { WORLD_PRESET_LIST } from "@blocks/core";
+import { Popover, PopoverContent, PopoverTrigger } from "@/lib/ui/popover";
 import { cn } from "@/lib/utils";
-import { useActions, useLocalState } from "@/stores/editor/useStore";
+import {
+  useActions,
+  useLocalState,
+  useSharedState,
+} from "@/stores/editor/useStore";
+import {
+  ENVIRONMENT_LIST,
+  type EnvironmentPresetId,
+} from "@/components/editor/environments";
+
+const ENV_ICONS: Record<EnvironmentPresetId, typeof Sun> = {
+  studio: Sun,
+  toybox: Sparkles,
+  night: Moon,
+};
 
 export const TurntableControl = () => {
-  const { orbitCameraYaw, recenterCamera, setTurntableMode, toggleSound } =
-    useActions();
-  const { turntableMode, soundEnabled } = useLocalState();
+  const {
+    orbitCameraYaw,
+    recenterCamera,
+    setTurntableMode,
+    toggleSound,
+    setEnvironment,
+    setWorldBounds,
+  } = useActions();
+  const { turntableMode, soundEnabled, environment } = useLocalState();
+  const { bounds } = useSharedState();
   const lastX = useRef<number | null>(null);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -37,10 +64,27 @@ export const TurntableControl = () => {
     lastX.current = null;
   };
 
+  const cycleEnvironment = () => {
+    const idx = ENVIRONMENT_LIST.findIndex((e) => e.id === environment);
+    const next = ENVIRONMENT_LIST[(idx + 1) % ENVIRONMENT_LIST.length]!;
+    setEnvironment(next.id);
+  };
+
+  const EnvIcon = ENV_ICONS[environment] ?? Sun;
+  const activeEnvLabel =
+    ENVIRONMENT_LIST.find((e) => e.id === environment)?.label ?? "Studio";
+
+  const activePresetId =
+    bounds === null
+      ? "unbounded"
+      : bounds.max[0] <= 8
+        ? "workshop"
+        : "diorama";
+
   return (
     <div
       data-testid="turntable-control"
-      className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-gray-200 bg-white/95 px-2 py-1 shadow-md backdrop-blur"
+      className="pointer-events-auto flex items-center gap-1 rounded-full border border-gray-200/80 bg-white/90 px-2 py-1 shadow-md backdrop-blur"
     >
       <button
         type="button"
@@ -67,10 +111,10 @@ export const TurntableControl = () => {
           if (e.key === "ArrowLeft") orbitCameraYaw(0.25);
           if (e.key === "ArrowRight") orbitCameraYaw(-0.25);
         }}
-        className="flex h-7 w-28 cursor-grab select-none items-center justify-center gap-1 rounded-full bg-gray-100 px-2 text-[11px] font-medium text-gray-600 touch-none active:cursor-grabbing sm:w-36"
+        className="flex h-7 w-24 cursor-grab select-none items-center justify-center gap-1 rounded-full bg-gray-100 px-2 text-[11px] font-medium text-gray-600 touch-none active:cursor-grabbing sm:w-32"
       >
         <Compass className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-        <span>Drag to Spin</span>
+        <span className="truncate">Spin</span>
       </div>
 
       <button
@@ -97,6 +141,60 @@ export const TurntableControl = () => {
           <Unlock className="h-3.5 w-3.5" />
         )}
       </button>
+
+      {/* 1-click Environment Preset Switcher */}
+      <button
+        type="button"
+        onClick={cycleEnvironment}
+        title={`Environment: ${activeEnvLabel} (click to switch)`}
+        aria-label={`Switch environment (${activeEnvLabel})`}
+        className={cn(
+          "flex h-7 w-7 items-center justify-center rounded-full transition-colors active:scale-95",
+          environment === "night"
+            ? "bg-indigo-100 text-indigo-700 hover:bg-indigo-200"
+            : environment === "toybox"
+              ? "bg-sky-100 text-sky-700 hover:bg-sky-200"
+              : "text-gray-600 hover:bg-gray-100"
+        )}
+      >
+        <EnvIcon className="h-3.5 w-3.5" />
+      </button>
+
+      {/* Canvas Bounds Preset Popover */}
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            title="Canvas bounds"
+            aria-label="Canvas bounds"
+            className="flex h-7 w-7 items-center justify-center rounded-full text-gray-600 transition-colors hover:bg-gray-100 active:scale-95"
+          >
+            <Grid className="h-3.5 w-3.5" />
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" className="w-48 p-2">
+          <div className="mb-1.5 px-1 text-[11px] font-semibold text-gray-500">
+            Canvas Size
+          </div>
+          <div className="flex flex-col gap-1">
+            {WORLD_PRESET_LIST.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => setWorldBounds(preset.bounds)}
+                className={cn(
+                  "rounded-md px-2 py-1.5 text-left text-xs font-medium transition-colors",
+                  activePresetId === preset.id
+                    ? "bg-blue-500 text-white"
+                    : "text-gray-700 hover:bg-gray-100"
+                )}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </PopoverContent>
+      </Popover>
 
       <button
         type="button"
