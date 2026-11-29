@@ -24,15 +24,20 @@ export interface ToolDragPayload {
   shiftKey: boolean;
 }
 
+export type ToolTier = "core" | "advanced" | "experimental";
+
 export interface ToolDefinition {
   id: ToolMode;
   label: string;
   shortcut: string;
   icon: LucideIcon;
+  tier: ToolTier;
   /** If true, hover cursor snaps to the adjacent cell outside the hit cube face */
   hoverOut: boolean;
   /** Whether dragging draws a selection/build box */
   supportsDrag: boolean;
+  /** Whether dragging supports continuous plane-locked 3D brush strokes */
+  supportsStroke?: boolean;
   onClick: (actions: EditorActions, hit: ToolHit) => void;
   onDragEnd?: (actions: EditorActions, drag: ToolDragPayload) => void;
 }

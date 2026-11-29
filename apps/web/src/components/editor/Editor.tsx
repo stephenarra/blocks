@@ -3,12 +3,12 @@ import { useRouter } from "next/router";
 import {
   ChevronDown,
   ChevronLeft,
-  Menu,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   SlidersHorizontal,
   Sparkles,
   Square,
-  X,
 } from "lucide-react";
 
 import Users from "@/components/layout/Users";
@@ -36,22 +36,36 @@ import { api } from "@/utils/api";
 
 import { EditModal } from "./EditModal";
 
+const LABS_STORAGE_KEY = "blocks:show-experimental-tools";
+
 const Editor = () => {
   const router = useRouter();
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const { id, flush } = useStore();
   const { uiMode, playMode } = useLocalState();
-  const { setUiMode, togglePlayMode } = useActions();
+  const { setUiMode, togglePlayMode, setShowExperimentalTools } = useActions();
   const connectionStatus = useConnectionStatus();
   const utils = api.useContext();
 
-  // Default to Toybox mode on phone/tablet viewports for kid-friendly touch ergonomics
+  // Default to Toybox mode on phone/tablet viewports & collapse Studio inspector on narrower laptops
   useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 1024) {
-      setUiMode("toybox");
+    if (typeof window !== "undefined") {
+      if (window.innerWidth < 1024) {
+        setUiMode("toybox");
+        setInspectorOpen(false);
+      } else if (window.innerWidth < 1280) {
+        setInspectorOpen(false);
+      }
+      try {
+        if (window.localStorage.getItem(LABS_STORAGE_KEY) === "1") {
+          setShowExperimentalTools(true);
+        }
+      } catch {
+        // ignore storage errors
+      }
     }
-  }, [setUiMode]);
+  }, [setUiMode, setShowExperimentalTools]);
 
   const { data: model } = api.model.get.useQuery({ id });
 
@@ -68,21 +82,21 @@ const Editor = () => {
 
   return (
     <>
-      <div className="relative flex h-full w-full flex-col">
+      <div className="relative flex h-full w-full flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-gray-200 px-3 sm:px-4">
+        <div className="z-20 flex h-12 shrink-0 items-center justify-between border-b border-gray-200/80 bg-white/95 px-3 backdrop-blur sm:px-4">
           <div className="flex min-w-0 items-center">
             <Link
               href="/dashboard"
               data-testid="back"
-              className="mr-2 rounded bg-gray-100 p-2 sm:mr-4"
+              className="mr-2 rounded-lg bg-gray-100 p-1.5 hover:bg-gray-200 sm:mr-3"
               onClick={handleBackClick}
             >
               <ChevronLeft className="h-4 w-4" />
             </Link>
             <div
               data-testid="model-name"
-              className="flex cursor-pointer items-center truncate rounded px-2 py-1 hover:bg-gray-100"
+              className="flex cursor-pointer items-center truncate rounded-lg px-2 py-1 text-sm font-medium hover:bg-gray-100"
               onClick={() => {
                 setShowModal(true);
               }}
@@ -92,7 +106,7 @@ const Editor = () => {
             </div>
             <div
               data-testid="connection-status"
-              className="ml-2 hidden items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 sm:flex"
+              className="ml-2 hidden items-center gap-1.5 rounded-full bg-gray-100 px-2.5 py-0.5 text-[11px] font-medium text-gray-600 sm:flex"
               title={`Sync server: ${connectionStatus}`}
             >
               <span
@@ -100,21 +114,21 @@ const Editor = () => {
                   connectionStatus === "connected"
                     ? "bg-emerald-500"
                     : connectionStatus === "connecting"
-                    ? "animate-pulse bg-amber-400"
-                    : "bg-red-500"
+                      ? "animate-pulse bg-amber-400"
+                      : "bg-red-500"
                 }`}
               />
               <span>
                 {connectionStatus === "connected"
                   ? "Connected"
                   : connectionStatus === "connecting"
-                  ? "Connecting"
-                  : "Offline"}
+                    ? "Connecting"
+                    : "Offline"}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3">
             {/* Play <-> Edit Simulation Toggle */}
             <button
               type="button"
@@ -173,22 +187,29 @@ const Editor = () => {
               </button>
             </div>
 
-            {!isToybox && (
+            {!isToybox && !playMode && (
               <button
                 type="button"
-                className="inline-flex items-center justify-center rounded-md p-1.5 text-gray-700 hover:bg-gray-100 lg:hidden"
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                data-testid="inspector-toggle"
+                onClick={() => setInspectorOpen((prev) => !prev)}
+                title={inspectorOpen ? "Hide Inspector" : "Show Inspector"}
+                className={cn(
+                  "inline-flex items-center justify-center rounded-lg p-1.5 transition-colors",
+                  inspectorOpen
+                    ? "bg-gray-900 text-white"
+                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                )}
               >
-                <span className="sr-only">Toggle studio panel</span>
-                {mobileMenuOpen ? (
-                  <X className="h-5 w-5" aria-hidden="true" />
+                <span className="sr-only">Toggle studio inspector</span>
+                {inspectorOpen ? (
+                  <PanelRightClose className="h-4 w-4" aria-hidden="true" />
                 ) : (
-                  <Menu className="h-5 w-5" aria-hidden="true" />
+                  <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
                 )}
               </button>
             )}
 
-            <div className="hidden items-center gap-4 sm:flex">
+            <div className="hidden items-center gap-3 sm:flex">
               <Users />
               <ShareButton />
               <UserDropdown />
@@ -196,62 +217,48 @@ const Editor = () => {
           </div>
         </div>
 
-        <div className="relative flex flex-1 overflow-hidden">
-          {/* Floating Undo Controls (Studio Mode) */}
-          {!isToybox && (
-            <div className="absolute right-2 top-2 z-10 rounded bg-white shadow">
-              <Controls />
-            </div>
-          )}
+        {/* Full-Bleed 3D Viewport + Floating Glassmorphic HUD */}
+        <div className="relative flex-1 overflow-hidden">
+          <Scene />
 
-          {/* Desktop Studio Sidebar */}
-          {!isToybox && (
-            <div className="hidden w-[295px] shrink-0 overflow-auto border-r border-gray-200 lg:block">
-              <div className="flex flex-col gap-2 p-2">
-                <ColorPicker />
-                <PartPicker />
-                <StampPicker />
-                <MaterialPicker />
-                <Layers />
-              </div>
-            </div>
-          )}
-
-          {/* Mobile Studio Drawer */}
-          {!isToybox && mobileMenuOpen && (
-            <div className="absolute top-0 bottom-0 left-0 z-20 w-80 overflow-y-auto bg-white shadow-xl lg:hidden">
-              <div className="flex flex-col gap-2 p-2">
-                <ColorPicker />
-                <PartPicker />
-                <StampPicker />
-                <MaterialPicker />
-                <Layers />
-              </div>
-            </div>
-          )}
-
-          {/* Main 3D Canvas */}
-          <div className="relative flex-1">
-            <Scene />
-
-            {/* Studio Tool Bar */}
-            {!isToybox && !playMode && (
-              <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] overflow-x-auto rounded bg-white p-1 shadow">
+          {/* Floating Studio Tool Dock (Top-Left) */}
+          {!isToybox && !playMode && (
+            <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-2">
+              <div className="pointer-events-auto">
                 <CanvasControls />
               </div>
-            )}
-
-            {/* Play Mode Hint Pill */}
-            {playMode && (
-              <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur">
-                Play Mode · Tap any creation to launch it!
+              <div className="pointer-events-auto rounded-2xl border border-gray-200/80 bg-white/90 p-0.5 shadow-lg backdrop-blur-md">
+                <Controls />
               </div>
-            )}
-
-            {/* Turntable Thumb Ring + Recenter */}
-            <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2">
-              <TurntableControl />
             </div>
+          )}
+
+          {/* Collapsible Floating Studio Inspector (Right Side) */}
+          {!isToybox && !playMode && inspectorOpen && (
+            <aside
+              data-testid="studio-inspector"
+              className="absolute right-3 top-3 bottom-16 z-20 w-[280px] overflow-y-auto rounded-2xl border border-gray-200/80 bg-white/90 p-2.5 shadow-xl backdrop-blur-md"
+            >
+              <div className="flex flex-col gap-2.5">
+                <ColorPicker />
+                <PartPicker />
+                <StampPicker />
+                <MaterialPicker />
+                <Layers />
+              </div>
+            </aside>
+          )}
+
+          {/* Play Mode Hint Pill */}
+          {playMode && (
+            <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur">
+              Play Mode · Tap any creation to launch it!
+            </div>
+          )}
+
+          {/* Turntable Thumb Ring + Workplane Stepper + Environment Controls */}
+          <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2">
+            <TurntableControl />
           </div>
         </div>
 

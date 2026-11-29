@@ -17,12 +17,14 @@ import {
 export type EditorUiMode = "toybox" | "studio";
 export type CameraViewPreset = "iso" | "front" | "side" | "top";
 export type EnvironmentId = "studio" | "toybox" | "night";
+export type BuildDragStyle = "brush" | "box";
 
 export interface CameraAction {
   seq: number;
-  type: "recenter" | "view" | "orbit_yaw";
+  type: "recenter" | "view" | "orbit_yaw" | "focus";
   view?: CameraViewPreset;
   deltaYaw?: number;
+  target?: Position;
 }
 
 export interface LocalState {
@@ -33,6 +35,9 @@ export interface LocalState {
   hoverRotation: QuarterTurn | null;
   detailScale: DetailScale;
   autoOrient: boolean;
+  buildDragStyle: BuildDragStyle;
+  workplaneY: number;
+  showExperimentalTools: boolean;
   activeStampId: string;
   soundEnabled: boolean;
   symmetry: SymmetryAxes;
@@ -66,6 +71,9 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   hoverRotation: null,
   detailScale: 1,
   autoOrient: true,
+  buildDragStyle: "brush",
+  workplaneY: 0,
+  showExperimentalTools: false,
   activeStampId: DEFAULT_STAMP_ID,
   soundEnabled: true,
   symmetry: { x: false, y: false, z: false, radial4: false },

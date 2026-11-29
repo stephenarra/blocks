@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Canvas, useThree } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, GizmoHelper, GizmoViewcube } from "@react-three/drei";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
@@ -64,8 +64,28 @@ export default function Scene() {
 
 const Orbit = ({ drag }: { drag: boolean }) => {
   const controlsRef = useRef<OrbitControlsImpl>(null);
+  const focusGoalRef = useRef<THREE.Vector3 | null>(null);
   const { camera } = useThree();
   const { turntableMode, cameraAction } = useLocalState();
+
+  useFrame((_, delta) => {
+    const controls = controlsRef.current;
+    const goal = focusGoalRef.current;
+    if (!controls || !goal) return;
+
+    const alpha = 1 - Math.exp(-Math.min(delta, 0.1) * 12);
+    const prevTarget = controls.target.clone();
+    controls.target.lerp(goal, alpha);
+    // Keep camera's relative offset while smoothly gliding focus to the target block
+    camera.position.add(controls.target.clone().sub(prevTarget));
+    controls.update();
+
+    if (controls.target.distanceToSquared(goal) < 0.0025) {
+      controls.target.copy(goal);
+      focusGoalRef.current = null;
+      controls.update();
+    }
+  });
 
   useEffect(() => {
     const controls = controlsRef.current;
@@ -73,6 +93,17 @@ const Orbit = ({ drag }: { drag: boolean }) => {
 
     const target = DEFAULT_TARGET.clone();
     const dist = 26;
+
+    if (cameraAction.type === "focus" && cameraAction.target) {
+      focusGoalRef.current = new THREE.Vector3(
+        cameraAction.target[0],
+        cameraAction.target[1],
+        cameraAction.target[2]
+      );
+      return;
+    }
+
+    focusGoalRef.current = null;
 
     if (cameraAction.type === "recenter") {
       controls.target.copy(target);

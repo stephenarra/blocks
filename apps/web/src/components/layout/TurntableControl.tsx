@@ -1,5 +1,7 @@
 import { useRef } from "react";
 import {
+  ChevronDown,
+  ChevronUp,
   Compass,
   Grid,
   Lock,
@@ -38,8 +40,11 @@ export const TurntableControl = () => {
     toggleSound,
     setEnvironment,
     setWorldBounds,
+    stepWorkplaneY,
+    setWorkplaneY,
   } = useActions();
-  const { turntableMode, soundEnabled, environment } = useLocalState();
+  const { turntableMode, soundEnabled, environment, workplaneY, playMode } =
+    useLocalState();
   const { bounds } = useSharedState();
   const lastX = useRef<number | null>(null);
 
@@ -141,6 +146,50 @@ export const TurntableControl = () => {
           <Unlock className="h-3.5 w-3.5" />
         )}
       </button>
+
+      {/* Workplane Elevation Stepper (Intentional Depth Slice: [ / ] or Alt+Click) */}
+      {!playMode && (
+        <div
+          data-testid="workplane-stepper"
+          title="Workplane elevation ([ / ] keys or Alt+Click any block)"
+          className={cn(
+            "flex h-7 items-center rounded-full border px-1 text-[11px] font-semibold transition-colors",
+            workplaneY > 0
+              ? "border-blue-300 bg-blue-50 text-blue-700"
+              : "border-gray-200/80 bg-gray-50 text-gray-600"
+          )}
+        >
+          <button
+            type="button"
+            disabled={workplaneY <= 0}
+            onClick={() => stepWorkplaneY(-1)}
+            aria-label="Lower workplane"
+            className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-black/5 disabled:opacity-35"
+          >
+            <ChevronDown className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setWorkplaneY(0)}
+            title={
+              workplaneY > 0
+                ? "Click to reset workplane to ground (Y=0)"
+                : "Workplane at ground level (Y=0)"
+            }
+            className="px-1 tabular-nums"
+          >
+            Y:{workplaneY}
+          </button>
+          <button
+            type="button"
+            onClick={() => stepWorkplaneY(1)}
+            aria-label="Raise workplane"
+            className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-black/5"
+          >
+            <ChevronUp className="h-3 w-3" />
+          </button>
+        </div>
+      )}
 
       {/* 1-click Environment Preset Switcher */}
       <button

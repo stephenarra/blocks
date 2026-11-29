@@ -12,7 +12,19 @@ import {
 
 import Cubes from "@/components/editor/Cubes";
 import Scene from "@/components/editor/Scene";
-import { ERASE_MODE } from "@/stores/editor/store";
+import {
+  ADVANCED_TOOLS,
+  CORE_TOOLS,
+  EXPERIMENTAL_TOOLS,
+  getVisibleTools,
+} from "@/components/editor/tools/registry";
+import {
+  COLOR_MODE,
+  DRAW_MODE,
+  ERASE_MODE,
+  SPHERE_MODE,
+  STAMP_MODE,
+} from "@/stores/editor/store";
 
 describe("Parts & Assemblies", () => {
   it("can add a part", () => {
@@ -266,5 +278,78 @@ describe("Selected", () => {
     store.actions.setMode(ERASE_MODE);
 
     expect(store.localState.selected).toEqual([]);
+  });
+});
+
+describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
+  it("coalesces a continuous 3D brush stroke into a single undo/redo step", () => {
+    const { store } = renderWithProviders(<Scene />);
+
+    // Stream 3 live cells in a single brush stroke
+    store.actions.addCubes([[0, 0, 0]], undefined, {
+      captureUndo: false,
+      pitchStep: 0,
+    });
+    store.actions.addCubes([[1, 0, 0]], undefined, {
+      captureUndo: false,
+      pitchStep: 1,
+    });
+    store.actions.addCubes([[2, 0, 0]], undefined, {
+      captureUndo: false,
+      pitchStep: 2,
+    });
+    store.actions.endStroke();
+
+    expect(Object.keys(store.sharedState.parts).length).toBe(3);
+
+    // One undo reverts the entire stroke
+    store.actions.undo();
+    expect(Object.keys(store.sharedState.parts).length).toBe(0);
+
+    // One redo restores the entire stroke
+    store.actions.redo();
+    expect(Object.keys(store.sharedState.parts).length).toBe(3);
+  });
+
+  it("manages workplane elevation, build drag style, and focus-on-target camera", () => {
+    const { store } = renderWithProviders(<Scene />);
+    expect(store.localState.workplaneY).toBe(0);
+    expect(store.localState.buildDragStyle).toBe("brush");
+
+    store.actions.stepWorkplaneY(3);
+    expect(store.localState.workplaneY).toBe(3);
+    store.actions.stepWorkplaneY(-10);
+    expect(store.localState.workplaneY).toBe(0);
+
+    store.actions.setBuildDragStyle("box");
+    expect(store.localState.buildDragStyle).toBe("box");
+
+    store.actions.focusCamera([4, 2, -3]);
+    expect(store.localState.cameraAction?.type).toBe("focus");
+    expect(store.localState.cameraAction?.target).toEqual([4, 2, -3]);
+  });
+
+  it("partitions tools into core, advanced, and experimental tiers with Labs toggle", () => {
+    const { store } = renderWithProviders(<Scene />);
+
+    expect(CORE_TOOLS.map((t) => t.id)).toEqual([
+      DRAW_MODE,
+      COLOR_MODE,
+      ERASE_MODE,
+      STAMP_MODE,
+    ]);
+    expect(ADVANCED_TOOLS.length).toBeGreaterThanOrEqual(3);
+    expect(EXPERIMENTAL_TOOLS.map((t) => t.id)).toContain(SPHERE_MODE);
+
+    expect(getVisibleTools(false).some((t) => t.id === SPHERE_MODE)).toBe(false);
+    expect(getVisibleTools(true).some((t) => t.id === SPHERE_MODE)).toBe(true);
+
+    // Disabling Labs while on an experimental tool safely returns to Build
+    store.actions.setShowExperimentalTools(true);
+    store.actions.setMode(SPHERE_MODE);
+    expect(store.localState.mode).toBe(SPHERE_MODE);
+
+    store.actions.setShowExperimentalTools(false);
+    expect(store.localState.mode).toBe(DRAW_MODE);
   });
 });

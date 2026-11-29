@@ -53,6 +53,7 @@ import {
   AWARENESS_PROPS,
   DEFAULT_LOCAL_STATE,
   type AwarenessProps,
+  type BuildDragStyle,
   type CameraAction,
   type CameraViewPreset,
   type EditorUiMode,
@@ -84,10 +85,18 @@ export {
   type ToolMode as Mode,
   type LocalState,
   type AwarenessProps,
+  type BuildDragStyle,
   type EditorUiMode,
   type CameraAction,
   type CameraViewPreset,
 };
+
+export interface DispatchOptions {
+  /** If false, merges into the current UndoManager capture group until endStroke() is called */
+  captureUndo?: boolean;
+  /** Optional musical pitch step for continuous 3D brush strokes */
+  pitchStep?: number;
+}
 
 export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
 
@@ -99,14 +108,22 @@ const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
 const hasSymmetry = (axes: SymmetryAxes) =>
   Boolean(axes.x || axes.y || axes.z || axes.radial4);
 
-const playFeedbackForCommand = (command: Command, result: CommandResult) => {
+const playFeedbackForCommand = (
+  command: Command,
+  result: CommandResult,
+  pitchStep?: number
+) => {
   if (!result.changed) return;
   switch (command.type) {
     case "add_parts":
     case "fill_box":
     case "fill_sphere":
     case "extrude_face":
-      playPlaceSound(Math.min(6, Math.max(0, result.createdPartIds.length - 1)));
+      playPlaceSound(
+        pitchStep !== undefined
+          ? pitchStep
+          : Math.min(6, Math.max(0, result.createdPartIds.length - 1))
+      );
       break;
     case "stamp_parts":
     case "add_assembly":
@@ -166,7 +183,7 @@ export const createStore = (model: Model) => {
     /**
      * Execute any serializable @blocks/core Command atomically against the Y.Doc.
      */
-    dispatch: (command: Command): CommandResult => {
+    dispatch: (command: Command, options?: DispatchOptions): CommandResult => {
       const result = applyCommandToYDoc(sync.ydoc, command, {
         spatialIndex,
         origin: LOCAL_ORIGIN,
@@ -182,20 +199,29 @@ export const createStore = (model: Model) => {
         }
         if (command.type === "reset_scene") {
           Object.assign(localState, cloneDeep(DEFAULT_LOCAL_STATE));
-        } else {
+        } else if (options?.captureUndo !== false) {
           sync.capture();
         }
-        playFeedbackForCommand(command, result);
+        playFeedbackForCommand(command, result, options?.pitchStep);
       }
 
       return result;
+    },
+
+    /** Finalize a continuous 3D brush stroke into a single atomic Undo step. */
+    endStroke: () => {
+      sync.capture();
     },
 
     reset: () => {
       actions.dispatch({ type: "reset_scene" });
     },
 
-    addCubes: (positions: Position[], rotationOverride?: QuarterTurn) => {
+    addCubes: (
+      positions: Position[],
+      rotationOverride?: QuarterTurn,
+      options?: DispatchOptions
+    ) => {
       const step = localState.detailScale;
       const expanded = hasSymmetry(localState.symmetry)
         ? expandSymmetryPositions(
@@ -207,18 +233,21 @@ export const createStore = (model: Model) => {
         : positions;
       const scale: Scale3 | undefined =
         step !== 1 ? [step, step, step] : undefined;
-      actions.dispatch({
-        type: "add_parts",
-        positions: expanded,
-        color: localState.color,
-        material: localState.material,
-        kind: localState.partKind,
-        rotation: rotationOverride
-          ? [...rotationOverride]
-          : [...localState.partRotation],
-        scale,
-        layer: localState.activeLayer,
-      });
+      return actions.dispatch(
+        {
+          type: "add_parts",
+          positions: expanded,
+          color: localState.color,
+          material: localState.material,
+          kind: localState.partKind,
+          rotation: rotationOverride
+            ? [...rotationOverride]
+            : [...localState.partRotation],
+          scale,
+          layer: localState.activeLayer,
+        },
+        options
+      );
     },
 
     placeStamp: (origin: Position, stampId?: string) => {
@@ -246,19 +275,30 @@ export const createStore = (model: Model) => {
       return actions.dispatch({ type: "remove_assembly", id });
     },
 
-    removeCubes: (ids: string[]) => {
-      actions.dispatch({ type: "remove_parts", ids });
+    removeCubes: (ids: string[], options?: DispatchOptions) => {
+      return actions.dispatch({ type: "remove_parts", ids }, options);
     },
 
-    updateCubes: (ids: string[], data: Partial<Part>) => {
-      actions.dispatch({ type: "update_parts", ids, patch: data });
+    updateCubes: (
+      ids: string[],
+      data: Partial<Part>,
+      options?: DispatchOptions
+    ) => {
+      return actions.dispatch(
+        { type: "update_parts", ids, patch: data },
+        options
+      );
     },
 
-    updateCubesColor: (ids: string[]) => {
-      actions.updateCubes(ids, {
-        color: localState.color,
-        material: localState.material,
-      });
+    updateCubesColor: (ids: string[], options?: DispatchOptions) => {
+      return actions.updateCubes(
+        ids,
+        {
+          color: localState.color,
+          material: localState.material,
+        },
+        options
+      );
     },
 
     floodFill: (start: Position) => {
@@ -341,6 +381,30 @@ export const createStore = (model: Model) => {
       }
     },
 
+    setBuildDragStyle: (style: BuildDragStyle) => {
+      localState.buildDragStyle = style;
+    },
+
+    setWorkplaneY: (y: number) => {
+      const clamped = Math.max(0, Math.min(48, Math.round(y)));
+      localState.workplaneY = clamped;
+    },
+
+    stepWorkplaneY: (delta: number) => {
+      actions.setWorkplaneY(localState.workplaneY + delta);
+    },
+
+    setShowExperimentalTools: (enabled: boolean) => {
+      localState.showExperimentalTools = enabled;
+      if (!enabled && localState.mode === SPHERE_MODE) {
+        actions.setMode(DRAW_MODE);
+      }
+    },
+
+    toggleExperimentalTools: () => {
+      actions.setShowExperimentalTools(!localState.showExperimentalTools);
+    },
+
     setHoverRotation: (rotation: QuarterTurn | null) => {
       localState.hoverRotation = rotation;
     },
@@ -419,6 +483,14 @@ export const createStore = (model: Model) => {
         seq: (localState.cameraAction?.seq ?? 0) + 1,
         type: "orbit_yaw",
         deltaYaw,
+      };
+    },
+
+    focusCamera: (target: Position) => {
+      localState.cameraAction = {
+        seq: (localState.cameraAction?.seq ?? 0) + 1,
+        type: "focus",
+        target: [...target],
       };
     },
 

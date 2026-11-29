@@ -8,7 +8,7 @@ const FLOOR_EXTENT = 240;
 
 const Background = () => {
   const { bounds } = useSharedState();
-  const { symmetry, environment, playMode } = useLocalState();
+  const { symmetry, environment, playMode, workplaneY } = useLocalState();
   const env = getEnvironmentPreset(environment);
 
   const padGeometry = useMemo(() => {
@@ -91,6 +91,34 @@ const Background = () => {
             opacity={0.75}
           />
         </lineLoop>
+      )}
+
+      {/* Elevated Workplane (Intentional Depth Slice when workplaneY > 0) */}
+      {!playMode && workplaneY > 0 && (
+        <group position={[0, workplaneY - 0.5, 0]}>
+          <mesh name="workplane" rotation={[-Math.PI / 2, 0, 0]}>
+            <planeGeometry args={[FLOOR_EXTENT, FLOOR_EXTENT]} />
+            <meshBasicMaterial
+              color="#3B82F6"
+              transparent
+              opacity={0.05}
+              side={THREE.DoubleSide}
+              depthWrite={false}
+            />
+          </mesh>
+          <Grid
+            position={[0.5, 0.005, 0.5]}
+            args={[padSize ? padSize.width : 48, padSize ? padSize.depth : 48]}
+            cellSize={1}
+            cellThickness={0.7}
+            cellColor="#60A5FA"
+            sectionSize={4}
+            sectionThickness={1.25}
+            sectionColor="#2563EB"
+            fadeDistance={42}
+            fadeStrength={1.8}
+          />
+        </group>
       )}
 
       {/* Visual Symmetry Mirror Planes (visible in Edit mode when Mirror X/Z is enabled) */}

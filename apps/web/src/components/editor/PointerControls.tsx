@@ -4,7 +4,11 @@ import { type ThreeEvent, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { Edges } from "@react-three/drei";
 import {
+  COLOR_MODE,
+  coordKey,
   DEFAULT_PART_KIND,
+  DRAW_MODE,
+  ERASE_MODE,
   getAdjacentPosition,
   getAutoRotationForNormal,
   getBoundingBoxFromPoints,
@@ -12,6 +16,7 @@ import {
   snapPosition,
   type DetailScale,
   type Position,
+  type QuarterTurn,
   type WorldBounds,
 } from "@blocks/core";
 
@@ -28,15 +33,32 @@ import type { ToolHit } from "./tools/types";
 
 type R3FEvent = ThreeEvent<PointerEvent> | ThreeEvent<MouseEvent>;
 
-interface DragInfo {
+interface BoxDragInfo {
+  kind: "box";
   down?: Position | null;
+  downHit?: ToolHit | null;
   start?: Position;
   end?: Position;
   box?: THREE.Box3;
 }
 
+interface StrokeDragInfo {
+  kind: "stroke";
+  plane: THREE.Plane;
+  lockedNormal: Position;
+  lockedOrigin: Position;
+  lockedRotation?: QuarterTurn;
+  visitedKeys: Set<string>;
+  visitedIds: Set<string>;
+  strokeCount: number;
+  lastPoint: THREE.Vector3;
+}
+
+type DragInfo = BoxDragInfo | StrokeDragInfo;
+
 const tempNormal = new THREE.Vector3();
 const tempEuler = new THREE.Euler();
+const tempIntersect = new THREE.Vector3();
 
 const getDominantDirection = (
   normal: THREE.Vector3,
@@ -66,12 +88,17 @@ const resolveHit = (
   bounds: WorldBounds,
   detailScale: DetailScale,
   autoOrient: boolean,
-  partKind: string
+  partKind: string,
+  workplaneY: number
 ): ToolHit | null => {
-  if (evt.object.name === "ground") {
+  if (evt.object.name === "ground" || evt.object.name === "workplane") {
     const snapped = snap(evt.point, bounds, detailScale);
+    const y =
+      evt.object.name === "workplane"
+        ? workplaneY + (detailScale - 1) / 2
+        : snapped.y;
     return {
-      position: [snapped.x, snapped.y, snapped.z],
+      position: [snapped.x, y, snapped.z],
       faceDirection: [0, 1, 0],
       autoRotation: autoOrient
         ? getAutoRotationForNormal(partKind, [0, 1, 0])
@@ -170,23 +197,47 @@ export default function PointerControls({
   onDragEnd?: () => void;
 }) {
   const actions = useActions();
-  const { mode, detailScale, autoOrient, partKind } = useLocalState();
+  const {
+    mode,
+    detailScale,
+    autoOrient,
+    partKind,
+    buildDragStyle,
+    workplaneY,
+  } = useLocalState();
   const { bounds } = useSharedState();
   const tool = getTool(mode);
+  const useBrushStroke =
+    Boolean(tool.supportsStroke) && buildDragStyle === "brush";
 
   const getHit = (evt: R3FEvent) =>
-    resolveHit(evt, tool.hoverOut, bounds as never, detailScale, autoOrient, partKind);
+    resolveHit(
+      evt,
+      tool.hoverOut,
+      bounds as never,
+      detailScale,
+      autoOrient,
+      partKind,
+      workplaneY
+    );
 
   const ref = useRef<THREE.Group>(null);
   const selectionRef = useRef<THREE.Mesh>(null);
   const dragInfo = useRef<DragInfo | null>(null);
   const activeTouchIds = useRef<Set<number>>(new Set());
   const multiTouchCooldownUntil = useRef<number>(0);
+  const suppressClickUntil = useRef<number>(0);
   const defaultControls = useThree(
     (state) => state.controls as { enabled: boolean } | null
   );
 
   const cancelActiveDrag = () => {
+    if (
+      dragInfo.current?.kind === "stroke" &&
+      dragInfo.current.strokeCount > 0
+    ) {
+      actions.endStroke();
+    }
     dragInfo.current = null;
     if (selectionRef.current) {
       selectionRef.current.visible = false;
@@ -213,11 +264,17 @@ export default function PointerControls({
         actions.setHoverRotation(hit?.autoRotation ?? null);
       },
       onPointerOut: () => {
-        actions.setPosition(null);
-        actions.setHoverRotation(null);
+        if (!dragInfo.current) {
+          actions.setPosition(null);
+          actions.setHoverRotation(null);
+        }
       },
       onPointerDown: ({ event }) => {
         const evt = event as unknown as ThreeEvent<PointerEvent>;
+        // Allow right-click / middle-click to pass through to OrbitControls for pan/orbit
+        if (evt.pointerType === "mouse" && evt.button !== 0) {
+          return;
+        }
         if (evt.pointerType === "touch") {
           activeTouchIds.current.add(evt.pointerId);
           if (activeTouchIds.current.size > 1) {
@@ -228,7 +285,11 @@ export default function PointerControls({
         }
         evt.stopPropagation();
         const hit = getHit(evt);
-        dragInfo.current = { down: hit?.position ?? null };
+        dragInfo.current = {
+          kind: "box",
+          down: hit?.position ?? null,
+          downHit: hit,
+        };
       },
       onPointerUp: ({ event }) => {
         const evt = event as unknown as ThreeEvent<PointerEvent>;
@@ -241,27 +302,102 @@ export default function PointerControls({
       },
       onClick: ({ event }) => {
         const evt = event as unknown as R3FEvent;
-        if (isMultiTouchActive()) return;
+        if (isMultiTouchActive() || Date.now() < suppressClickUntil.current) {
+          return;
+        }
         if (evt.object.type === "Object") return;
         if (evt.delta > 10) return; // camera pan
         evt.stopPropagation();
 
         const hit = getHit(evt);
-        if (hit) {
-          tool.onClick(actions, hit);
+        if (!hit) return;
+
+        // Alt+Click snaps the Workplane elevation directly to the clicked part's height
+        if (evt.altKey && hit.cubePosition) {
+          actions.setWorkplaneY(hit.cubePosition[1]);
+          return;
+        }
+
+        tool.onClick(actions, hit);
+      },
+      onDoubleClick: ({ event }) => {
+        const evt = event as unknown as R3FEvent;
+        if (isMultiTouchActive()) return;
+        const hit = getHit(evt);
+        if (hit?.cubePosition) {
+          evt.stopPropagation();
+          actions.focusCamera(hit.cubePosition);
         }
       },
       onDragStart: ({ event }) => {
         if (!tool.supportsDrag || isMultiTouchActive()) return;
-        const evt = event as unknown as R3FEvent;
+        const evt = event as unknown as ThreeEvent<PointerEvent>;
+        if (evt.pointerType === "mouse" && evt.buttons !== 1) return;
+
+        const initialHit =
+          (dragInfo.current?.kind === "box" ? dragInfo.current.downHit : null) ??
+          getHit(evt);
+        if (!initialHit) return;
+
         if (defaultControls) {
           defaultControls.enabled = false;
         }
-        const pos =
-          dragInfo.current?.down ?? getHit(evt)?.position;
-        if (!pos) return;
 
-        dragInfo.current = { start: pos };
+        // Continuous Plane-Locked 3D Brush Stroke
+        if (useBrushStroke) {
+          const normal: Position = initialHit.faceDirection ?? [0, 1, 0];
+          const origin: Position = initialHit.position;
+          const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+            new THREE.Vector3(normal[0], normal[1], normal[2]),
+            new THREE.Vector3(origin[0], origin[1], origin[2])
+          );
+          const visitedKeys = new Set<string>();
+          const visitedIds = new Set<string>();
+          let strokeCount = 0;
+
+          if (mode === DRAW_MODE) {
+            visitedKeys.add(coordKey(origin));
+            const res = actions.addCubes([origin], initialHit.autoRotation, {
+              captureUndo: false,
+              pitchStep: 0,
+            });
+            if (res.changed) strokeCount = 1;
+          } else if (mode === COLOR_MODE && initialHit.cubeId) {
+            visitedIds.add(initialHit.cubeId);
+            const res = actions.updateCubesColor([initialHit.cubeId], {
+              captureUndo: false,
+              pitchStep: 0,
+            });
+            if (res.changed) strokeCount = 1;
+          } else if (mode === ERASE_MODE && initialHit.cubeId) {
+            visitedIds.add(initialHit.cubeId);
+            const res = actions.removeCubes([initialHit.cubeId], {
+              captureUndo: false,
+              pitchStep: 0,
+            });
+            if (res.changed) strokeCount = 1;
+          }
+
+          dragInfo.current = {
+            kind: "stroke",
+            plane,
+            lockedNormal: normal,
+            lockedOrigin: origin,
+            lockedRotation: initialHit.autoRotation,
+            visitedKeys,
+            visitedIds,
+            strokeCount,
+            lastPoint: new THREE.Vector3(...origin),
+          };
+          actions.setPosition(origin);
+          return;
+        }
+
+        // Bounding-Box Drag (Select / Box Fill / Sphere)
+        dragInfo.current = {
+          kind: "box",
+          start: initialHit.position,
+        };
         if (selectionRef.current) {
           selectionRef.current.visible = true;
         }
@@ -271,8 +407,85 @@ export default function PointerControls({
           cancelActiveDrag();
           return;
         }
-        if (!tool.supportsDrag || !dragInfo.current?.start) return;
+        if (!tool.supportsDrag || !dragInfo.current) return;
         const evt = event as unknown as R3FEvent;
+
+        if (dragInfo.current.kind === "stroke") {
+          const stroke = dragInfo.current;
+
+          if (mode === DRAW_MODE) {
+            // Intersect pointer ray directly with the locked placement plane
+            const ray = evt.ray;
+            if (
+              !ray ||
+              Math.abs(ray.direction.dot(stroke.plane.normal)) < 0.08
+            ) {
+              return;
+            }
+            if (!ray.intersectPlane(stroke.plane, tempIntersect)) {
+              return;
+            }
+            // Guard against wild horizon projections
+            if (tempIntersect.distanceTo(stroke.lastPoint) > 28) {
+              return;
+            }
+
+            const snapped = snapPosition(
+              [tempIntersect.x, tempIntersect.y, tempIntersect.z],
+              bounds as never,
+              detailScale
+            );
+            // Pin the locked normal axis so the stroke never drifts off-plane
+            if (stroke.lockedNormal[0] !== 0) {
+              snapped[0] = stroke.lockedOrigin[0];
+            }
+            if (stroke.lockedNormal[1] !== 0) {
+              snapped[1] = stroke.lockedOrigin[1];
+            }
+            if (stroke.lockedNormal[2] !== 0) {
+              snapped[2] = stroke.lockedOrigin[2];
+            }
+
+            actions.setPosition(snapped);
+            const key = coordKey(snapped);
+            if (!stroke.visitedKeys.has(key)) {
+              stroke.visitedKeys.add(key);
+              stroke.lastPoint.set(snapped[0], snapped[1], snapped[2]);
+              const res = actions.addCubes([snapped], stroke.lockedRotation, {
+                captureUndo: false,
+                pitchStep: stroke.strokeCount,
+              });
+              if (res.changed) {
+                stroke.strokeCount += 1;
+              }
+            }
+            return;
+          }
+
+          // Paint / Erase continuous brush swipe across cubes
+          const hit = getHit(evt);
+          actions.setPosition(hit ? hit.position : null);
+          if (!hit?.cubeId || stroke.visitedIds.has(hit.cubeId)) return;
+
+          stroke.visitedIds.add(hit.cubeId);
+          if (mode === COLOR_MODE) {
+            const res = actions.updateCubesColor([hit.cubeId], {
+              captureUndo: false,
+              pitchStep: stroke.strokeCount,
+            });
+            if (res.changed) stroke.strokeCount += 1;
+          } else if (mode === ERASE_MODE) {
+            const res = actions.removeCubes([hit.cubeId], {
+              captureUndo: false,
+              pitchStep: stroke.strokeCount,
+            });
+            if (res.changed) stroke.strokeCount += 1;
+          }
+          return;
+        }
+
+        // Bounding-Box Drag
+        if (!dragInfo.current.start) return;
         if (evt.intersections.length < 2) {
           actions.setPosition(null);
           return;
@@ -298,6 +511,16 @@ export default function PointerControls({
         if (defaultControls) {
           defaultControls.enabled = true;
         }
+
+        if (dragInfo.current?.kind === "stroke") {
+          if (dragInfo.current.strokeCount > 0) {
+            actions.endStroke();
+            suppressClickUntil.current = Date.now() + 180;
+          }
+          dragInfo.current = null;
+          return;
+        }
+
         if (
           !tool.supportsDrag ||
           !dragInfo.current?.start ||
@@ -321,6 +544,7 @@ export default function PointerControls({
           box: dragInfo.current.box,
           shiftKey: evt.shiftKey,
         });
+        suppressClickUntil.current = Date.now() + 180;
 
         dragInfo.current = null;
         actions.setPosition(null);

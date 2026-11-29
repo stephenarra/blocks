@@ -1,3 +1,5 @@
+import { useMemo } from "react";
+import * as THREE from "three";
 import {
   expandSymmetryPositions,
   getStampDefinition,
@@ -23,11 +25,65 @@ const getColor = (data: AwarenessProps) => {
   return "white";
 };
 
+/**
+ * Vertical "Height Pin" dropped straight from a floating hover ghost down to the floor/workplane
+ * so the user's eye instantaneously reads exact (X, Y, Z) 3D depth.
+ */
+const DepthStem = ({
+  position,
+  scale,
+  floorY,
+  color,
+}: {
+  position: readonly [number, number, number];
+  scale: number;
+  floorY: number;
+  color: string;
+}) => {
+  const bottomY = position[1] - scale * 0.5;
+  const height = bottomY - floorY;
+
+  const lineGeometry = useMemo(() => {
+    if (height <= 0.05) return null;
+    const pts = [
+      new THREE.Vector3(position[0], bottomY, position[2]),
+      new THREE.Vector3(position[0], floorY + 0.01, position[2]),
+    ];
+    return new THREE.BufferGeometry().setFromPoints(pts);
+  }, [position, bottomY, floorY, height]);
+
+  if (!lineGeometry || height <= 0.05) return null;
+
+  return (
+    <group>
+      <lineSegments geometry={lineGeometry}>
+        <lineBasicMaterial color={color} transparent opacity={0.55} />
+      </lineSegments>
+      <mesh
+        position={[position[0], floorY + 0.015, position[2]]}
+        rotation={[-Math.PI / 2, 0, 0]}
+      >
+        <ringGeometry args={[scale * 0.22, scale * 0.36, 20]} />
+        <meshBasicMaterial
+          color={color}
+          transparent
+          opacity={0.5}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
+};
+
 export default function UserIndication() {
   const { clientId } = useStore();
-  const { symmetry, detailScale, autoOrient, hoverRotation } = useLocalState();
+  const { symmetry, detailScale, autoOrient, hoverRotation, workplaneY } =
+    useLocalState();
   const { bounds } = useSharedState();
   const users = useUsers();
+
+  const referenceFloorY = workplaneY > 0 ? workplaneY - 0.5 : -0.5;
 
   return (
     <>
@@ -44,25 +100,35 @@ export default function UserIndication() {
               data.partRotation?.[1] ?? 0
             );
             return (
-              <group key={id} position={data.position}>
-                {rotatedParts.map((part, idx) => (
-                  <mesh
-                    key={idx}
-                    position={part.offset}
-                    rotation={quarterTurnToRadians(part.rotation)}
-                    geometry={getPartGeometry(part.kind)}
-                  >
-                    <meshBasicMaterial
-                      color={
-                        part.useActiveColor
-                          ? data.color
-                          : part.color ?? data.color
-                      }
-                      opacity={opacity}
-                      transparent={true}
-                    />
-                  </mesh>
-                ))}
+              <group key={id}>
+                <group position={data.position}>
+                  {rotatedParts.map((part, idx) => (
+                    <mesh
+                      key={idx}
+                      position={part.offset}
+                      rotation={quarterTurnToRadians(part.rotation)}
+                      geometry={getPartGeometry(part.kind)}
+                    >
+                      <meshBasicMaterial
+                        color={
+                          part.useActiveColor
+                            ? data.color
+                            : part.color ?? data.color
+                        }
+                        opacity={opacity}
+                        transparent={true}
+                      />
+                    </mesh>
+                  ))}
+                </group>
+                {isSelf && (
+                  <DepthStem
+                    position={data.position}
+                    scale={1}
+                    floorY={referenceFloorY}
+                    color="#8B5CF6"
+                  />
+                )}
               </group>
             );
           }
@@ -77,7 +143,9 @@ export default function UserIndication() {
             ? quarterTurnToRadians(activeRot)
             : ([0, 0, 0] as [number, number, number]);
           const ghostScale = isDraw
-            ? (isSelf ? detailScale : data.detailScale ?? 1)
+            ? isSelf
+              ? detailScale
+              : data.detailScale ?? 1
             : 1;
 
           const positions =
@@ -109,6 +177,14 @@ export default function UserIndication() {
                   />
                 </mesh>
               ))}
+              {isSelf && isDraw && (
+                <DepthStem
+                  position={data.position}
+                  scale={ghostScale}
+                  floorY={referenceFloorY}
+                  color="#3B82F6"
+                />
+              )}
             </group>
           );
         })}

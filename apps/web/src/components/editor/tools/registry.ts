@@ -27,6 +27,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Select",
     shortcut: "V",
     icon: MousePointer2,
+    tier: "advanced",
     hoverOut: false,
     supportsDrag: true,
     onClick: (actions, hit) => {
@@ -38,11 +39,13 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
   },
   [DRAW_MODE]: {
     id: DRAW_MODE,
-    label: "Draw",
+    label: "Build",
     shortcut: "D",
     icon: Pencil,
+    tier: "core",
     hoverOut: true,
     supportsDrag: true,
+    supportsStroke: true,
     onClick: (actions, hit) => {
       actions.addCubes([hit.position], hit.autoRotation);
     },
@@ -55,8 +58,10 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Erase",
     shortcut: "E",
     icon: Eraser,
+    tier: "core",
     hoverOut: false,
     supportsDrag: true,
+    supportsStroke: true,
     onClick: (actions, hit) => {
       if (hit.cubeId) {
         actions.removeCubes([hit.cubeId]);
@@ -68,11 +73,13 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
   },
   [COLOR_MODE]: {
     id: COLOR_MODE,
-    label: "Color",
+    label: "Paint",
     shortcut: "C",
     icon: Paintbrush,
+    tier: "core",
     hoverOut: false,
     supportsDrag: true,
+    supportsStroke: true,
     onClick: (actions, hit) => {
       if (hit.cubeId) {
         actions.updateCubesColor([hit.cubeId]);
@@ -87,6 +94,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Bucket Fill",
     shortcut: "B",
     icon: PaintBucket,
+    tier: "advanced",
     hoverOut: false,
     supportsDrag: false,
     onClick: (actions, hit) => {
@@ -100,6 +108,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Extrude Face",
     shortcut: "X",
     icon: Layers,
+    tier: "advanced",
     hoverOut: false,
     supportsDrag: false,
     onClick: (actions, hit) => {
@@ -113,6 +122,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Sphere",
     shortcut: "O",
     icon: Circle,
+    tier: "experimental",
     hoverOut: true,
     supportsDrag: true,
     onClick: (actions, hit) => {
@@ -131,6 +141,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Stamp",
     shortcut: "S",
     icon: Stamp,
+    tier: "core",
     hoverOut: true,
     supportsDrag: false,
     onClick: (actions, hit) => {
@@ -140,15 +151,34 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
 };
 
 export const TOOL_LIST: readonly ToolDefinition[] = [
-  TOOLS[SELECT_MODE],
   TOOLS[DRAW_MODE],
-  TOOLS[STAMP_MODE],
-  TOOLS[ERASE_MODE],
   TOOLS[COLOR_MODE],
+  TOOLS[ERASE_MODE],
+  TOOLS[STAMP_MODE],
+  TOOLS[SELECT_MODE],
   TOOLS[BUCKET_MODE],
   TOOLS[EXTRUDE_MODE],
   TOOLS[SPHERE_MODE],
 ];
+
+export const CORE_TOOLS: readonly ToolDefinition[] = TOOL_LIST.filter(
+  (tool) => tool.tier === "core"
+);
+
+export const ADVANCED_TOOLS: readonly ToolDefinition[] = TOOL_LIST.filter(
+  (tool) => tool.tier === "advanced"
+);
+
+export const EXPERIMENTAL_TOOLS: readonly ToolDefinition[] = TOOL_LIST.filter(
+  (tool) => tool.tier === "experimental"
+);
+
+export const getVisibleTools = (
+  includeExperimental: boolean
+): readonly ToolDefinition[] =>
+  includeExperimental
+    ? TOOL_LIST
+    : TOOL_LIST.filter((tool) => tool.tier !== "experimental");
 
 export const getTool = (mode: ToolMode): ToolDefinition =>
   TOOLS[mode] ?? TOOLS[DRAW_MODE];
