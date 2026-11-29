@@ -2,87 +2,75 @@
 
 ## North Star
 
-**Blocks** is not just a desktop voxel editor. It is a **real-time, multiplayer 3D Toybox & Party Engine** that opens instantly from a link or QR code on any phone, tablet, laptop, or TV — with zero install.
+**Blocks** is a **real-time, multiplayer 3D Toybox, Creative Studio, and Party Engine** that opens instantly from a link or QR code on any phone, tablet, laptop, or TV — with zero install.
 
 Think **LEGO + Jackbox + Besiege + Ultimate Chicken Horse**:
-- A **6-year-old on a phone** can snap together a goofy rocket ship in 60 seconds and immediately launch it.
-- **Friends in a living room** can scan a QR code on a TV, build battle bots on their phones for 90 seconds, and watch them smash into each other in a live 3D physics arena.
-- **Creators and artists** can sculpt expressive dioramas, drop playable contraptions into a remixable gallery, or co-build live with friends and AI agents.
+- A **6-year-old on a phone** can snap together a sleek rocket ship or race car in 45 seconds and immediately launch it with real physics.
+- **Friends in a living room** can scan a QR code on a TV, speed-build battle bots on their phones for 90 seconds, and watch them smash into each other in a live 3D arena.
+- **Creators and artists** can sculpt expressive multi-scale dioramas, publish playable contraptions to a remixable gallery, or co-build live with friends and AI agents.
 
 ---
 
-## Core UX Philosophy: "Magnetic Toys, Not CAD"
+## Core UX Innovation: "Magnetic Multi-Scale Toys, Not CAD"
 
-Most 3D editors feel tedious because they force users to place one cube at a time while wrestling with a 3D camera. Every UX decision in Blocks should optimize for **joy, speed, and touch-first ergonomics**:
+3D editing is notoriously hard — pure 1×1×1 voxels are too chunky to design a sleek car or rocket, while traditional 3D CAD tools are miserable on a phone. Blocks solves this by moving complexity **out of menus and into smart, tactile interactions**:
 
-### 1. Mobile-First & Zero-Camera-Fight
-- **Touch grammar**:
-  - `1-finger tap` → place part / stamp onto hit face.
-  - `1-finger hold + drag` → drag-to-extrude a face or pull out a box/wall in one gesture.
-  - `2-finger drag / pinch` → orbit, pan, and zoom smoothly.
-- **Turntable Mode (default on phones)**: Lock the horizon and let a single thumb spin the model on a subtle bottom turntable ring so kids never flip the camera upside-down.
-- **6-Face View Cube + Reset**: Always-visible chunky cube to snap to Front, Side, Top, or Isometric in one tap.
+### 1. Multi-Scale Granularity Without Tedium (`1×` / `½×` / `¼×` + Stretch)
+- **1-Tap Detail Scale (`●` Chunky `1×` · `◐` Detail `½×` · `·` Micro `¼×`)**:
+  - Block out a car chassis or rocket body in 6 taps at `1×`.
+  - Flip to `½×` to snap headlights, spoilers, fins, windows, and bumpers right onto surfaces at 8× the detail — without rebuilding the body.
+  - Flip to `¼×` for antennas, eyes, gauges, and fine trim.
+- **Pull-to-Stretch (`scale: [sx, sy, sz]`)**:
+  - Touch a face and pull to stretch a cylinder into a sleek `2×6×2` fuselage or a wedge into a `4×1×1` wing. A cool rocket takes 6 parts instead of 300 cubes.
 
-### 2. Kill Cube-by-Cube Tedium
-- **Shaped Parts on the same grid**: Slopes, wedges, arches, cylinders, domes, stairs, and half-plates snap to the exact same grid as cubes — a sleek spaceship or cozy house takes 15 taps instead of 500 cubes.
-- **Kitbash Stamp Tray**: Pre-built, charming assemblies (eyes, wheels, wings, trees, windows, hats, thrusters) that magnetically snap to any surface with one tap.
-- **One-Tap Symmetry**: Mirror X/Z enabled by default for characters, vehicles, and rockets.
-- **Future Accelerators**: 2D finger-sketch → inflated 3D chunky mesh, and voice/prompt → drop-in stamp.
+### 2. Zero-Friction Mobile Gestures
+- **Magnetic Auto-Orient**: Hovering a `wedge`, `dome`, `cylinder`, `wheel`, or `thruster` onto any surface automatically aligns it outward along the hit face normal — wheels face sideways, rocket fins flare outward, eyes face forward with zero manual rotating.
+- **Mirror X/Z + 4× Radial Symmetry**: Visual translucent mirror planes + mirrored ghosts; place 1 rocket fin or wheel and all 4 snap into place around `(0, y, 0)` in one tap.
+- **Direct Contextual Tap Ring**: Tapping an existing part surfaces a compact 4-action ring right around it (*Stretch*, *Rotate*, *Paint*, *Delete*) — no hunting through sidebars.
+- **Starter Chassis ("Never Start From a Blank Void")**: Optional 1-tap starter bases (*Car Chassis*, *Rocket Core*, *Bot Frame*, *Blank Pad*) for instant riffing in kids' play and party rounds.
+- **Zero-Camera-Fight Controls**: 1-finger tap/act, 2-finger orbit/pinch (with multi-touch safety), horizon-locked Turntable Mode + draggable thumb spin ring + 6-face View Cube.
 
-### 3. Tactile Toybox Juice
-- **Curated Toybox Palettes** (Pastel, Neon, Retro, Nature, Primary) up front; full color picker tucked behind an "Advanced" toggle.
-- **Procedural WebAudio Foley**: Soft wooden/plastic *clicks* on place, pitch-rising *pops* on drag-extrude, *whoosh* on undo, physics *crunch/shatter* on erase.
-- **Micro-Animations**: Subtle spring pop-in when parts appear, squash-and-stretch on stamps, and soft ambient-occlusion toy shading so *everything* looks good without manual lighting setup.
-
-### 4. Progressive Disclosure (Kid Mode ↔ Studio Mode)
-- **Toybox Mode (default on mobile & first visit)**: Big chunky bottom dock (Build, Stamps, Paint, Erase, Undo, **Play**). Zero clutter.
-- **Studio Mode (opt-in / desktop)**: Unlocks Layers, Materials, Symmetry axes, fine tools, and export/import — all running on the exact same core engine.
+### 3. Tactile Toybox Juice & Studio Craft
+- **Centered Infinite Grid + Pluggable `WorldBounds`**: No cramped corner walls — an infinite fading studio floor with optional LEGO-baseplate boundaries (*Workshop 16×16*, *Diorama 48×48*, *Infinite*).
+- **Studio Lighting & Environment Presets**: Instant *Studio*, *Toybox*, and *Neon Night* rigs with soft shadows and horizon fog so every material (`matte`, `glossy`, `glass`, `metallic`, `emissive`) looks great immediately.
+- **Curated Palettes + Procedural WebAudio Foley + Spring Pop-In**: Zero-bloat synthesized toybox audio and snappy placement micro-animations.
 
 ---
 
-## Expanding Beyond Plain Voxels
+## Three Editor Profiles on One Modular Engine
 
-Voxels are the **universal snapping grid**, not the only shape. Like LEGO Technic, Blocks layers richer primitives on top of the grid:
+Rather than building separate apps, Blocks runs **3 thin Editor Profiles** over the exact same `@blocks/core` + `Simulation` + `ModelRoom` engine:
 
-1. **Shaped Parts**: `cube`, `wedge`, `corner_wedge`, `cylinder`, `arch`, `dome`, `plate`, `stairs`, `cone` (with 90° snap rotations).
-2. **Functional Toy Parts**: `wheel`, `thruster`, `bumper`, `hinge`, `spring`, `explosive`, `seat`, `cannon`, `booster_pad`, `hazard_spike`, `spawn_pad`, `goal_flag`.
-3. **Assemblies (Prefabs & Contraptions)**: Any group of parts becomes a reusable stamp *or* a rigid physics body when you hit **Play**.
+| Profile | Audience & Context | Active Surface |
+| :--- | :--- | :--- |
+| **Party Rush** | 60–90s live multiplayer rounds on phones (Jackbox / BattleBots / Obstacle Course). | Starter chassis, `1×` & `½×` scale, Magnetic Auto-Orient, Mirror & 4× Radial Symmetry, Functional Toy Parts, Part Budget bar. |
+| **Toybox** | Kids & casual mobile building. | Full-bleed canvas, chunky bottom dock, `1×` & `½×` scale, Curated Palettes, Kitbash Stamps, 1-tap **Play** physics. |
+| **Studio** | Detailed 3D art, dioramas & worlds on desktop/tablet. | Full-bleed canvas + collapsible floating inspector, `1×`/`½×`/`¼×` + Pull-to-Stretch, Layers, Materials, Custom Colors, Unbounded canvas, Export. |
 
 ---
 
 ## Wild Directions & Modes
 
-All of these are **thin modes** built on the same 4 core primitives (`Part`, `Assembly`, `Simulation`, `Session` — see [PRIMITIVES.md](./PRIMITIVES.md)):
-
-### 1. Jackbox-Style 3D Party Games ("Phone = Workshop, TV = Arena")
-A host opens a room on a laptop/TV and displays a 4-letter code (`ABCD`) + QR code. Players join on phones, build privately for 60–90 seconds, and then every creation spawns together into the live 3D arena:
-- **Build & Battle (BattleBots)**: Build a bot with wheels, bumpers, spikes, and thrusters; drive with a phone thumbstick (or autonomous AI) to knock rivals off a shrinking island.
-- **Will It Fly?**: Fixed part budget (e.g., 20 parts) to build a rocket or glider; launch everyone at once across a canyon.
-- **Bridge Panic**: Build a bridge across a chasm, then survive waves of increasingly heavy rolling boulders and trucks.
-- **Sculpt-Off / Gartic 3D**: *"Build a 'spicy penguin' in 60 seconds"* → vote on favorites → auto-saved party gallery.
-
-### 2. *Ultimate Chicken Horse* in 3D ("Build the Course")
-A shared 3D obstacle course between a Start pad and Goal flag:
-- **Build Phase**: Everyone picks 1–2 parts from a shared party box (trampolines, icy ramps, moving platforms, spinning hazards, cannons) and places them *simultaneously* in the 3D world.
-- **Race Phase**: Everyone switches into block characters and races to the flag. Too easy = no points; impossible = no points.
-
-### 3. Playable Gallery & Remix Culture
-Every published creation in the gallery has **Play** and **Remix** buttons:
-- Open someone's catapult → hit **Play** → fire it at a castle wall.
-- Open someone's vehicle → drive it around a test track.
-- Grab any community creation as a **Stamp** to drop into your own scene.
-
-### 4. Living Collaborative Worlds & AI Co-Builders
-- Persistent shared islands/towns where friends claim plots and drop interactive toys.
-- AI co-builders and external MCP clients (`#3`, `#9`) that speak the exact same `@blocks/core` `Command` language as human players.
+1. **Jackbox-Style 3D Party Games ("Phone = Workshop, TV = Arena")**:
+   - **Build & Battle (BattleBots)**: 90s phone build → live physics ring-out battle.
+   - **Will It Fly?**: 20-part budget rocket/glider launch across a canyon.
+   - **Bridge Panic**: Build a bridge across a chasm and survive rolling boulders.
+   - **Sculpt-Off / Gartic 3D**: 60s prompt sculpt → vote → party gallery.
+2. ***Ultimate Chicken Horse* in 3D ("Build the Course")**:
+   - Simultaneous hazard/platform placement + 3D character race to the goal flag.
+3. **Playable Gallery & Remix Culture**:
+   - Every published creation has **Play** (live Rapier physics) and **Remix** (fork or save as a Stamp).
+4. **Living Collaborative Worlds & AI/MCP Co-Builders**:
+   - Persistent shared islands where friends, AI co-builders (`#3`), and external MCP clients (`#9`) build together via the exact same `@blocks/core` `Command` API.
 
 ---
 
 ## Phased Roadmap
 
-| Milestone | Focus | Standalone Value |
+| Milestone | Status | Focus & Deliverables |
 | :--- | :--- | :--- |
-| **M1: Tactile Mobile-First Builder & Shaped Parts** | `Part` primitive + registry, touch/turntable UX, drag-to-extrude, kitbash stamps, audio/animation juice. | The most fun, effortless 3D builder on a phone or desktop. |
-| **M2: Play Mode, Assemblies & Toy Physics** | `Assembly` primitive, ephemeral Rapier `Simulation`, functional toy parts (`wheel`, `thruster`, `bumper`, `explosive`, `seat`), Playable Gallery. | Anything you build can immediately drive, fly, bounce, or explode. |
-| **M3: Party Engine & First Multiplayer Game** | `Session` / `GameMode` state machine on Cloudflare DO, 4-letter room codes + QR join, Phone Workshop → Shared Arena (*Build & Battle*). | Pull out your phone with friends and play a 3D physics party game in 10 seconds. |
-| **Beyond (M4+)** | *Ultimate Chicken Horse* 3D mode, AI Co-Builder (`#3`), MCP Server (`#9`), 3D Interop (`#5`), chunked worlds (`#7`), community part/game-mode SDK. | An open, extensible 3D creative & game platform. |
+| **M1: Tactile Mobile-First Builder & Shaped Parts** | **Core Complete** (`#12`, `#13`, `#14`) | `Part` primitive + `PartRegistry`, shaped instanced rendering, multi-touch safety, Turntable camera, Toybox dock, Kitbash Stamps, WebAudio foley, pop-in animations. |
+| **M1.5: World Canvas, Granularity, UX & Performance** | **In Progress** (`#20`, `#21` done; `#22`–`#27` active) | Centered infinite grid + `WorldBounds`, Studio/Toybox/Night lighting, Multi-Scale (`1×`/`½×`/`¼×`) + Magnetic Auto-Orient + 4× Radial Symmetry, Pull-to-Stretch & Contextual Ring, Full-bleed floating HUD, Editor Profiles, Incremental Yjs delta sync + 16×16×16 spatial chunks + fast DDA raycasting + Perf HUD. |
+| **M2: Play Mode, Assemblies & Toy Physics** | **In Progress** (`#15`, `#16` done; `#17` next) | `Assembly` primitive, ephemeral Rapier WASM `Simulation` runtime, Playable Gallery, Functional Toy Parts (`wheel`, `thruster`, `bumper`, `explosive`, `seat`) + mobile thumbstick / WASD play controller. |
+| **M3: Party Engine & First Multiplayer Game** | **Planned** (`#18`, `#19`, `#4`) | `Session` & `GameMode` plugin engine on Cloudflare Durable Objects, 4-letter room codes + QR join, Phone Workshop → Shared Arena (*Build & Battle*), Rich 3D Presence. |
+| **M4+: Open Ecosystem & Beyond** | **Backlog** (`#3`, `#5`, `#6`, `#9`, `#10`) | *Ultimate Chicken Horse* 3D mode, AI Co-Builder, MCP Server on Worker, glTF/OBJ/`.vox` interop, community part/stamp/game-mode SDK. |

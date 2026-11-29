@@ -1,197 +1,101 @@
 # Blocks Core Primitives & Modular Architecture
 
-This document defines the foundational abstractions that allow **Blocks** to grow from a collaborative voxel editor into a **mobile-first 3D toybox, physics sandbox, and multiplayer party engine** — while staying modular enough for new tools, parts, game modes, and third-party integrations to plug in cleanly.
+This document defines the canonical, zero-legacy abstractions in **Blocks** (`SceneState` schema `version: 2`, `YJS_ROOT_MAP = "scene"`). Every feature, editor profile, physics behavior, game mode, and third-party integration plugs into typed registries rather than hardcoding into the editor.
 
-> **Golden Rule**: All domain schemas, commands, registries, and invariants live in [`packages/core`](../packages/core) (zero-UI, runtime-agnostic). `apps/web` renders and simulates them; `apps/ws-server` synchronizes and orchestrates rooms.
+> **Golden Rule**: All domain schemas, commands, spatial math, and registries live in [`packages/core`](../packages/core) (zero-UI, runtime-agnostic). `apps/web` renders and simulates them; `apps/ws-server` synchronizes and orchestrates rooms.
 
 ---
 
-## 1. `Part` — Backwards-Compatible Evolution of `Cube`
+## 0. `Registry<T>` — Universal Extensibility Primitive
 
-Pure 1×1×1 cubes remain the universal snapping grid, but a placed block can be any **shaped** or **functional** part.
+Every catalog in Blocks uses `createRegistry<T>(initialItems, getKey, defaultKey)` from `packages/core/src/registry.ts`:
+- `get(id?)`, `has(id)`, `list(predicate?)`, `keys()`, and `register(item)` (returns an unregister disposer).
+- Used by: `partRegistry`, `materialRegistry`, `stampRegistry`, `environmentRegistry`, `partBehaviorRegistry`, and upcoming `gameModeRegistry` & `chassisRegistry`.
 
-### Schema Evolution (`packages/core/src/schema.ts`)
-Existing `CubeSchema` fields (`position`, `color`, `layer`, `material`) stay intact. New fields are **optional with safe defaults**, so every persisted Postgres `Model.data` Yjs snapshot remains 100% compatible:
+---
+
+## 1. `Part` — Multi-Scale Shaped & Functional Grid Primitive
 
 ```ts
-export type PartCategory = "shape" | "functional" | "decor";
-
-export const QuarterTurnSchema = z.tuple([
-  z.number().int().min(0).max(3), // rx (90° steps)
-  z.number().int().min(0).max(3), // ry (90° steps)
-  z.number().int().min(0).max(3), // rz (90° steps)
-]);
-
-export const PartSchema = CubeSchema.extend({
-  /** Defaults to "cube" when omitted */
-  kind: z.string().optional(),
-  /** Discrete 90° grid rotation [rx, ry, rz]; defaults to [0, 0, 0] */
-  rotation: QuarterTurnSchema.optional(),
-  /** Part-specific config (e.g. thruster force, wheel speed, trigger channel) */
+export const PartSchema = z.object({
+  position: PositionSchema,             // Center in world grid units (supports 1, 0.5, 0.25 increments)
+  color: z.string(),
+  layer: z.string(),
+  kind: z.string(),                     // Registered in partRegistry ("cube", "wedge", "wheel", ...)
+  material: MaterialIdSchema,           // "matte" | "glossy" | "emissive" | "glass" | "metallic"
+  rotation: QuarterTurnSchema,          // [rx, ry, rz] in 90° steps (0..3)
+  scale: Scale3Schema.optional(),       // Uniform [0.5,0.5,0.5] / [0.25,0.25,0.25] or stretched [sx,sy,sz]; defaults to [1,1,1]
   props: z.record(z.string(), z.unknown()).optional(),
 });
 ```
 
-### Pluggable `PartRegistry`
-Instead of hardcoding geometry or physics switches across the codebase, every part type registers a single `PartDefinition`:
-
-```ts
-export interface PartDefinition {
-  kind: string;                      // e.g. "cube", "wedge", "wheel", "thruster"
-  label: string;
-  category: PartCategory;
-  /** Grid footprint in cells (default [1, 1, 1]) */
-  footprint?: [number, number, number];
-  /** Physics defaults used by Simulation */
-  physics: {
-    mass: number;
-    friction: number;
-    restitution: number;
-    collider: "box" | "convex_hull" | "cylinder" | "sphere";
-  };
-  /** Optional default props for functional parts */
-  defaultProps?: Record<string, unknown>;
-  /** Cost in budget-limited party games (default 1) */
-  budgetCost?: number;
-}
-```
-
-- **Renderer (`apps/web`)** maps `kind` → instanced geometry (so 5,000 wedges still draw in 1 `InstancedMesh` per `(kind, material)` pair).
-- **Simulation (`apps/web` / headless)** maps `kind` → collider + optional `PartBehavior` hook.
-- **Starter Shaped Parts (M1)**: `cube`, `wedge`, `corner_wedge`, `cylinder`, `arch`, `dome`, `plate`, `stairs`.
-- **Starter Functional Parts (M2)**: `wheel`, `thruster`, `bumper`, `explosive`, `seat`, `booster_pad`, `goal_flag`, `spawn_pad`.
+- **Multi-Scale Granularity**: Parts at `1×`, `½×`, and `¼×` (or stretched `[sx, sy, sz]`) live in the exact same `SceneState.parts` map, render through the exact same `(kind, material)` instanced meshes (via `dummy.scale`), and synthesize scaled Rapier colliders automatically.
+- **Magnetic Auto-Orient**: Pure helper `getAutoRotationForNormal(kind, faceNormal)` aligns directional parts (wedges, domes, cylinders, wheels, thrusters) outward along the hovered surface normal automatically.
+- **Symmetry**: Supports Mirror X, Mirror Z, and **4× Radial Symmetry** around `(0, y, 0)`.
 
 ---
 
-## 2. `Assembly` — Unifying Stamps, Vehicles & World Props
+## 2. `WorldBounds` & `SceneState` (`version: 2`)
 
-An `Assembly` is a named group of `Part`s living in its own local grid, placed in the world with a free transform and a physics mode.
+```ts
+export const SceneStateSchema = z.object({
+  version: z.literal(2),
+  bounds: Bounds3Schema.nullable(),     // Workshop [-8..8], Diorama [-24..24], or null (Infinite)
+  parts: z.record(z.string(), PartSchema),
+  assemblies: z.record(z.string(), AssemblySchema),
+  layers: z.record(z.string(), LayerSchema),
+  layerOrder: z.array(z.string()),
+});
+```
+
+- Coordinates are centered around `(0, 0, 0)` with the ground plane at `y = -0.5`.
+- When `bounds === null`, the canvas is unbounded horizontally (`y >= 0`) and spatial chunks allocate on demand.
+
+---
+
+## 3. `Assembly` — Unifying Stamps, Vehicles & World Props
 
 ```ts
 export const AssemblySchema = z.object({
   id: z.string(),
   name: z.string(),
-  /** Local-grid parts (reuses PartSchema!) */
   parts: z.record(z.string(), PartSchema),
-  /** World transform */
   transform: z.object({
     position: PositionSchema,
-    quaternion: z.tuple([z.number(), z.number(), z.number(), z.number()]),
-    scale: z.number().positive().optional(),
+    quaternion: QuaternionSchema,
+    scale: z.number().positive(),
   }),
   physicsMode: z.enum(["static", "dynamic", "kinematic"]),
-  /** Optional owner (player/user id in multiplayer arenas) */
   ownerId: z.string().optional(),
   tags: z.array(z.string()).optional(),
 });
 ```
 
-One primitive powers three distinct features:
-1. **Kitbash Stamps (M1)**: A stamp in the tray is an `Assembly` template that can either be baked into the main grid (`stamp_assembly`) or dropped as an independent `Assembly`.
-2. **Vehicles & Contraptions (M2)**: Everything a user builds in a workshop becomes a single `dynamic` compound rigid body when they hit **Play**.
-3. **Party Arena Spawns (M3)**: When 6 players finish building on their phones, each player's private workshop is exported as an `Assembly` and spawned at a spawn pad in the shared Arena.
+Powers three concepts with one primitive:
+1. **Reusable Stamps & Starter Chassis** (`stamp_parts` or `add_assembly`).
+2. **Vehicles & Contraptions** in Play Mode (each `Assembly` becomes a compound rigid body).
+3. **Multiplayer Arena Spawns** (private phone workshops export as `Assembly` snapshots into a shared Arena).
 
 ---
 
-## 3. `Simulation` — Ephemeral Physics & Behavior Runtime
+## 4. `Simulation` — Ephemeral Rapier WASM Runtime & `PartBehavior`
 
-Switching from **Edit → Play** never mutates the saved Yjs document. Instead, `Simulation` boots a fresh, deterministic physics world (using **Rapier WASM**) directly from `SceneState`:
-
-```text
-SceneState (Yjs / @blocks/core)
-       │
-       ▼  onEnterPlayMode()
-┌──────────────────────────────────────────────┐
-│ Simulation World (Rapier WASM — ephemeral)   │
-│  • Static terrain from main grid / ground    │
-│  • Dynamic compound bodies per Assembly      │
-│  • PartBehavior registry (tick / collision)  │
-│  • Input router (touch joystick / WASD)      │
-└──────────────────────────────────────────────┘
-       │
-       ▼  onExitPlayMode()
-  Disposed cleanly — Edit state untouched!
-```
-
-### Pluggable `PartBehavior` Interface
-New functional parts never require editing the physics loop:
-
-```ts
-export interface PartBehavior {
-  kind: string;
-  onAttach?: (ctx: SimulationPartContext) => void;
-  onTick?: (dt: number, input: PlayerInputState, ctx: SimulationPartContext) => void;
-  onCollision?: (impulse: number, otherBodyId: string, ctx: SimulationPartContext) => void;
-}
-```
-
-- `wheel` applies torque/steering from `input.moveX / moveY`.
-- `thruster` applies local forward impulse when `input.actionPrimary` is held + emits particle cue.
-- `bumper` applies radial bounce impulse on collision.
-- `explosive` detonates above an impulse threshold (or on `input.actionSecondary`), applying radial force and detaching nearby parts.
+- Lives in `apps/web/src/simulation/`.
+- Boots a fresh Rapier WASM `World` from an immutable `SceneState` snapshot on **Play**, and frees WASM memory on **Stop** without ever mutating Yjs.
+- Functional parts register `PartBehavior` hooks (`onAttach`, `onTick`, `onCollision`) into `partBehaviorRegistry` — adding `wheel`, `thruster`, `bumper`, `explosive`, or `seat` requires zero edits to the physics loop.
 
 ---
 
-## 4. `Session` & `GameMode` — Multiplayer Party Orchestration
+## 5. Performance Architecture (Scale to 50k+ Parts)
 
-Collaborative editing already runs on `ModelRoom` (`apps/ws-server/src/model-room.ts`) using Cloudflare SQLite Durable Objects. To support Jackbox-style party games and *Ultimate Chicken Horse* without reinventing networking, we layer a lightweight **Session State Machine** alongside Yjs:
-
-### Room Topology
-- **Short Room Codes**: 4-letter codes (`ABCD`) mapped to a `PartyRoom` Durable Object (with QR join URL `/play/ABCD`).
-- **Roles**:
-  - `host` (optional TV/laptop big screen — spectator camera, scoreboard, audio).
-  - `player` (phone/desktop — private build workshop during `build`, virtual controller during `play`).
-- **Private → Shared Pipeline**:
-  - During `build`, each player edits their own isolated `ModelRoom` (or sub-doc) with a part budget and countdown timer.
-  - On `build → play`, the `PartyRoom` collects each player's `Assembly` snapshot and injects them into the shared Arena room.
-
-### Pluggable `GameModeDefinition`
-Adding a new party game requires zero custom WebSocket plumbing:
-
-```ts
-export type SessionPhase = "lobby" | "build" | "play" | "vote" | "results";
-
-export interface GameModeDefinition {
-  id: string;                        // e.g. "build_and_battle", "obstacle_course", "sculpt_off"
-  name: string;
-  description: string;
-  minPlayers: number;
-  maxPlayers: number;
-  buildDurationSec: number;
-  playDurationSec: number;
-  /** Optional part whitelist & budget during build phase */
-  allowedPartKinds?: string[];
-  partBudget?: number;
-  /** Arena template Assembly/Scene loaded for the play phase */
-  arenaTemplateId: string;
-  /** Whether players build privately (Jackbox) or in a shared level (Ultimate Chicken Horse) */
-  buildScope: "private_per_player" | "shared_arena";
-  /** Win/scoring rule evaluated from Simulation events or player votes */
-  scoringMode: "last_standing" | "reach_goal" | "distance" | "player_vote";
-}
-```
+1. **Incremental Yjs Delta Sync (`O(1)` per edit)**: Apply `YMapEvent` deltas directly to `SpatialIndex` and dirty-chunk sets instead of full-scene `toJSON()` rebuilds.
+2. **16×16×16 Spatial Chunks (`chunkKey(cx, cy, cz)`)**: Per-chunk instanced buffers with tight Three.js bounding spheres (`frustumCulled={true}`) and interior opaque-cube culling.
+3. **3D DDA Spatial Raycasting (`O(distance)`)**: Traverse the `SpatialIndex` directly instead of linear `O(N)` `InstancedMesh.raycast()` on hover.
+4. **Telemetry & Benchmarks**: Built-in Perf HUD (`FPS`, draw calls, parts, chunks, sync ms) + repeatable 1k / 10k / 50k stress benchmarks.
 
 ---
 
-## 5. Modularity & Integration Surfaces
+## 6. `Session` & `GameMode` — Multiplayer Party Orchestration (M3)
 
-To ensure Blocks can grow into an open ecosystem where others (and AI agents) can build integrations:
-
-| Extension Point | Location | What Anyone Can Plug In |
-| :--- | :--- | :--- |
-| **Commands** | `packages/core/src/schema.ts` + `commands.ts` | Atomic, Zod-validated scene mutations — shared by UI tools, AI agents, MCP servers, and scripts. |
-| **Part Registry** | `packages/core/src/parts.ts` | New shaped or functional blocks (geometry, physics, budget cost). |
-| **Tool Registry** | `apps/web/src/components/editor/tools/registry.ts` | New editor interactions (tap, drag, extrude, sketch, AI brush) with unified desktop + touch hooks. |
-| **Stamp / Asset Packs** | JSON `Assembly[]` bundles | Theme packs (Space, Castle, Vehicles, Animals) and community remixes. |
-| **Behavior Registry** | `apps/web/src/simulation/behaviors/` | New physics/gameplay behaviors for functional parts. |
-| **GameMode Registry** | `packages/core/src/game-modes.ts` | New multiplayer party games & rulesets. |
-| **External Agents & Interop** | `apps/ws-server` (MCP `#9`) & `@blocks/core` (`#5`) | Live AI/MCP co-builders inside any room; glTF/GLB, `.vox`, and JSON import/export; playable `<iframe>` embeds. |
-
----
-
-## Backwards-Compatibility Invariants
-
-1. **Never break persisted `Model.data`**: All new fields on `Cube`/`Part` (`kind`, `rotation`, `props`) and `SceneState` (`assemblies`, `meta`) must be optional with deterministic defaults.
-2. **Keep `packages/core` zero-UI**: No React, Three.js, Rapier, DOM, Next.js, or Prisma imports inside `packages/core`.
-3. **Simulation is ephemeral**: Play mode reads `SceneState` and runs in memory; stopping Play mode restores the exact pre-play state.
-4. **Commands are the single write path**: Every mutation — touch tap, desktop click, stamp drop, AI generation, or MCP call — executes via `applyCommand` / `applyCommandToYDoc`.
+- `PartyRoom` Durable Object on Cloudflare Workers (`apps/ws-server`) hosting 4-letter room codes (`/play/ABCD`), QR join, `host` vs `player` roles, and phase state machine (`lobby → build → play → vote → results`).
+- `GameModeDefinition` registry in `@blocks/core` supporting both `private_per_player` (Jackbox *Build & Battle*, *Will It Fly?*) and `shared_arena` (*Ultimate Chicken Horse* 3D).
