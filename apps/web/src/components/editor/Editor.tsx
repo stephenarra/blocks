@@ -3,6 +3,7 @@ import { useRouter } from "next/router";
 import {
   ChevronDown,
   ChevronLeft,
+  Flame,
   PanelRightClose,
   PanelRightOpen,
   Play,
@@ -22,10 +23,12 @@ import { StampPicker } from "@/components/layout/StampPicker";
 import { ToyboxDock } from "@/components/layout/ToyboxDock";
 import { TurntableControl } from "@/components/layout/TurntableControl";
 import { ContextualPartBar } from "@/components/layout/ContextualPartBar";
+import { PartyRushBanner } from "@/components/layout/PartyRushBanner";
 import Layers from "@/components/layout/Layers";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
 import { PerfHudOverlay } from "@/components/editor/PerfHud";
+import { getEditorProfile, listEditorProfiles } from "./profiles";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import {
@@ -82,7 +85,10 @@ const Editor = () => {
 
   if (!model) return null;
 
-  const isToybox = uiMode === "toybox";
+  const profile = getEditorProfile(uiMode);
+  const isStudio = profile.chrome === "studio";
+  const isParty = profile.chrome === "party";
+  const profiles = listEditorProfiles();
 
   const handleBackClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
     e.preventDefault();
@@ -165,40 +171,46 @@ const Editor = () => {
               )}
             </button>
 
-            {/* Toybox <-> Studio progressive disclosure toggle */}
+            {/* Party <-> Toybox <-> Studio Editor Profile Switcher */}
             <div
               data-testid="ui-mode-toggle"
               className="flex items-center rounded-full bg-gray-100 p-0.5 text-xs font-medium"
             >
-              <button
-                type="button"
-                onClick={() => setUiMode("toybox")}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-2.5 py-1 transition-colors",
-                  isToybox
-                    ? "bg-blue-500 text-white shadow-sm"
-                    : "text-gray-600 hover:text-gray-900"
-                )}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Toybox</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUiMode("studio")}
-                className={cn(
-                  "flex items-center gap-1 rounded-full px-2.5 py-1 transition-colors",
-                  !isToybox
-                    ? "bg-gray-900 text-white shadow-sm"
-                    : "text-gray-600 hover:text-gray-900"
-                )}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Studio</span>
-              </button>
+              {profiles.map((p) => {
+                const active = uiMode === p.id;
+                const Icon =
+                  p.id === "party"
+                    ? Flame
+                    : p.id === "toybox"
+                      ? Sparkles
+                      : SlidersHorizontal;
+                const activeStyle =
+                  p.id === "party"
+                    ? "bg-orange-500 text-white shadow-sm"
+                    : p.id === "toybox"
+                      ? "bg-blue-500 text-white shadow-sm"
+                      : "bg-gray-900 text-white shadow-sm";
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    title={p.description}
+                    onClick={() => setUiMode(p.id)}
+                    className={cn(
+                      "flex items-center gap-1 rounded-full px-2.5 py-1 transition-colors",
+                      active
+                        ? activeStyle
+                        : "text-gray-600 hover:text-gray-900"
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{p.label}</span>
+                  </button>
+                );
+              })}
             </div>
 
-            {!isToybox && !playMode && (
+            {isStudio && !playMode && (
               <button
                 type="button"
                 data-testid="inspector-toggle"
@@ -232,8 +244,11 @@ const Editor = () => {
         <div className="relative flex-1 overflow-hidden">
           <Scene />
 
+          {/* Party Rush Prompt + 60s Sprint Timer + Quick-Start Chassis */}
+          {isParty && <PartyRushBanner />}
+
           {/* Floating Studio Tool Dock (Top-Left) */}
-          {!isToybox && !playMode && (
+          {isStudio && !playMode && (
             <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[calc(100%-1.5rem)] items-center gap-2">
               <div className="pointer-events-auto">
                 <CanvasControls />
@@ -245,7 +260,7 @@ const Editor = () => {
           )}
 
           {/* Collapsible Floating Studio Inspector (Right Side) */}
-          {!isToybox && !playMode && inspectorOpen && (
+          {isStudio && !playMode && inspectorOpen && (
             <aside
               data-testid="studio-inspector"
               className="absolute right-3 top-3 bottom-16 z-20 w-[280px] overflow-y-auto rounded-2xl border border-gray-200/80 bg-white/90 p-2.5 shadow-xl backdrop-blur-md"
@@ -279,8 +294,8 @@ const Editor = () => {
           <PerfHudOverlay />
         </div>
 
-        {/* Bottom Toybox Dock (always visible in Toybox Mode on both mobile & desktop) */}
-        {isToybox && <ToyboxDock />}
+        {/* Bottom Toybox/Party Dock */}
+        {!isStudio && <ToyboxDock />}
 
         <EditModal
           showModal={showModal}

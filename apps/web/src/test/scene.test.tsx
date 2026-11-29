@@ -14,6 +14,10 @@ import {
 import Cubes from "@/components/editor/Cubes";
 import Scene from "@/components/editor/Scene";
 import {
+  getEditorProfile,
+  listEditorProfiles,
+} from "@/components/editor/profiles";
+import {
   ADVANCED_TOOLS,
   CORE_TOOLS,
   EXPERIMENTAL_TOOLS,
@@ -406,5 +410,26 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
     expect(store.localState.color).toBe("#ef4444");
     expect(store.localState.partKind).toBe("wedge");
     expect(store.localState.material).toBe("metallic");
+  });
+
+  it("switches cleanly between Party Rush, Toybox, and Studio editor profiles", () => {
+    const { store } = renderWithProviders(<Scene />);
+
+    const profiles = listEditorProfiles();
+    expect(profiles.map((p) => p.id)).toEqual(["party", "toybox", "studio"]);
+    expect(getEditorProfile("party").showPromptTimer).toBe(true);
+    expect(getEditorProfile("party").allowSubGrid).toBe(false);
+    expect(getEditorProfile("studio").allowLayers).toBe(true);
+
+    // Entering Party Rush auto-enables Mirror X, resets scale to 1x, and exits experimental tools
+    store.actions.setDetailScale(0.25);
+    store.actions.setShowExperimentalTools(true);
+    store.actions.setMode(SPHERE_MODE);
+    store.actions.setUiMode("party");
+
+    expect(store.localState.uiMode).toBe("party");
+    expect(store.localState.detailScale).toBe(1);
+    expect(store.localState.symmetry.x).toBe(true);
+    expect(store.localState.mode).toBe(DRAW_MODE);
   });
 });

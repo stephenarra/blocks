@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Box,
   Eraser,
+  FlipHorizontal2,
   Paintbrush,
   Pencil,
   Play,
@@ -17,6 +18,7 @@ import {
   listStampDefinitions,
   type DetailScale,
 } from "@blocks/core";
+import { getEditorProfile } from "@/components/editor/profiles";
 import { Popover, PopoverContent, PopoverTrigger } from "@/lib/ui/popover";
 import { cn } from "@/lib/utils";
 import {
@@ -45,6 +47,7 @@ export const ToyboxDock = () => {
     focusCamera,
     setDetailScale,
     rotatePart,
+    toggleSymmetry,
     undo,
     redo,
     togglePlayMode,
@@ -57,7 +60,10 @@ export const ToyboxDock = () => {
     detailScale,
     activeStampId,
     playMode,
+    uiMode,
+    symmetry,
   } = useLocalState();
+  const profile = getEditorProfile(uiMode);
   const { undoStack, redoStack } = useUndoStack();
   const [shapesOpen, setShapesOpen] = useState(false);
   const [stampsOpen, setStampsOpen] = useState(false);
@@ -205,21 +211,38 @@ export const ToyboxDock = () => {
         </PopoverContent>
       </Popover>
 
-      {/* Detail Scale 1x / 1/2x / 1/4x */}
-      <button
-        type="button"
-        onClick={cycleDetailScale}
-        title="Detail scale (1× / ½× / ¼×)"
-        className={cn(
-          "flex h-12 min-w-[46px] flex-col items-center justify-center rounded-xl px-2 text-[11px] font-bold transition-all active:scale-95",
-          detailScale < 1
-            ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
-            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-        )}
-      >
-        <span className="text-sm leading-none">{scaleLabel}</span>
-        <span className="mt-0.5 text-[10px] font-semibold">Size</span>
-      </button>
+      {/* Detail Scale (Toybox) OR 1-tap Mirror X (Party Rush) */}
+      {profile.allowSubGrid ? (
+        <button
+          type="button"
+          onClick={cycleDetailScale}
+          title="Detail scale (1× / ½× / ¼×)"
+          className={cn(
+            "flex h-12 min-w-[46px] flex-col items-center justify-center rounded-xl px-2 text-[11px] font-bold transition-all active:scale-95",
+            detailScale < 1
+              ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+              : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+          )}
+        >
+          <span className="text-sm leading-none">{scaleLabel}</span>
+          <span className="mt-0.5 text-[10px] font-semibold">Size</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => toggleSymmetry("x")}
+          title="Toggle Mirror X symmetry"
+          className={cn(
+            "flex h-12 min-w-[50px] flex-col items-center justify-center rounded-xl px-2 text-[11px] font-semibold transition-all active:scale-95",
+            symmetry.x
+              ? "bg-orange-500 text-white shadow-sm"
+              : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+          )}
+        >
+          <FlipHorizontal2 className="h-4 w-4" />
+          <span>Mirror</span>
+        </button>
+      )}
 
       {/* Rotate 90° */}
       <button

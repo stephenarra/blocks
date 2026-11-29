@@ -14,7 +14,7 @@ import {
   type ToolMode,
 } from "@blocks/core";
 
-export type EditorUiMode = "toybox" | "studio";
+export type EditorUiMode = "party" | "toybox" | "studio";
 export type CameraViewPreset = "iso" | "front" | "side" | "top";
 export type EnvironmentId = "studio" | "toybox" | "night";
 export type BuildDragStyle = "brush" | "box";

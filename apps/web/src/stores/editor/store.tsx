@@ -539,6 +539,21 @@ export const createStore = (model: Model) => {
 
     setUiMode: (uiMode: EditorUiMode) => {
       localState.uiMode = uiMode;
+      if (uiMode === "party") {
+        // Party Rush: fast chunky 1x building with bilateral Mirror X on by default
+        localState.detailScale = 1;
+        localState.symmetry.x = true;
+        localState.symmetry.z = false;
+        localState.symmetry.radial4 = false;
+        if (
+          localState.mode !== DRAW_MODE &&
+          localState.mode !== COLOR_MODE &&
+          localState.mode !== ERASE_MODE &&
+          localState.mode !== STAMP_MODE
+        ) {
+          actions.setMode(DRAW_MODE);
+        }
+      }
     },
 
     setPlayMode: (playMode: boolean) => {
