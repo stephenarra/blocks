@@ -27,13 +27,13 @@
     "with-env": "dotenv -e ../../.env.local -e ../../.env --"
   },
   "dependencies": {
-    "@prisma/client": "^4.10.1"
+    "@prisma/client": "^6.19.3"
   },
   "devDependencies": {
     "dotenv": "^16.0.3",
-    "eslint": "^8.34.0",
+    "eslint": "^8.57.1",
     "eslint-config-custom": "*",
-    "prisma": "^4.10.1",
+    "prisma": "^6.19.3",
     "rimraf": "^3.0.2",
     "tsup": "^8.3.5",
     "tsx": "^4.19.2",

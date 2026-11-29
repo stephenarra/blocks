@@ -3,15 +3,13 @@ import { PrismaClient } from "@prisma/client";
 export * from "@prisma/client";
 
 /**
- * Normalizes Neon / Vercel-managed Postgres URLs for Prisma 4 compatibility:
- * - Strips `channel_binding` (unsupported by Prisma 4's query engine)
+ * Normalizes Neon / Vercel-managed Postgres URLs:
  * - Adds `pgbouncer=true` and `connect_timeout=15` for Neon `-pooler` hosts
  */
 function normalizeDatabaseUrl(rawUrl: string | undefined): string | undefined {
   if (!rawUrl) return rawUrl;
   try {
     const url = new URL(rawUrl);
-    url.searchParams.delete("channel_binding");
     if (url.hostname.includes("-pooler.")) {
       if (!url.searchParams.has("pgbouncer")) {
         url.searchParams.set("pgbouncer", "true");

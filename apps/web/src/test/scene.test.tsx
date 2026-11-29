@@ -1,9 +1,9 @@
 import { expect, it, describe } from "vitest";
+import { act } from "react";
 import {
   renderWithProviders,
   renderReactThreeWithProvider,
 } from "./helpers/test-utils";
-import { act } from "react-dom/test-utils";
 
 import Cubes from "@/components/editor/Cubes";
 import Scene from "@/components/editor/Scene";
@@ -49,7 +49,7 @@ describe("Cubes", () => {
     });
 
     const instancedMeshes = state.renderer.scene.findAll(
-      (node) => node._fiber.name === "cube"
+      (node) => node.instance.name === "cube"
     );
     // 2 material groups: matte (2 cubes) + emissive (1 cube)
     expect(instancedMeshes.length).toEqual(2);

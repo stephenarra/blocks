@@ -1,7 +1,7 @@
-import { MeshProps } from "@react-three/fiber";
+import { type ThreeElements } from "@react-three/fiber";
 import { SIZE } from "@/lib/utils";
 
-const Plane = (props: MeshProps) => (
+const Plane = (props: ThreeElements["mesh"]) => (
   <mesh {...props} receiveShadow castShadow name="ground">
     <planeGeometry args={[SIZE, SIZE]} />
     <meshStandardMaterial transparent={true} opacity={0.2} />
