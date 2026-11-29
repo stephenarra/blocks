@@ -138,14 +138,31 @@ export default function PointerControls({
   const ref = useRef<THREE.Group>(null);
   const selectionRef = useRef<THREE.Mesh>(null);
   const dragInfo = useRef<DragInfo | null>(null);
+  const activeTouchIds = useRef<Set<number>>(new Set());
+  const multiTouchCooldownUntil = useRef<number>(0);
   const defaultControls = useThree(
     (state) => state.controls as { enabled: boolean } | null
   );
+
+  const cancelActiveDrag = () => {
+    dragInfo.current = null;
+    if (selectionRef.current) {
+      selectionRef.current.visible = false;
+    }
+    if (defaultControls) {
+      defaultControls.enabled = true;
+    }
+  };
+
+  const isMultiTouchActive = () =>
+    activeTouchIds.current.size > 1 ||
+    Date.now() < multiTouchCooldownUntil.current;
 
   const bind = useGesture(
     {
       onPointerMove: ({ event }) => {
         const evt = event as unknown as R3FEvent;
+        if (isMultiTouchActive()) return;
         if (evt.object.type === "Object" || dragInfo.current) return;
         evt.stopPropagation();
 
@@ -156,13 +173,31 @@ export default function PointerControls({
         actions.setPosition(null);
       },
       onPointerDown: ({ event }) => {
-        const evt = event as unknown as R3FEvent;
+        const evt = event as unknown as ThreeEvent<PointerEvent>;
+        if (evt.pointerType === "touch") {
+          activeTouchIds.current.add(evt.pointerId);
+          if (activeTouchIds.current.size > 1) {
+            multiTouchCooldownUntil.current = Date.now() + 280;
+            cancelActiveDrag();
+            return;
+          }
+        }
         evt.stopPropagation();
         const hit = resolveHit(evt, tool.hoverOut);
         dragInfo.current = { down: hit?.position ?? null };
       },
+      onPointerUp: ({ event }) => {
+        const evt = event as unknown as ThreeEvent<PointerEvent>;
+        if (evt.pointerType === "touch") {
+          activeTouchIds.current.delete(evt.pointerId);
+          if (activeTouchIds.current.size > 0) {
+            multiTouchCooldownUntil.current = Date.now() + 280;
+          }
+        }
+      },
       onClick: ({ event }) => {
         const evt = event as unknown as R3FEvent;
+        if (isMultiTouchActive()) return;
         if (evt.object.type === "Object") return;
         if (evt.delta > 10) return; // camera pan
         evt.stopPropagation();
@@ -173,7 +208,7 @@ export default function PointerControls({
         }
       },
       onDragStart: ({ event }) => {
-        if (!tool.supportsDrag) return;
+        if (!tool.supportsDrag || isMultiTouchActive()) return;
         const evt = event as unknown as R3FEvent;
         if (defaultControls) {
           defaultControls.enabled = false;
@@ -188,6 +223,10 @@ export default function PointerControls({
         }
       },
       onDrag: ({ event }) => {
+        if (isMultiTouchActive()) {
+          cancelActiveDrag();
+          return;
+        }
         if (!tool.supportsDrag || !dragInfo.current?.start) return;
         const evt = event as unknown as R3FEvent;
         if (evt.intersections.length < 2) {

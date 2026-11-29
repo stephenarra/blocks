@@ -62,6 +62,16 @@ export {
   type ToolMode as Mode,
 };
 
+export type EditorUiMode = "toybox" | "studio";
+export type CameraViewPreset = "iso" | "front" | "side" | "top";
+
+export interface CameraAction {
+  seq: number;
+  type: "recenter" | "view" | "orbit_yaw";
+  view?: CameraViewPreset;
+  deltaYaw?: number;
+}
+
 export interface LocalState {
   color: string;
   material: MaterialId;
@@ -72,6 +82,9 @@ export interface LocalState {
   activeLayer: string;
   selected: string[];
   mode: ToolMode;
+  uiMode: EditorUiMode;
+  turntableMode: boolean;
+  cameraAction: CameraAction | null;
 }
 
 export interface AwarenessProps {
@@ -95,6 +108,9 @@ const DEFAULT_LOCAL_STATE: LocalState = {
   activeLayer: DEFAULT_LAYER_ID,
   selected: [],
   mode: DRAW_MODE,
+  uiMode: "studio",
+  turntableMode: true,
+  cameraAction: null,
 };
 
 const AWARENESS_PROPS = [
@@ -363,6 +379,37 @@ export const createStore = (model: Model) => {
 
     toggleSymmetry: (axis: keyof SymmetryAxes) => {
       localState.symmetry[axis] = !localState.symmetry[axis];
+    },
+
+    setUiMode: (uiMode: EditorUiMode) => {
+      localState.uiMode = uiMode;
+    },
+
+    setTurntableMode: (enabled: boolean) => {
+      localState.turntableMode = enabled;
+    },
+
+    recenterCamera: () => {
+      localState.cameraAction = {
+        seq: (localState.cameraAction?.seq ?? 0) + 1,
+        type: "recenter",
+      };
+    },
+
+    setCameraView: (view: CameraViewPreset) => {
+      localState.cameraAction = {
+        seq: (localState.cameraAction?.seq ?? 0) + 1,
+        type: "view",
+        view,
+      };
+    },
+
+    orbitCameraYaw: (deltaYaw: number) => {
+      localState.cameraAction = {
+        seq: (localState.cameraAction?.seq ?? 0) + 1,
+        type: "orbit_yaw",
+        deltaYaw,
+      };
     },
 
     setPosition: (position: Position | null) => {

@@ -87,6 +87,24 @@ describe("Cubes", () => {
     expect(wedgeParts[0]?.rotation).toEqual([0, 1, 0]);
   });
 
+  it("supports Toybox/Studio UI mode and turntable camera controls", () => {
+    const { store } = renderWithProviders(<Scene />);
+    expect(store.localState.turntableMode).toBe(true);
+
+    store.actions.setUiMode("toybox");
+    expect(store.localState.uiMode).toBe("toybox");
+
+    store.actions.setTurntableMode(false);
+    expect(store.localState.turntableMode).toBe(false);
+
+    store.actions.recenterCamera();
+    expect(store.localState.cameraAction?.type).toBe("recenter");
+
+    store.actions.orbitCameraYaw(0.5);
+    expect(store.localState.cameraAction?.type).toBe("orbit_yaw");
+    expect(store.localState.cameraAction?.deltaYaw).toBe(0.5);
+  });
+
   it("supports undo and redo via direct Yjs transactions", () => {
     const { store } = renderWithProviders(<Scene />);
     store.actions.addCubes([[0, 0, 0]]);
