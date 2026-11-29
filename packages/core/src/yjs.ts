@@ -17,29 +17,62 @@ import {
 
 export const YJS_ROOT_MAP = "cubes";
 
-const createYCube = (cube: Cube): Y.Map<unknown> => {
-  const cubeMap = new Y.Map<unknown>();
-  const posArray = new Y.Array<number>();
-  posArray.insert(0, [...cube.position]);
-  cubeMap.set("position", posArray);
+const syncYTuple3 = (
+  map: Y.Map<unknown>,
+  key: string,
+  values?: readonly [number, number, number]
+) => {
+  const attached = map.doc !== null;
+  if (!values) {
+    if (attached) map.delete(key);
+    return;
+  }
+  if (attached) {
+    const existing = map.get(key);
+    if (existing instanceof Y.Array) {
+      const cur = existing.toArray() as number[];
+      if (
+        cur[0] !== values[0] ||
+        cur[1] !== values[1] ||
+        cur[2] !== values[2]
+      ) {
+        existing.delete(0, existing.length);
+        existing.insert(0, [...values]);
+      }
+      return;
+    }
+  }
+  const arr = new Y.Array<number>();
+  arr.insert(0, [...values]);
+  map.set(key, arr);
+};
+
+const syncYCube = (cubeMap: Y.Map<unknown>, cube: Cube): Y.Map<unknown> => {
+  const attached = cubeMap.doc !== null;
+  syncYTuple3(cubeMap, "position", cube.position);
   cubeMap.set("color", cube.color);
   cubeMap.set("layer", cube.layer);
   if (cube.material) {
     cubeMap.set("material", cube.material);
+  } else if (attached) {
+    cubeMap.delete("material");
   }
   if (cube.kind && cube.kind !== "cube") {
     cubeMap.set("kind", cube.kind);
+  } else if (attached) {
+    cubeMap.delete("kind");
   }
-  if (cube.rotation) {
-    const rotArray = new Y.Array<number>();
-    rotArray.insert(0, [...cube.rotation]);
-    cubeMap.set("rotation", rotArray);
-  }
+  syncYTuple3(cubeMap, "rotation", cube.rotation);
   if (cube.props && Object.keys(cube.props).length > 0) {
     cubeMap.set("props", { ...cube.props });
+  } else if (attached) {
+    cubeMap.delete("props");
   }
   return cubeMap;
 };
+
+const createYCube = (cube: Cube): Y.Map<unknown> =>
+  syncYCube(new Y.Map<unknown>(), cube);
 
 const createYLayer = (layer: Layer): Y.Map<unknown> => {
   const layerMap = new Y.Map<unknown>();
@@ -227,55 +260,7 @@ export const applyCommandToYDoc = (
       if (!cube) continue;
       const existing = cubesMap.get(id);
       if (existing instanceof Y.Map) {
-        existing.set("color", cube.color);
-        existing.set("layer", cube.layer);
-        if (cube.material) {
-          existing.set("material", cube.material);
-        } else {
-          existing.delete("material");
-        }
-        if (cube.kind && cube.kind !== "cube") {
-          existing.set("kind", cube.kind);
-        } else {
-          existing.delete("kind");
-        }
-        if (cube.rotation) {
-          const rot = existing.get("rotation");
-          if (rot instanceof Y.Array) {
-            const currentRot = rot.toArray() as number[];
-            if (
-              currentRot[0] !== cube.rotation[0] ||
-              currentRot[1] !== cube.rotation[1] ||
-              currentRot[2] !== cube.rotation[2]
-            ) {
-              rot.delete(0, rot.length);
-              rot.insert(0, [...cube.rotation]);
-            }
-          } else {
-            const rotArray = new Y.Array<number>();
-            rotArray.insert(0, [...cube.rotation]);
-            existing.set("rotation", rotArray);
-          }
-        } else {
-          existing.delete("rotation");
-        }
-        if (cube.props && Object.keys(cube.props).length > 0) {
-          existing.set("props", { ...cube.props });
-        } else {
-          existing.delete("props");
-        }
-        const pos = existing.get("position");
-        if (pos instanceof Y.Array) {
-          const currentPos = pos.toArray() as number[];
-          if (
-            currentPos[0] !== cube.position[0] ||
-            currentPos[1] !== cube.position[1] ||
-            currentPos[2] !== cube.position[2]
-          ) {
-            pos.delete(0, pos.length);
-            pos.insert(0, [...cube.position]);
-          }
-        }
+        syncYCube(existing, cube);
       } else {
         cubesMap.set(id, createYCube(cube));
       }

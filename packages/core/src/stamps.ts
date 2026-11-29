@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MaterialIdSchema } from "./materials";
 import { QuarterTurnSchema, rotateQuarterTurn, type QuarterTurn } from "./parts";
+import { createRegistry } from "./registry";
 
 export const StampPartSchema = z.object({
   offset: z.tuple([z.number(), z.number(), z.number()]),
@@ -128,20 +129,23 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
 
 export const DEFAULT_STAMP_ID = "tree";
 
-export const STAMP_REGISTRY: Record<string, StampDefinition> = Object.fromEntries(
-  BUILTIN_STAMPS.map((stamp) => [stamp.id, stamp])
+export const stampRegistry = createRegistry(
+  BUILTIN_STAMPS,
+  (stamp) => stamp.id,
+  DEFAULT_STAMP_ID
 );
 
-export const registerStamp = (definition: StampDefinition): StampDefinition => {
-  STAMP_REGISTRY[definition.id] = definition;
-  return definition;
-};
+export const STAMP_REGISTRY: Record<string, StampDefinition> =
+  stampRegistry.items;
+
+export const registerStamp = (definition: StampDefinition): (() => void) =>
+  stampRegistry.register(definition);
 
 export const getStampDefinition = (id?: string): StampDefinition =>
-  (id ? STAMP_REGISTRY[id] : undefined) ?? STAMP_REGISTRY[DEFAULT_STAMP_ID]!;
+  stampRegistry.get(id);
 
 export const listStampDefinitions = (): StampDefinition[] =>
-  Object.values(STAMP_REGISTRY);
+  stampRegistry.list();
 
 /**
  * Rotates a stamp's local offsets and part rotations around the Y axis by `quarterTurns` (0..3).

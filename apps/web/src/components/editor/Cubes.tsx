@@ -4,7 +4,7 @@ import * as THREE from "three";
 import {
   DEFAULT_MATERIAL_ID,
   DEFAULT_PART_KIND,
-  MATERIALS,
+  getMaterialDefinition,
   type MaterialId,
   type QuarterTurn,
 } from "@blocks/core";
@@ -23,8 +23,15 @@ export interface CubeRenderItem {
 const dummy = new THREE.Object3D();
 const tempColor = new THREE.Color();
 const POP_DURATION_MS = 180;
+const MIN_CAPACITY = 64;
 
-/** Snappy overshoot spring curve: 0.2 -> ~1.08 -> 1.0 */
+const nextCapacity = (count: number): number => {
+  let cap = MIN_CAPACITY;
+  while (cap < count) cap *= 2;
+  return cap;
+};
+
+/** Snappy overshoot spring curve: 0.25 -> ~1.08 -> 1.0 */
 const easeOutBack = (t: number): number => {
   const c1 = 1.70158;
   const c3 = c1 + 1;
@@ -43,12 +50,15 @@ const PartMaterialInstancedGroup = ({
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const seenIdsRef = useRef<Set<string> | null>(null);
   const spawnTimesRef = useRef<Map<string, number>>(new Map());
-  const mat = MATERIALS[materialId] ?? MATERIALS[DEFAULT_MATERIAL_ID];
+  const mat = getMaterialDefinition(materialId);
   const geometry = useMemo(() => getPartGeometry(kind), [kind]);
+  const capacity = nextCapacity(cubes.length);
 
   useLayoutEffect(() => {
     const mesh = meshRef.current;
     if (!mesh) return;
+
+    mesh.count = cubes.length;
 
     const now = typeof performance !== "undefined" ? performance.now() : 0;
     const isInitialMount = seenIdsRef.current === null;
@@ -91,7 +101,7 @@ const PartMaterialInstancedGroup = ({
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
-  }, [cubes]);
+  }, [cubes, capacity]);
 
   useFrame(() => {
     if (spawnTimesRef.current.size === 0) return;
@@ -131,9 +141,10 @@ const PartMaterialInstancedGroup = ({
   return (
     <instancedMesh
       ref={meshRef}
-      key={`${kind}-${materialId}-${cubes.length}`}
+      key={`${kind}-${materialId}-${capacity}`}
       name="cube"
-      args={[geometry, undefined, cubes.length]}
+      args={[geometry, undefined, capacity]}
+      count={cubes.length}
       castShadow
       receiveShadow
       frustumCulled={false}

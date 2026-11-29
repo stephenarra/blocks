@@ -1,0 +1,77 @@
+import {
+  DEFAULT_COLOR,
+  DEFAULT_LAYER_ID,
+  DEFAULT_MATERIAL_ID,
+  DEFAULT_PART_KIND,
+  DEFAULT_ROTATION,
+  DEFAULT_STAMP_ID,
+  DRAW_MODE,
+  type MaterialId,
+  type Position,
+  type QuarterTurn,
+  type SymmetryAxes,
+  type ToolMode,
+} from "@blocks/core";
+
+export type EditorUiMode = "toybox" | "studio";
+export type CameraViewPreset = "iso" | "front" | "side" | "top";
+
+export interface CameraAction {
+  seq: number;
+  type: "recenter" | "view" | "orbit_yaw";
+  view?: CameraViewPreset;
+  deltaYaw?: number;
+}
+
+export interface LocalState {
+  color: string;
+  material: MaterialId;
+  partKind: string;
+  partRotation: QuarterTurn;
+  activeStampId: string;
+  soundEnabled: boolean;
+  symmetry: SymmetryAxes;
+  position: Position | null;
+  activeLayer: string;
+  selected: string[];
+  mode: ToolMode;
+  uiMode: EditorUiMode;
+  turntableMode: boolean;
+  cameraAction: CameraAction | null;
+}
+
+export interface AwarenessProps {
+  name: string;
+  color: string;
+  mode: ToolMode;
+  position: Position;
+  partKind?: string;
+  partRotation?: QuarterTurn;
+  activeStampId?: string;
+}
+
+export const DEFAULT_LOCAL_STATE: LocalState = {
+  color: DEFAULT_COLOR,
+  material: DEFAULT_MATERIAL_ID,
+  partKind: DEFAULT_PART_KIND,
+  partRotation: [...DEFAULT_ROTATION],
+  activeStampId: DEFAULT_STAMP_ID,
+  soundEnabled: true,
+  symmetry: { x: false, y: false, z: false },
+  position: null,
+  activeLayer: DEFAULT_LAYER_ID,
+  selected: [],
+  mode: DRAW_MODE,
+  uiMode: "studio",
+  turntableMode: true,
+  cameraAction: null,
+};
+
+export const AWARENESS_PROPS = [
+  "color",
+  "position",
+  "mode",
+  "partKind",
+  "partRotation",
+  "activeStampId",
+] as const;

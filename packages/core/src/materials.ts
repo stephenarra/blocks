@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createRegistry } from "./registry";
 
 export const MATERIAL_IDS = [
   "matte",
@@ -74,3 +75,12 @@ export const MATERIALS: Record<MaterialId, MaterialDefinition> = {
 export const MATERIAL_LIST: readonly MaterialDefinition[] = MATERIAL_IDS.map(
   (id) => MATERIALS[id]
 );
+
+export const materialRegistry = createRegistry(
+  MATERIAL_LIST,
+  (mat) => mat.id,
+  DEFAULT_MATERIAL_ID
+);
+
+export const getMaterialDefinition = (id?: string): MaterialDefinition =>
+  materialRegistry.get(id);

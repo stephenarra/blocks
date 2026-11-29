@@ -61,6 +61,61 @@ const emptyResult = (): CommandResult => ({
   updatedCubeIds: [],
 });
 
+interface PartPlacement {
+  position: Position;
+  color: string;
+  layer: string;
+  material?: SceneState["cubes"][string]["material"];
+  kind?: string;
+  rotation?: SceneState["cubes"][string]["rotation"];
+  props?: Record<string, unknown>;
+}
+
+/**
+ * Single canonical insertion path enforcing spatial uniqueness and minimal optional fields.
+ */
+const insertPart = (
+  state: SceneState,
+  index: SpatialIndex,
+  genId: () => string,
+  placement: PartPlacement
+): string | null => {
+  if (hasCubeAtLayer(index, state.cubes, placement.position, placement.layer)) {
+    return null;
+  }
+  const id = genId();
+  const kind =
+    placement.kind && placement.kind !== DEFAULT_PART_KIND
+      ? placement.kind
+      : undefined;
+  const rotation = normalizeRotation(placement.rotation);
+  const hasProps =
+    placement.props && Object.keys(placement.props).length > 0;
+
+  state.cubes[id] = {
+    position: [
+      placement.position[0],
+      placement.position[1],
+      placement.position[2],
+    ],
+    color: placement.color,
+    layer: placement.layer,
+    ...(placement.material ? { material: placement.material } : {}),
+    ...(kind ? { kind } : {}),
+    ...(rotation ? { rotation: [...rotation] } : {}),
+    ...(hasProps ? { props: { ...placement.props } } : {}),
+  };
+
+  const key = coordKey(placement.position);
+  const bucket = index.get(key);
+  if (bucket) {
+    bucket.push(id);
+  } else {
+    index.set(key, [id]);
+  }
+  return id;
+};
+
 /**
  * Applies a typed Command to a SceneState in place.
  */
@@ -82,37 +137,20 @@ export const applyCommand = (
       }
 
       const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
-      const kind =
-        command.kind && command.kind !== DEFAULT_PART_KIND
-          ? command.kind
-          : undefined;
-      const rotation = normalizeRotation(command.rotation);
-      const hasProps =
-        command.props && Object.keys(command.props).length > 0;
-
       for (const pos of command.positions) {
-        if (hasCubeAtLayer(index, state.cubes, pos, command.layer)) {
-          continue;
-        }
-        const id = genId();
-        state.cubes[id] = {
-          position: [pos[0], pos[1], pos[2]],
+        const id = insertPart(state, index, genId, {
+          position: pos,
           color: command.color,
           layer: command.layer,
-          ...(command.material ? { material: command.material } : {}),
-          ...(kind ? { kind } : {}),
-          ...(rotation ? { rotation: [...rotation] } : {}),
-          ...(hasProps ? { props: { ...command.props } } : {}),
-        };
-        const key = coordKey(pos);
-        const bucket = index.get(key);
-        if (bucket) {
-          bucket.push(id);
-        } else {
-          index.set(key, [id]);
+          material: command.material,
+          kind: command.kind,
+          rotation: command.rotation,
+          props: command.props,
+        });
+        if (id) {
+          result.createdCubeIds.push(id);
+          result.changed = true;
         }
-        result.createdCubeIds.push(id);
-        result.changed = true;
       }
       return result;
     }
@@ -357,6 +395,9 @@ export const applyCommand = (
           color: targetColor,
           layer: targetLayer,
           material: targetMaterial,
+          kind: seedCube.kind,
+          rotation: seedCube.rotation,
+          props: seedCube.props,
         },
         options
       );
@@ -379,35 +420,20 @@ export const applyCommand = (
           command.origin[1] + part.offset[1],
           command.origin[2] + part.offset[2],
         ];
-        if (hasCubeAtLayer(index, state.cubes, pos, command.layer)) {
-          continue;
-        }
-        const id = genId();
-        const kind =
-          part.kind && part.kind !== DEFAULT_PART_KIND ? part.kind : undefined;
-        const rotation = normalizeRotation(part.rotation);
-        const color = part.useActiveColor
-          ? command.color
-          : part.color ?? command.color;
-        const material = part.material ?? command.material;
-
-        state.cubes[id] = {
+        const id = insertPart(state, index, genId, {
           position: pos,
-          color,
+          color: part.useActiveColor
+            ? command.color
+            : part.color ?? command.color,
           layer: command.layer,
-          ...(material ? { material } : {}),
-          ...(kind ? { kind } : {}),
-          ...(rotation ? { rotation: [...rotation] } : {}),
-        };
-        const key = coordKey(pos);
-        const bucket = index.get(key);
-        if (bucket) {
-          bucket.push(id);
-        } else {
-          index.set(key, [id]);
+          material: part.material ?? command.material,
+          kind: part.kind,
+          rotation: part.rotation,
+        });
+        if (id) {
+          result.createdCubeIds.push(id);
+          result.changed = true;
         }
-        result.createdCubeIds.push(id);
-        result.changed = true;
       }
       return result;
     }

@@ -1,3 +1,4 @@
+export * from "./registry";
 export * from "./materials";
 export * from "./parts";
 export * from "./stamps";

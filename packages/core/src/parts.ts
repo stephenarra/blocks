@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { createRegistry } from "./registry";
 
 export type PartCategory = "shape" | "functional" | "decor";
 export type PartColliderKind = "box" | "convex_hull" | "cylinder" | "sphere";
@@ -111,28 +112,28 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
   },
 ];
 
-export const PART_REGISTRY: Record<string, PartDefinition> = Object.fromEntries(
-  BUILTIN_PARTS.map((def) => [def.kind, def])
+export const partRegistry = createRegistry(
+  BUILTIN_PARTS,
+  (def) => def.kind,
+  DEFAULT_PART_KIND
 );
+
+export const PART_REGISTRY: Record<string, PartDefinition> = partRegistry.items;
 
 /**
  * Registers a custom PartDefinition into the shared registry.
- * Enables modular extensions (functional toy parts, community packs, game modes).
+ * Returns an unregister disposer for clean plugin/test lifecycles.
  */
-export const registerPart = (definition: PartDefinition): PartDefinition => {
-  PART_REGISTRY[definition.kind] = definition;
-  return definition;
-};
+export const registerPart = (definition: PartDefinition): (() => void) =>
+  partRegistry.register(definition);
 
 export const getPartDefinition = (kind?: string): PartDefinition =>
-  (kind ? PART_REGISTRY[kind] : undefined) ?? PART_REGISTRY[DEFAULT_PART_KIND]!;
+  partRegistry.get(kind);
 
 export const listPartDefinitions = (
   category?: PartCategory
-): PartDefinition[] => {
-  const all = Object.values(PART_REGISTRY);
-  return category ? all.filter((def) => def.category === category) : all;
-};
+): PartDefinition[] =>
+  partRegistry.list(category ? (def) => def.category === category : undefined);
 
 export const isZeroRotation = (rotation?: QuarterTurn | null): boolean =>
   !rotation || (rotation[0] === 0 && rotation[1] === 0 && rotation[2] === 0);

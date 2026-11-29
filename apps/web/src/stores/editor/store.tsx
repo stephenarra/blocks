@@ -1,7 +1,5 @@
 import { proxy } from "valtio";
-import * as Y from "yjs";
 import { cloneDeep, xor, pick } from "lodash";
-import { WebsocketProvider } from "y-websocket";
 import { type Model } from "database";
 import type * as THREE from "three";
 
@@ -11,13 +9,8 @@ import {
   buildSpatialIndex,
   COLOR_MODE,
   createDefaultSceneState,
-  decodeYDoc,
-  DEFAULT_COLOR,
   DEFAULT_LAYER_ID,
-  DEFAULT_MATERIAL_ID,
-  DEFAULT_PART_KIND,
   DEFAULT_ROTATION,
-  DEFAULT_STAMP_ID,
   DRAW_MODE,
   ERASE_MODE,
   expandSymmetryPositions,
@@ -29,7 +22,6 @@ import {
   SELECT_MODE,
   SPHERE_MODE,
   STAMP_MODE,
-  YJS_ROOT_MAP,
   type Bounds3,
   type Command,
   type CommandResult,
@@ -44,7 +36,6 @@ import {
   type ToolMode,
 } from "@blocks/core";
 
-import { env } from "@/env.mjs";
 import {
   playEraseSound,
   playPaintSound,
@@ -54,6 +45,16 @@ import {
   playUndoSound,
   setSoundEnabled,
 } from "@/lib/sound";
+import {
+  AWARENESS_PROPS,
+  DEFAULT_LOCAL_STATE,
+  type AwarenessProps,
+  type CameraAction,
+  type CameraViewPreset,
+  type EditorUiMode,
+  type LocalState,
+} from "./types";
+import { createRoomSync, getBaseDocument, LOCAL_ORIGIN } from "./sync";
 
 export {
   DRAW_MODE,
@@ -64,6 +65,7 @@ export {
   EXTRUDE_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  getBaseDocument,
   type Position,
   type Layer,
   type Cube,
@@ -72,88 +74,16 @@ export {
   type CommandResult,
   type MaterialId,
   type SymmetryAxes,
+  type QuarterTurn,
   type ToolMode as Mode,
+  type LocalState,
+  type AwarenessProps,
+  type EditorUiMode,
+  type CameraAction,
+  type CameraViewPreset,
 };
-
-export type EditorUiMode = "toybox" | "studio";
-export type CameraViewPreset = "iso" | "front" | "side" | "top";
-
-export interface CameraAction {
-  seq: number;
-  type: "recenter" | "view" | "orbit_yaw";
-  view?: CameraViewPreset;
-  deltaYaw?: number;
-}
-
-export interface LocalState {
-  color: string;
-  material: MaterialId;
-  partKind: string;
-  partRotation: QuarterTurn;
-  activeStampId: string;
-  soundEnabled: boolean;
-  symmetry: SymmetryAxes;
-  position: Position | null;
-  activeLayer: string;
-  selected: string[];
-  mode: ToolMode;
-  uiMode: EditorUiMode;
-  turntableMode: boolean;
-  cameraAction: CameraAction | null;
-}
-
-export interface AwarenessProps {
-  name: string;
-  color: string;
-  mode: ToolMode;
-  position: Position;
-  partKind?: string;
-  partRotation?: QuarterTurn;
-  activeStampId?: string;
-}
 
 export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
-
-const DEFAULT_LOCAL_STATE: LocalState = {
-  color: DEFAULT_COLOR,
-  material: DEFAULT_MATERIAL_ID,
-  partKind: DEFAULT_PART_KIND,
-  partRotation: [...DEFAULT_ROTATION],
-  activeStampId: DEFAULT_STAMP_ID,
-  soundEnabled: true,
-  symmetry: { x: false, y: false, z: false },
-  position: null,
-  activeLayer: DEFAULT_LAYER_ID,
-  selected: [],
-  mode: DRAW_MODE,
-  uiMode: "studio",
-  turntableMode: true,
-  cameraAction: null,
-};
-
-const AWARENESS_PROPS = [
-  "color",
-  "position",
-  "mode",
-  "partKind",
-  "partRotation",
-  "activeStampId",
-] as const;
-const LOCAL_ORIGIN = "local";
-const wsServerUrl = env.NEXT_PUBLIC_WS_SERVER || "ws://localhost:4444";
-
-const getHttpServerUrl = (rawWsUrl: string): string | null => {
-  try {
-    const parsed = new URL(rawWsUrl);
-    const protocol = parsed.protocol === "wss:" ? "https:" : "http:";
-    return `${protocol}//${parsed.host}`;
-  } catch {
-    return null;
-  }
-};
-const httpServerUrl = getHttpServerUrl(wsServerUrl);
-
-export const getBaseDocument = (docStr: string) => decodeYDoc(docStr);
 
 const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
   min: [box.min.x, box.min.y, box.min.z],
@@ -163,27 +93,35 @@ const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
 const hasSymmetry = (axes: SymmetryAxes) =>
   Boolean(axes.x || axes.y || axes.z);
 
+const playFeedbackForCommand = (command: Command, result: CommandResult) => {
+  if (!result.changed) return;
+  switch (command.type) {
+    case "add_cubes":
+    case "fill_box":
+    case "fill_sphere":
+    case "extrude_face":
+      playPlaceSound(Math.min(6, Math.max(0, result.createdCubeIds.length - 1)));
+      break;
+    case "stamp_parts":
+      playStampSound();
+      break;
+    case "remove_cubes":
+    case "erase_box":
+      playEraseSound();
+      break;
+    case "update_cubes":
+    case "paint_box":
+    case "flood_fill":
+      playPaintSound();
+      break;
+    default:
+      break;
+  }
+};
+
 export const createStore = (model: Model) => {
-  const ydoc = getBaseDocument(model.data);
-  // Disable BroadcastChannel so every tab syncs exclusively through the authoritative
-  // Cloudflare Durable Object room (prevents stale tabs from cross-talking locally).
-  const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc, {
-    disableBc: true,
-  });
-
-  const ymap = ydoc.getMap(YJS_ROOT_MAP);
-
-  // Track only local transactions in the undo manager so remote edits don't pollute local undo
-  const undoManager = new Y.UndoManager(ymap, {
-    captureTimeout: Infinity,
-    trackedOrigins: new Set([LOCAL_ORIGIN]),
-  });
-  const capture = () => undoManager.stopCapturing();
-
-  const initialShared = readSceneStateFromYDoc(ydoc);
-  const sharedState = proxy<SharedState>(initialShared);
+  const sharedState = proxy<SharedState>(createDefaultSceneState());
   const localState = proxy<LocalState>(cloneDeep(DEFAULT_LOCAL_STATE));
-
   let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.cubes);
 
   const pruneSelectedCubes = () => {
@@ -193,8 +131,11 @@ export const createStore = (model: Model) => {
     });
   };
 
+  let sync: ReturnType<typeof createRoomSync>;
+
   const syncFromYDoc = () => {
-    const next = readSceneStateFromYDoc(ydoc);
+    if (!sync) return;
+    const next = readSceneStateFromYDoc(sync.ydoc);
     sharedState.cubes = next.cubes;
     sharedState.layers = next.layers;
     sharedState.layerOrder = next.layerOrder;
@@ -202,55 +143,10 @@ export const createStore = (model: Model) => {
     pruneSelectedCubes();
   };
 
-  ymap.observeDeep(syncFromYDoc);
+  sync = createRoomSync(model, syncFromYDoc);
+  syncFromYDoc();
 
-  const handleProviderSync = (isSynced: boolean) => {
-    if (isSynced) {
-      syncFromYDoc();
-    }
-  };
-  if (typeof provider.on === "function") {
-    provider.on("sync", handleProviderSync);
-  }
-
-  const flush = async () => {
-    if (!httpServerUrl || typeof fetch !== "function") return;
-    try {
-      await fetch(`${httpServerUrl}/${encodeURIComponent(model.id)}/flush`, {
-        method: "POST",
-        keepalive: true,
-      });
-    } catch {
-      // Best-effort flush; the Durable Object alarm will also persist to Postgres
-    }
-  };
-
-  const handlePageHide = () => {
-    void flush();
-  };
-  const handleVisibilityChange = () => {
-    if (document.visibilityState === "hidden") {
-      void flush();
-    } else if (
-      document.visibilityState === "visible" &&
-      !provider.wsconnected &&
-      typeof provider.connect === "function"
-    ) {
-      provider.connect();
-    }
-  };
-  const handleOnline = () => {
-    if (!provider.wsconnected && typeof provider.connect === "function") {
-      provider.connect();
-    }
-  };
-  if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", handlePageHide);
-    window.addEventListener("online", handleOnline);
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-  }
-
-  provider.awareness.setLocalState({
+  sync.provider.awareness.setLocalState({
     ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
     name: "Unknown",
   });
@@ -260,7 +156,7 @@ export const createStore = (model: Model) => {
      * Execute any serializable @blocks/core Command atomically against the Y.Doc.
      */
     dispatch: (command: Command): CommandResult => {
-      const result = applyCommandToYDoc(ydoc, command, {
+      const result = applyCommandToYDoc(sync.ydoc, command, {
         spatialIndex,
         origin: LOCAL_ORIGIN,
       });
@@ -276,8 +172,9 @@ export const createStore = (model: Model) => {
         if (command.type === "reset_scene") {
           Object.assign(localState, cloneDeep(DEFAULT_LOCAL_STATE));
         } else {
-          capture();
+          sync.capture();
         }
+        playFeedbackForCommand(command, result);
       }
 
       return result;
@@ -291,7 +188,7 @@ export const createStore = (model: Model) => {
       const expanded = hasSymmetry(localState.symmetry)
         ? expandSymmetryPositions(positions, localState.symmetry)
         : positions;
-      const res = actions.dispatch({
+      actions.dispatch({
         type: "add_cubes",
         positions: expanded,
         color: localState.color,
@@ -300,14 +197,11 @@ export const createStore = (model: Model) => {
         rotation: [...localState.partRotation],
         layer: localState.activeLayer,
       });
-      if (res.changed) {
-        playPlaceSound(Math.min(6, res.createdCubeIds.length - 1));
-      }
     },
 
     placeStamp: (origin: Position, stampId?: string) => {
       const stamp = getStampDefinition(stampId ?? localState.activeStampId);
-      const res = actions.dispatch({
+      actions.dispatch({
         type: "stamp_parts",
         origin,
         parts: [...stamp.parts],
@@ -316,16 +210,10 @@ export const createStore = (model: Model) => {
         layer: localState.activeLayer,
         rotationY: localState.partRotation[1] ?? 0,
       });
-      if (res.changed) {
-        playStampSound();
-      }
     },
 
     removeCubes: (ids: string[]) => {
-      const res = actions.dispatch({ type: "remove_cubes", ids });
-      if (res.changed) {
-        playEraseSound();
-      }
+      actions.dispatch({ type: "remove_cubes", ids });
     },
 
     updateCubes: (ids: string[], data: Partial<Cube>) => {
@@ -337,9 +225,6 @@ export const createStore = (model: Model) => {
         color: localState.color,
         material: localState.material,
       });
-      if (ids.length) {
-        playPaintSound();
-      }
     },
 
     floodFill: (start: Position) => {
@@ -379,7 +264,7 @@ export const createStore = (model: Model) => {
 
     setColor: (color: string) => {
       localState.color = color;
-      provider.awareness.setLocalStateField("color", color);
+      sync.provider.awareness.setLocalStateField("color", color);
       if (localState.selected.length) {
         actions.updateCubes([...localState.selected], { color });
       }
@@ -394,7 +279,7 @@ export const createStore = (model: Model) => {
 
     setPartKind: (kind: string) => {
       localState.partKind = kind;
-      provider.awareness.setLocalStateField("partKind", kind);
+      sync.provider.awareness.setLocalStateField("partKind", kind);
       if (localState.selected.length) {
         actions.updateCubes([...localState.selected], { kind });
       }
@@ -403,7 +288,7 @@ export const createStore = (model: Model) => {
     rotatePart: (axis: "x" | "y" | "z" = "y", delta = 1) => {
       const next = rotateQuarterTurn(localState.partRotation, axis, delta);
       localState.partRotation = next;
-      provider.awareness.setLocalStateField("partRotation", [...next]);
+      sync.provider.awareness.setLocalStateField("partRotation", [...next]);
       playRotateSound();
       if (localState.selected.length) {
         actions.updateCubes([...localState.selected], { rotation: [...next] });
@@ -412,7 +297,7 @@ export const createStore = (model: Model) => {
 
     setStampId: (stampId: string) => {
       localState.activeStampId = stampId;
-      provider.awareness.setLocalStateField("activeStampId", stampId);
+      sync.provider.awareness.setLocalStateField("activeStampId", stampId);
     },
 
     toggleSound: () => {
@@ -422,7 +307,7 @@ export const createStore = (model: Model) => {
 
     resetPartRotation: () => {
       localState.partRotation = [...DEFAULT_ROTATION];
-      provider.awareness.setLocalStateField("partRotation", [
+      sync.provider.awareness.setLocalStateField("partRotation", [
         ...DEFAULT_ROTATION,
       ]);
       if (localState.selected.length) {
@@ -469,7 +354,7 @@ export const createStore = (model: Model) => {
 
     setPosition: (position: Position | null) => {
       localState.position = position;
-      provider.awareness.setLocalStateField("position", position);
+      sync.provider.awareness.setLocalStateField("position", position);
     },
 
     setActiveLayer: (activeLayer: string) => {
@@ -477,14 +362,14 @@ export const createStore = (model: Model) => {
     },
 
     setUser: (data: { name: string }) => {
-      provider.awareness.setLocalStateField("name", data.name);
+      sync.provider.awareness.setLocalStateField("name", data.name);
     },
 
     setMode: (mode: ToolMode) => {
       if (mode !== SELECT_MODE) {
         localState.selected = [];
       }
-      provider.awareness.setLocalStateField("mode", mode);
+      sync.provider.awareness.setLocalStateField("mode", mode);
       localState.mode = mode;
     },
 
@@ -536,14 +421,14 @@ export const createStore = (model: Model) => {
     },
 
     undo: () => {
-      if (undoManager.undoStack.length) {
-        undoManager.undo();
+      if (sync.undoManager.undoStack.length) {
+        sync.undoManager.undo();
         playUndoSound();
       }
     },
     redo: () => {
-      if (undoManager.redoStack.length) {
-        undoManager.redo();
+      if (sync.undoManager.redoStack.length) {
+        sync.undoManager.redo();
         playPlaceSound(2);
       }
     },
@@ -551,29 +436,15 @@ export const createStore = (model: Model) => {
 
   return {
     id: model.id,
-    ydoc,
+    ydoc: sync.ydoc,
     localState,
     sharedState,
-    provider,
-    undoManager,
-    clientId: provider.awareness.clientID,
+    provider: sync.provider,
+    undoManager: sync.undoManager,
+    clientId: sync.clientId,
     actions,
-    flush,
-    destroy: () => {
-      if (typeof window !== "undefined") {
-        window.removeEventListener("pagehide", handlePageHide);
-        window.removeEventListener("online", handleOnline);
-        document.removeEventListener("visibilitychange", handleVisibilityChange);
-      }
-      if (typeof provider.off === "function") {
-        provider.off("sync", handleProviderSync);
-      }
-      ymap.unobserveDeep(syncFromYDoc);
-      provider.destroy();
-      undoManager.destroy();
-      ydoc.destroy();
-      void flush();
-    },
+    flush: sync.flush,
+    destroy: sync.destroy,
   };
 };
 
