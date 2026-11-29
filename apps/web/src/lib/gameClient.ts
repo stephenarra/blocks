@@ -1,10 +1,12 @@
 import {
   ServerMessageSchema,
   normalizeRoomCode,
+  type BoltEvent,
   type ClientMessage,
   type Command,
   type CursorPose,
   type EntityPose,
+  type Part,
   type PlayerRole,
   type ServerMessage,
 } from "@blocks/core";
@@ -154,7 +156,15 @@ export class GameClient {
     this.send({ type: "cursor_pose", cursor });
   }
 
-  sendTriggerEvent(event: "goal_reached" | "player_fell") {
+  sendSubmitAssembly(name: string, parts: Record<string, Part>) {
+    this.send({ type: "submit_assembly", name, parts });
+  }
+
+  sendFireBolt(bolt: BoltEvent) {
+    this.send({ type: "fire_bolt", bolt });
+  }
+
+  sendTriggerEvent(event: "goal_reached" | "player_fell" | "eliminated") {
     this.send({ type: "trigger_event", event });
   }
 

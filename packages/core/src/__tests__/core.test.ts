@@ -16,6 +16,7 @@ import {
   decodeSceneState,
   DEFAULT_LAYER_ID,
   encodeSceneState,
+  encodeYDoc,
   expandSymmetryPositions,
   getAdjacentPosition,
   getAutoRotationForNormal,
@@ -717,5 +718,37 @@ describe("@blocks/core Yjs codec", () => {
     }
     const rayMs = performance.now() - tRayStart;
     expect(rayMs).toBeLessThan(1500);
+  });
+
+  it("persists environmentId and heroCamera through Yjs commands and base64 roundtrips", () => {
+    const ydoc = createEmptyYDoc();
+
+    const envRes = applyCommandToYDoc(ydoc, {
+      type: "set_environment",
+      environmentId: "night",
+    });
+    expect(envRes.changed).toBe(true);
+
+    const camRes = applyCommandToYDoc(ydoc, {
+      type: "set_hero_camera",
+      camera: { position: [12, 9, -14], target: [0, 2, 0] },
+    });
+    expect(camRes.changed).toBe(true);
+
+    const encoded = encodeYDoc(ydoc);
+    const decoded = decodeSceneState(encoded);
+    expect(decoded.environmentId).toBe("night");
+    expect(decoded.heroCamera).toEqual({
+      position: [12, 9, -14],
+      target: [0, 2, 0],
+    });
+
+    const reEncoded = encodeSceneState(decoded);
+    const reDecoded = decodeSceneState(reEncoded);
+    expect(reDecoded.environmentId).toBe("night");
+    expect(reDecoded.heroCamera).toEqual({
+      position: [12, 9, -14],
+      target: [0, 2, 0],
+    });
   });
 });

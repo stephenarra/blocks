@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   ClientMessageSchema,
+  CONTRAPTION_ARENA_MODE_ID,
   DEFAULT_GAME_MODE_ID,
   DEFAULT_LAYER_ID,
   ServerMessageSchema,
   gameModeRegistry,
   generateRoomCode,
+  getArenaSpawnSlot,
   getGameMode,
   isValidRoomCode,
   normalizeRoomCode,
@@ -35,6 +37,17 @@ describe("@blocks/core multiplayer primitives", () => {
     const coopScene = coop.createInitialScene();
     expect(Object.keys(coopScene.parts).length).toBeGreaterThan(20);
     expect(coop.cooperative).toBe(true);
+
+    const arena = getGameMode(CONTRAPTION_ARENA_MODE_ID);
+    const arenaScene = arena.createInitialScene();
+    expect(Object.keys(arenaScene.parts).length).toBeGreaterThan(100);
+    expect(arena.buildDurationSec).toBe(60);
+    expect(arena.roles).toContain("player");
+
+    const slot0 = getArenaSpawnSlot(0, 4);
+    const slot2 = getArenaSpawnSlot(2, 4);
+    expect(slot0.position[2]).toBeGreaterThan(0);
+    expect(slot2.position[2]).toBeLessThan(0);
   });
 
   it("enforces role permissions and build budgets deterministically", () => {

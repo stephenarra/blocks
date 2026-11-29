@@ -98,10 +98,10 @@ Powers three concepts with one primitive:
 ## 6. `Session`, `GameMode` & Two-Channel `GameRoom` — Low-Latency Multiplayer (M3)
 
 - **Shared Primitives (`packages/core/src/multiplayer.ts`)**:
-  - 4-character `RoomCode` (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), `PlayerRole` (`architect | runner | player | spectator`), `SessionPhase` (`lobby | countdown | playing | round_end`), `EntityPose`, `CursorPose`, `RoomState`, and strict Zod wire schemas (`ClientMessageSchema` / `ServerMessageSchema`).
-  - `gameModeRegistry` (`createRegistry<GameModeDefinition>()`): Pluggable game modes define roles, round duration, build budget, spawn/goal coordinates, and `createInitialScene()`. Built-in modes: `architect_vs_runner` (Sabotage) and `coop_bridge` (Sky Bridge Co-op).
+  - 4-character `RoomCode` (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), `PlayerRole` (`architect | runner | player | spectator`), `SessionPhase` (`lobby | building | countdown | playing | round_end`), `EntityPose`, `CursorPose`, `BoltEvent`, `RoomState`, and strict Zod wire schemas (`ClientMessageSchema` / `ServerMessageSchema`).
+  - `gameModeRegistry` (`createRegistry<GameModeDefinition>()`): Pluggable game modes define roles, optional `buildDurationSec` workshop phase, round duration, build budget, spawn/goal coordinates, and `createInitialScene()`. Built-in modes: `contraption_arena` (Build & Battle: 60s socket workshop → shared multiplayer arena), `architect_vs_runner` (Sabotage), and `coop_bridge` (Sky Bridge Co-op).
   - Authoritative permission/budget validator (`validateWorldCommandForSession`) shared by server and client.
 - **Two-Channel `GameRoom` Durable Object (`apps/ws-server/src/game-room.ts`, routed at `/play/<CODE>`)**:
-  - **Channel 1 (World Commands, 0.5–5 Hz)**: Role- & budget-validated `@blocks/core` `Command`s applied to in-memory `SceneState` and broadcast as `world_delta` with monotonic `seq`.
-  - **Channel 2 (Ephemeral Action, 12–20 Hz)**: Pure in-memory WebSocket relay for character `entity_pose` and Architect 3D `cursor_pose` ("God-Hand") — **0 SQLite writes, 0 Postgres queries, `<1ms` server relay**.
-  - **Hibernation-Safe**: Zero `setInterval` loops; uses a single DO `alarm(phaseEndsAt)` for countdown/round timers and cancels alarms when the last player leaves ($0 idle cost).
+  - **Channel 1 (World Commands & Assemblies, 0.5–5 Hz)**: Role- & budget-validated `@blocks/core` `Command`s and `submit_assembly` contraption submissions applied to in-memory `SceneState` (`scene.assemblies[playerId]`) and broadcast as `world_delta` with monotonic `seq`.
+  - **Channel 2 (Ephemeral Action, 12–20 Hz)**: Pure in-memory WebSocket relay for character/ship `entity_pose`, Architect 3D `cursor_pose` ("God-Hand"), and arena `fire_bolt` projectiles — **0 SQLite writes, 0 Postgres queries, `<1ms` server relay**.
+  - **Hibernation-Safe**: Zero `setInterval` loops; uses a single DO `alarm(phaseEndsAt)` for workshop/countdown/round timers and cancels alarms when the last player leaves ($0 idle cost).

@@ -114,9 +114,14 @@ export default function PlayLobbyPage() {
             </div>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {BUILTIN_GAME_MODES.map((m) => (
-                <div
+                <button
                   key={m.id}
-                  className="rounded-xl border border-white/10 bg-slate-900/60 p-4"
+                  type="button"
+                  onClick={() => {
+                    const code = generateRoomCode();
+                    void router.push(`/play/${code}?mode=${encodeURIComponent(m.id)}`);
+                  }}
+                  className="rounded-xl border border-white/10 bg-slate-900/60 p-4 text-left transition hover:border-sky-400/40 hover:bg-slate-900"
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-sm font-bold text-white">
@@ -128,16 +133,24 @@ export default function PlayLobbyPage() {
                   </div>
                   <p className="mt-1.5 text-xs text-slate-400">{m.description}</p>
                   <div className="mt-3 flex items-center gap-3 text-[11px] font-semibold text-slate-300">
-                    <span className="inline-flex items-center gap-1">
-                      <Hammer className="h-3 w-3 text-sky-400" /> Architect
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <PersonStanding className="h-3 w-3 text-emerald-400" />{" "}
-                      Runner
-                    </span>
+                    {m.roles.includes("player") ? (
+                      <span className="inline-flex items-center gap-1 text-amber-300">
+                        <Sparkles className="h-3 w-3" /> {m.buildDurationSec ?? 60}s Build → Battle
+                      </span>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1">
+                          <Hammer className="h-3 w-3 text-sky-400" /> Architect
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <PersonStanding className="h-3 w-3 text-emerald-400" />{" "}
+                          Runner
+                        </span>
+                      </>
+                    )}
                     <span className="text-slate-500">· {m.roundDurationSec}s</span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           </div>

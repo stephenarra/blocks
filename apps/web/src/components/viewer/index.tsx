@@ -5,6 +5,7 @@ import { type Model } from "database";
 import { decodeSceneState, getVisibleParts } from "@blocks/core";
 import { CubesRenderer } from "@/components/editor/Cubes";
 import PlaySimulation from "@/components/editor/PlaySimulation";
+import { getEnvironmentPreset } from "@/components/editor/environments";
 import { OrbitControls } from "@react-three/drei";
 
 import { SIZE } from "@/lib/utils";
@@ -14,7 +15,13 @@ import { SIZE } from "@/lib/utils";
  * data URL, and immediately unmounts the <Canvas> so the browser never hits the
  * 8-16 active WebGL context limit on /explore or /dashboard.
  */
-const SnapshotCapture = ({ onCapture }: { onCapture: (url: string) => void }) => {
+const SnapshotCapture = ({
+  target,
+  onCapture,
+}: {
+  target?: [number, number, number];
+  onCapture: (url: string) => void;
+}) => {
   const { gl, scene, camera } = useThree();
   const capturedRef = useRef(false);
 
@@ -24,6 +31,10 @@ const SnapshotCapture = ({ onCapture }: { onCapture: (url: string) => void }) =>
       if (capturedRef.current) return;
       capturedRef.current = true;
       try {
+        if (target) {
+          camera.lookAt(target[0], target[1], target[2]);
+          camera.updateMatrixWorld();
+        }
         gl.render(scene, camera);
         const url = gl.domElement.toDataURL("image/webp", 0.82);
         if (url && url.length > 64) {
@@ -34,7 +45,7 @@ const SnapshotCapture = ({ onCapture }: { onCapture: (url: string) => void }) =>
       }
     });
     return () => cancelAnimationFrame(raf);
-  }, [gl, scene, camera, onCapture]);
+  }, [gl, scene, camera, target, onCapture]);
 
   return null;
 };
@@ -77,6 +88,14 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
     };
   }, [model.data, inView, orbit]);
 
+  const env = getEnvironmentPreset(state?.environmentId);
+  const cameraPosition: [number, number, number] = state?.heroCamera
+    ? state.heroCamera.position
+    : [SIZE * 2, SIZE * 1.5, SIZE * 2];
+  const cameraTarget: [number, number, number] = state?.heroCamera
+    ? state.heroCamera.target
+    : [0, -1, 0];
+
   return (
     <div ref={containerRef} className="relative h-full w-full">
       {!orbit && snapshotUrl ? (
@@ -84,7 +103,7 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
         <img
           src={snapshotUrl}
           alt={model.name}
-          className="h-full w-full object-contain"
+          className="h-full w-full object-cover"
           loading="lazy"
         />
       ) : inView && state ? (
@@ -97,14 +116,22 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
             preserveDrawingBuffer: !orbit,
             powerPreference: orbit ? "high-performance" : "low-power",
           }}
-          camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
+          camera={{ fov: 45, position: cameraPosition }}
         >
-          <ambientLight intensity={Math.PI * 0.35} />
-          <pointLight
+          <color attach="background" args={[env.background]} />
+          <hemisphereLight
+            args={[env.hemiSky, env.hemiGround, env.hemiIntensity]}
+          />
+          <directionalLight
             castShadow={Boolean(orbit)}
-            decay={0}
-            intensity={Math.PI * 0.8}
-            position={[200, 200, 0]}
+            color={env.keyColor}
+            intensity={env.keyIntensity}
+            position={env.keyPosition}
+          />
+          <directionalLight
+            color={env.rimColor}
+            intensity={env.rimIntensity}
+            position={[-22, 18, -24]}
           />
           {playing ? (
             <PlaySimulation sceneState={state} />
@@ -128,13 +155,15 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
               ))}
             </>
           )}
-          {!orbit && <SnapshotCapture onCapture={setSnapshotUrl} />}
+          {!orbit && (
+            <SnapshotCapture target={cameraTarget} onCapture={setSnapshotUrl} />
+          )}
           {!!orbit && (
             <OrbitControls
               makeDefault
               minPolarAngle={0}
               maxPolarAngle={Math.PI / 2.15}
-              target={[0, -1, 0]}
+              target={cameraTarget}
               autoRotate={!playing}
               autoRotateSpeed={2}
               enableZoom={true}

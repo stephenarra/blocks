@@ -64,24 +64,30 @@ Rather than building separate apps, Blocks runs **3 thin Editor Profiles** over 
 
 ---
 
-## Wild Directions & Modes
+## Core Product Wedges & Unified Loop
 
-1. **Asymmetric Live Editor vs. Player ("God-Hand / Dungeon Master")**:
-   - One player edits the 3D world *live* while others run/navigate through it — either **adversarial** (placing traps, walls, and hazards to stop them) or **collaborative** (sculpting bridges, ramps, and guides in real time to help them reach the goal).
-2. **Collaborative 3D Tower Defense**:
-   - Friends sculpt forts, mazes, and turret towers together in real time as waves advance through their shared 3D diorama.
-3. **History-as-a-Movie & AI Co-Director (Vector 3D Cinema)**:
-   - Persist the full serialized `Command` history so any creation can be scrubbed, animated, choreographed by AI agents, and exported as a playable 3D movie scene — editable at any frame.
-4. **Jackbox-Style 3D Party Games ("Phone = Workshop, TV = Arena")**:
-   - **Build & Battle (BattleBots)**: 90s phone build → autonomous/physics ring-out battle.
-   - **Condition / Mission Sims**: Design a contraption for a specific environment or hazard and watch it run autonomously (quick, funny, engineering-focused payoffs).
-   - **Sculpt-Off / Gartic 3D**: 60s prompt sculpt → vote → party gallery.
-5. ***Ultimate Chicken Horse* in 3D ("Build the Course")**:
-   - Simultaneous hazard/platform placement + quick 3D character race to the goal flag.
-6. **Playable Gallery & Remix Culture**:
-   - Every published creation has **Play** (live Rapier physics) and **Remix** (fork or save as a Stamp).
-7. **Living Collaborative Worlds & AI/MCP Co-Builders**:
-   - Persistent shared islands where friends, AI co-builders (`#3`), and external MCP clients (`#9`) build together via the exact same `@blocks/core` `Command` API.
+Rather than shipping disconnected modes, **Blocks** connects **Studio** (build & publish), **Playable 3D Postcards** (share, play, demolish, fly, remix), and **Games** (instant multiplayer party rooms) over one shared `@blocks/core` + Rapier + Durable Object engine:
+
+```text
+  Studio / Shipyard  ──▶  Playable 3D Postcard (/m/[id])  ──▶  1-Click Remix
+          │                           │
+          └──────▶  Games Hub (/games) & Party Rooms (/play/[code])  ◀──────┘
+```
+
+### The Four Signature Directions
+1. **Jackbox for Contraptions — "Build & Battle" (Priority Wedge 1)**:
+   - Open a room on a laptop/TV or share a 4-letter code; everyone gets 60 seconds in a magnetic-socket workshop to snap together a battle ship or contraption, then all custom `Assembly` builds spawn into one shared multiplayer physics/blaster arena.
+2. **Playable 3D Postcards (Priority Wedge 2)**:
+   - Every shared model URL (`/m/[id]`) is a zero-login, interactive micro-toy — not a passive turntable. Visitors can **Play** (live Rapier physics + click-to-blast impulses), **Test Fly** (if it's a ship contraption), **Copy Link**, or **Remix** (1-click fork into their own Studio copy).
+3. **Live "God-Hand" Asymmetric Multiplayer (Dungeon Master / Architect vs. Runner)**:
+   - One player sculpts the 3D world *live* while others run/navigate through it — either **adversarial** (placing traps, walls, and hazards to stop them) or **collaborative** (sculpting Sky Bridges in real time, or co-op 3D Tower Defense waves).
+4. **Live AI Co-Builder & Saboteur (Vector 3D Agents)**:
+   - Because every edit is a deterministic Zod `Command` over Yjs (`@blocks/core`), AI agents and external MCP clients can join a room with a visible 3D cursor — co-building functional contraptions, diagnosing blocked thrusters / center-of-mass, or playing the opposing Architect in solo party sessions.
+
+### Additional Future Modes
+- ***Ultimate Chicken Horse* in 3D ("Build the Course")**: Simultaneous hazard/platform placement + quick 3D character race to the goal flag.
+- **History-as-a-Movie & AI Co-Director (Vector 3D Cinema)**: Persist the full serialized `Command` history so any creation can be scrubbed, animated, choreographed by AI agents, and exported as a playable 3D movie scene — editable at any frame.
+- **Condition / Mission Sims & Sculpt-Off (Gartic 3D)**: 60s prompt sculpts and engineering mission puzzles.
 
 ---
 

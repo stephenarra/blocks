@@ -855,6 +855,20 @@ export const createStore = (model: Model) => {
 
     setEnvironment: (environment: EnvironmentId) => {
       localState.environment = environment;
+      actions.dispatch({ type: "set_environment", environmentId: environment });
+    },
+
+    captureHeroCamera: () => {
+      localState.cameraAction = {
+        seq: (localState.cameraAction?.seq ?? 0) + 1,
+        type: "capture_cover",
+      };
+    },
+
+    setHeroCamera: (
+      camera: { position: Position; target: Position } | null
+    ) => {
+      actions.dispatch({ type: "set_hero_camera", camera });
     },
 
     setWorldBounds: (bounds: WorldBounds) => {

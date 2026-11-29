@@ -5,6 +5,7 @@ import {
   CommandSchema,
   createDefaultSceneState,
   DEFAULT_LAYER_ID,
+  PartSchema,
   PositionSchema,
   SceneStateSchema,
   type Command,
@@ -55,6 +56,7 @@ export type PlayerRole = z.infer<typeof PlayerRoleSchema>;
 
 export const SessionPhaseSchema = z.enum([
   "lobby",
+  "building",
   "countdown",
   "playing",
   "round_end",
@@ -89,6 +91,15 @@ export const CursorPoseSchema = z.object({
 });
 export type CursorPose = z.infer<typeof CursorPoseSchema>;
 
+export const BoltEventSchema = z.object({
+  id: z.string(),
+  origin: PositionSchema,
+  direction: PositionSchema,
+  color: z.string(),
+  ts: z.number().finite(),
+});
+export type BoltEvent = z.infer<typeof BoltEventSchema>;
+
 export const RoundResultSchema = z.object({
   winnerRole: PlayerRoleSchema.nullable(),
   winnerPlayerId: z.string().nullable(),
@@ -107,6 +118,7 @@ export const RoomStateSchema = z.object({
   players: z.record(z.string(), PlayerStateSchema),
   buildBudgetRemaining: z.number().int().nonnegative(),
   buildBudgetMax: z.number().int().nonnegative(),
+  eliminatedIds: z.array(z.string()).default([]),
   lastResult: RoundResultSchema.nullable(),
 });
 export type RoomState = z.infer<typeof RoomStateSchema>;
@@ -151,8 +163,17 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     cursor: CursorPoseSchema,
   }),
   z.object({
+    type: z.literal("submit_assembly"),
+    name: z.string().min(1).max(32),
+    parts: z.record(z.string(), PartSchema),
+  }),
+  z.object({
+    type: z.literal("fire_bolt"),
+    bolt: BoltEventSchema,
+  }),
+  z.object({
     type: z.literal("trigger_event"),
-    event: z.enum(["goal_reached", "player_fell"]),
+    event: z.enum(["goal_reached", "player_fell", "eliminated"]),
   }),
   z.object({
     type: z.literal("ping"),
@@ -200,6 +221,11 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     cursor: CursorPoseSchema,
   }),
   z.object({
+    type: z.literal("fire_bolt"),
+    playerId: z.string(),
+    bolt: BoltEventSchema,
+  }),
+  z.object({
     type: z.literal("round_result"),
     result: RoundResultSchema,
     room: RoomStateSchema,
@@ -230,6 +256,7 @@ export interface GameModeDefinition {
   readonly minPlayers: number;
   readonly maxPlayers: number;
   readonly roles: readonly PlayerRole[];
+  readonly buildDurationSec?: number;
   readonly roundDurationSec: number;
   readonly countdownSec: number;
   readonly buildBudget: number;
@@ -311,7 +338,105 @@ const createCoopBridgeScene = (): SceneState => {
   return state;
 };
 
+/**
+ * Mode 3: Build & Battle (Contraption Arena — Jackbox Workshop -> Live Arena)
+ * Everyone gets 60s to snap together a battle ship using magnetic sockets,
+ * then all custom assemblies drop into a glowing floating ring-out arena!
+ */
+export const CONTRAPTION_ARENA_MODE_ID = "contraption_arena";
+export const CONTRAPTION_ARENA_RADIUS = 13;
+
+const createContraptionArenaScene = (): SceneState => {
+  const state = createDefaultSceneState();
+  state.bounds = { min: [-16, 0, -16], max: [16, 12, 16] };
+
+  // Octagonal floating battle platform (radius ~12)
+  const positions: Position[] = [];
+  const rimPositions: Position[] = [];
+  for (let x = -12; x <= 12; x += 1) {
+    for (let z = -12; z <= 12; z += 1) {
+      const dist = Math.hypot(x, z);
+      if (dist <= 11.2) {
+        positions.push([x, 0, z]);
+      } else if (dist <= 12.4) {
+        rimPositions.push([x, 0, z]);
+      }
+    }
+  }
+  applyCommand(state, {
+    type: "add_parts",
+    positions,
+    color: "#334155",
+    material: "matte",
+    kind: "cube",
+    layer: DEFAULT_LAYER_ID,
+  });
+  applyCommand(state, {
+    type: "add_parts",
+    positions: rimPositions,
+    color: "#F97316",
+    material: "emissive",
+    kind: "cube",
+    layer: DEFAULT_LAYER_ID,
+  });
+
+  // Four low tactical cover pylons around the center
+  const pylonOffsets: Array<[number, number]> = [
+    [-5, -5],
+    [5, -5],
+    [-5, 5],
+    [5, 5],
+  ];
+  for (const [px, pz] of pylonOffsets) {
+    buildCoursePlatform(state, [px, 1, pz], [px, 2, pz], "#38BDF8", "glossy");
+  }
+
+  // Center power beacon
+  buildCoursePlatform(state, [0, 1, 0], [0, 1, 0], "#FACC15", "emissive");
+
+  return state;
+};
+
+/**
+ * Compute evenly spaced spawn position and inward-facing yaw for players in the Contraption Arena.
+ */
+export const getArenaSpawnSlot = (
+  index: number,
+  total: number,
+  radius = 8.5
+): { position: Position; yaw: number } => {
+  const count = Math.max(1, total);
+  const angle = (index / count) * Math.PI * 2;
+  const x = Math.round(Math.sin(angle) * radius * 100) / 100;
+  const z = Math.round(Math.cos(angle) * radius * 100) / 100;
+  // Local ship forward is -Z; yaw = angle rotates -Z toward origin (0,0)
+  return {
+    position: [x, 2.2, z],
+    yaw: angle,
+  };
+};
+
 export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
+  {
+    id: CONTRAPTION_ARENA_MODE_ID,
+    name: "Build & Battle",
+    tagline: "60s contraption workshop → live multiplayer arena",
+    description:
+      "Snap together a custom battle ship with magnetic sockets in 60 seconds, then launch into a shared ring-out & blaster arena!",
+    cooperative: false,
+    minPlayers: 1,
+    maxPlayers: 8,
+    roles: ["player", "spectator"],
+    buildDurationSec: 60,
+    roundDurationSec: 60,
+    countdownSec: 3,
+    buildBudget: 18,
+    spawnPosition: [0, 2.2, 8.5],
+    goalPosition: [0, 2, 0],
+    goalRadius: 2.0,
+    fallY: -6,
+    createInitialScene: createContraptionArenaScene,
+  },
   {
     id: "architect_vs_runner",
     name: "Architect vs. Runner",

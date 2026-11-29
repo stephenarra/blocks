@@ -17,11 +17,14 @@ import {
 import {
   applyCommand,
   BUILTIN_GAME_MODES,
+  CONTRAPTION_ARENA_MODE_ID,
   DEFAULT_GAME_MODE_ID,
   getGameMode,
+  type BoltEvent,
   type Command,
   type CursorPose,
   type EntityPose,
+  type Part,
   type PlayerRole,
   type RoomState,
   type SceneState,
@@ -29,8 +32,19 @@ import {
 } from "@blocks/core";
 import { GameClient, type ConnectionStatus } from "@/lib/gameClient";
 import type { RunnerInputState } from "./PlayArenaCanvas";
+import type {
+  ArenaControlInput,
+  ArenaHudState,
+} from "./ContraptionArenaCanvas";
 
 const PlayArenaCanvas = dynamic(() => import("./PlayArenaCanvas"), {
+  ssr: false,
+});
+const ContraptionArenaCanvas = dynamic(
+  () => import("./ContraptionArenaCanvas"),
+  { ssr: false }
+);
+const ContraptionWorkshop = dynamic(() => import("./ContraptionWorkshop"), {
   ssr: false,
 });
 
@@ -44,22 +58,35 @@ const ARCHITECT_COLORS = [
   "#F8FAFC",
 ];
 
-export default function PlayWorkspace({ code }: { code: string }) {
+export default function PlayWorkspace({
+  code,
+  initialMode,
+}: {
+  code: string;
+  initialMode?: string;
+}) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [rttMs, setRttMs] = useState<number | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomState | null>(null);
   const [scene, setScene] = useState<SceneState>(() =>
-    getGameMode(DEFAULT_GAME_MODE_ID).createInitialScene()
+    getGameMode(initialMode ?? DEFAULT_GAME_MODE_ID).createInitialScene()
   );
   const [activeColor, setActiveColor] = useState<string>(ARCHITECT_COLORS[0]!);
   const [copied, setCopied] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [arenaHud, setArenaHud] = useState<ArenaHudState>({
+    hp: 100,
+    maxHp: 100,
+    eliminated: false,
+    botHp: null,
+  });
 
   const clientRef = useRef<GameClient | null>(null);
   const remotePosesRef = useRef<Map<string, EntityPose>>(new Map());
   const remoteCursorsRef = useRef<Map<string, CursorPose>>(new Map());
+  const remoteBoltsRef = useRef<Array<{ playerId: string; bolt: BoltEvent }>>([]);
   const runnerInputRef = useRef<RunnerInputState>({
     forward: false,
     backward: false,
@@ -67,6 +94,14 @@ export default function PlayWorkspace({ code }: { code: string }) {
     right: false,
     jump: false,
   });
+  const arenaInputRef = useRef<ArenaControlInput>({
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    fire: false,
+  });
+  const appliedInitialModeRef = useRef(false);
 
   // 250ms UI clock for smooth countdown/round timer display
   useEffect(() => {
@@ -81,6 +116,16 @@ export default function PlayWorkspace({ code }: { code: string }) {
           setSelfId(msg.playerId);
           setRoom(msg.room);
           setScene(msg.scene);
+          if (
+            initialMode &&
+            !appliedInitialModeRef.current &&
+            msg.room.phase === "lobby" &&
+            msg.room.roundNumber === 0 &&
+            msg.room.modeId !== initialMode
+          ) {
+            appliedInitialModeRef.current = true;
+            clientRef.current?.sendSetMode(initialMode);
+          }
           break;
         }
         case "room_state": {
@@ -120,6 +165,13 @@ export default function PlayWorkspace({ code }: { code: string }) {
           remoteCursorsRef.current.set(msg.playerId, msg.cursor);
           break;
         }
+        case "fire_bolt": {
+          remoteBoltsRef.current.push({
+            playerId: msg.playerId,
+            bolt: msg.bolt,
+          });
+          break;
+        }
         case "round_result": {
           setRoom(msg.room);
           break;
@@ -146,16 +198,51 @@ export default function PlayWorkspace({ code }: { code: string }) {
   }, [code]);
 
   const mode = useMemo(
-    () => getGameMode(room?.modeId ?? DEFAULT_GAME_MODE_ID),
-    [room?.modeId]
+    () => getGameMode(room?.modeId ?? initialMode ?? DEFAULT_GAME_MODE_ID),
+    [room?.modeId, initialMode]
   );
+  const isContraptionMode = mode.id === CONTRAPTION_ARENA_MODE_ID;
   const selfPlayer = selfId && room ? room.players[selfId] : null;
-  const role: PlayerRole = selfPlayer?.role ?? "architect";
+  const role: PlayerRole = selfPlayer?.role ?? (isContraptionMode ? "player" : "architect");
   const phase = room?.phase ?? "lobby";
   const playerList = room ? Object.values(room.players) : [];
+  const activeArenaPlayers = playerList.filter((p) => p.connected && p.role === "player");
+  const readyArenaCount = activeArenaPlayers.filter((p) => p.ready).length;
   const canBuild =
+    !isContraptionMode &&
     role === "architect" &&
     (phase === "lobby" || (phase === "playing" && (room?.buildBudgetRemaining ?? 0) > 0));
+
+  // Keyboard pilot controls for Contraption Arena
+  useEffect(() => {
+    if (!isContraptionMode || phase !== "playing") return;
+    const onKey = (e: KeyboardEvent, down: boolean) => {
+      const k = e.key.toLowerCase();
+      if (k === "w" || k === "arrowup") arenaInputRef.current.forward = down;
+      if (k === "s" || k === "arrowdown") arenaInputRef.current.backward = down;
+      if (k === "a" || k === "arrowleft") arenaInputRef.current.left = down;
+      if (k === "d" || k === "arrowright") arenaInputRef.current.right = down;
+      if (k === " ") {
+        if (down) e.preventDefault();
+        arenaInputRef.current.fire = down;
+      }
+    };
+    const handleDown = (e: KeyboardEvent) => onKey(e, true);
+    const handleUp = (e: KeyboardEvent) => onKey(e, false);
+    window.addEventListener("keydown", handleDown);
+    window.addEventListener("keyup", handleUp);
+    return () => {
+      window.removeEventListener("keydown", handleDown);
+      window.removeEventListener("keyup", handleUp);
+      arenaInputRef.current = {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        fire: false,
+      };
+    };
+  }, [isContraptionMode, phase]);
 
   const timeLeftSec =
     room?.phaseEndsAt != null
@@ -181,6 +268,21 @@ export default function PlayWorkspace({ code }: { code: string }) {
     clientRef.current?.sendCursorPose(cursor);
   }, []);
 
+  const handleFireBolt = useCallback((bolt: BoltEvent) => {
+    clientRef.current?.sendFireBolt(bolt);
+  }, []);
+
+  const handleSubmitAssembly = useCallback(
+    (name: string, parts: Record<string, Part>) => {
+      clientRef.current?.sendSubmitAssembly(name, parts);
+    },
+    []
+  );
+
+  const handleEliminated = useCallback(() => {
+    clientRef.current?.sendTriggerEvent("eliminated");
+  }, []);
+
   const handleGoalReached = useCallback(() => {
     clientRef.current?.sendTriggerEvent("goal_reached");
   }, []);
@@ -195,25 +297,53 @@ export default function PlayWorkspace({ code }: { code: string }) {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
-      {/* Full-bleed 3D Arena */}
-      <PlayArenaCanvas
-        scene={scene}
-        mode={mode}
-        phase={phase}
-        role={role}
-        selfId={selfId}
-        players={room?.players ?? {}}
-        remotePosesRef={remotePosesRef}
-        remoteCursorsRef={remoteCursorsRef}
-        runnerInputRef={runnerInputRef}
-        activeColor={activeColor}
-        canBuild={canBuild}
-        onWorldCommand={handleWorldCommand}
-        onEntityPose={handleEntityPose}
-        onCursorPose={handleCursorPose}
-        onGoalReached={handleGoalReached}
-        onPlayerFell={handlePlayerFell}
-      />
+      {/* Full-bleed 3D Arena or Contraption Workshop */}
+      {isContraptionMode ? (
+        phase === "building" ? (
+          <ContraptionWorkshop
+            budgetMax={room?.buildBudgetMax ?? mode.buildBudget}
+            timeLeftSec={timeLeftSec}
+            isReady={Boolean(selfPlayer?.ready)}
+            readyCount={readyArenaCount}
+            totalPlayers={Math.max(1, activeArenaPlayers.length)}
+            onSubmit={handleSubmitAssembly}
+          />
+        ) : (
+          <ContraptionArenaCanvas
+            scene={scene}
+            phase={phase}
+            selfId={selfId}
+            players={room?.players ?? {}}
+            eliminatedIds={room?.eliminatedIds ?? []}
+            remotePosesRef={remotePosesRef}
+            remoteBoltsRef={remoteBoltsRef}
+            inputRef={arenaInputRef}
+            onLocalPose={handleEntityPose}
+            onFireBolt={handleFireBolt}
+            onEliminated={handleEliminated}
+            onHudUpdate={setArenaHud}
+          />
+        )
+      ) : (
+        <PlayArenaCanvas
+          scene={scene}
+          mode={mode}
+          phase={phase}
+          role={role}
+          selfId={selfId}
+          players={room?.players ?? {}}
+          remotePosesRef={remotePosesRef}
+          remoteCursorsRef={remoteCursorsRef}
+          runnerInputRef={runnerInputRef}
+          activeColor={activeColor}
+          canBuild={canBuild}
+          onWorldCommand={handleWorldCommand}
+          onEntityPose={handleEntityPose}
+          onCursorPose={handleCursorPose}
+          onGoalReached={handleGoalReached}
+          onPlayerFell={handlePlayerFell}
+        />
+      )}
 
       {/* Top HUD Bar */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4">
@@ -293,6 +423,12 @@ export default function PlayWorkspace({ code }: { code: string }) {
               </button>
             </>
           )}
+          {phase === "building" && (
+            <span className="text-xs font-black text-amber-300">
+              Workshop · {timeLeftSec ?? 0}s ({readyArenaCount}/
+              {Math.max(1, activeArenaPlayers.length)} ready)
+            </span>
+          )}
           {phase === "countdown" && (
             <span className="text-sm font-black text-amber-400">
               Starting in {timeLeftSec ?? 3}...
@@ -351,41 +487,80 @@ export default function PlayWorkspace({ code }: { code: string }) {
         </div>
       </div>
 
-      {/* Role Switcher Pill (Top-Left below header) */}
-      <div className="pointer-events-auto fixed left-3 top-16 z-20 flex items-center gap-1 rounded-xl border border-white/15 bg-slate-900/85 p-1 backdrop-blur-md sm:left-4">
-        <button
-          type="button"
-          onClick={() => clientRef.current?.sendSetRole("architect")}
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-            role === "architect"
-              ? "bg-sky-500 text-slate-950"
-              : "text-slate-300 hover:bg-white/10"
-          }`}
-        >
-          <Hammer className="h-3.5 w-3.5" />
-          Architect
-        </button>
-        <button
-          type="button"
-          onClick={() => clientRef.current?.sendSetRole("runner")}
-          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-            role === "runner"
-              ? "bg-emerald-500 text-slate-950"
-              : "text-slate-300 hover:bg-white/10"
-          }`}
-        >
-          <PersonStanding className="h-3.5 w-3.5" />
-          Runner
-        </button>
-        <button
-          type="button"
-          onClick={() => clientRef.current?.sendSwapRoles()}
-          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
-          title="Swap everyone's roles"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-        </button>
-      </div>
+      {/* Role Switcher Pill (Top-Left below header, only for asymmetric Architect/Runner modes) */}
+      {!isContraptionMode && (
+        <div className="pointer-events-auto fixed left-3 top-16 z-20 flex items-center gap-1 rounded-xl border border-white/15 bg-slate-900/85 p-1 backdrop-blur-md sm:left-4">
+          <button
+            type="button"
+            onClick={() => clientRef.current?.sendSetRole("architect")}
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+              role === "architect"
+                ? "bg-sky-500 text-slate-950"
+                : "text-slate-300 hover:bg-white/10"
+            }`}
+          >
+            <Hammer className="h-3.5 w-3.5" />
+            Architect
+          </button>
+          <button
+            type="button"
+            onClick={() => clientRef.current?.sendSetRole("runner")}
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+              role === "runner"
+                ? "bg-emerald-500 text-slate-950"
+                : "text-slate-300 hover:bg-white/10"
+            }`}
+          >
+            <PersonStanding className="h-3.5 w-3.5" />
+            Runner
+          </button>
+          <button
+            type="button"
+            onClick={() => clientRef.current?.sendSwapRoles()}
+            className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
+            title="Swap everyone's roles"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Contraption Arena Live Battle HUD */}
+      {isContraptionMode && phase === "playing" && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-20 flex flex-col items-center gap-2 px-4">
+          <div className="pointer-events-auto flex items-center gap-4 rounded-2xl border border-white/15 bg-slate-900/90 px-4 py-2.5 text-xs backdrop-blur-md shadow-2xl">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-400">HULL</span>
+              <div className="h-2.5 w-28 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-emerald-400 transition-all"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, (arenaHud.hp / Math.max(1, arenaHud.maxHp)) * 100)
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span className="font-mono font-bold text-white">
+                {arenaHud.hp}
+              </span>
+            </div>
+            {arenaHud.botHp !== null && (
+              <div className="flex items-center gap-1.5 border-l border-white/10 pl-3 text-rose-300">
+                <span className="font-bold">DRONE</span>
+                <span className="font-mono font-black">
+                  {arenaHud.botHp > 0 ? `${arenaHud.botHp} HP` : "DESTROYED!"}
+                </span>
+              </div>
+            )}
+            <span className="hidden border-l border-white/10 pl-3 text-slate-300 sm:inline">
+              <strong className="text-white">WASD / Arrows</strong> fly ·{" "}
+              <strong className="text-white">Space</strong> fire · Knock rivals off the ring!
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Error Toast */}
       {errorToast && (

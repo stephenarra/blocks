@@ -5,20 +5,64 @@ import { createEmptyEncodedDocument } from "@blocks/core";
 import { createTRPCRouter, publicProcedure, protectedProcedure } from "../trpc";
 
 export const modelRouter = createTRPCRouter({
-  create: protectedProcedure.mutation(({ ctx }) => {
-    return ctx.prisma.model.create({
-      data: {
-        name: "Untitled",
-        data: createEmptyEncodedDocument(),
-        authorId: ctx.session.user.id,
-      },
-    });
-  }),
+  create: protectedProcedure
+    .input(
+      z
+        .object({
+          name: z.string().min(1).max(64).optional(),
+          data: z.string().optional(),
+          published: z.boolean().optional(),
+        })
+        .optional()
+    )
+    .mutation(({ ctx, input }) => {
+      return ctx.prisma.model.create({
+        data: {
+          name: input?.name?.trim() || "Untitled",
+          data: input?.data || createEmptyEncodedDocument(),
+          published: input?.published ?? false,
+          authorId: ctx.session.user.id,
+        },
+      });
+    }),
+
+  fork: protectedProcedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      const source = await ctx.prisma.model.findUnique({
+        where: { id: input.id },
+      });
+      if (!source) {
+        throw new TRPCError({ code: "NOT_FOUND" });
+      }
+      if (!source.published && source.authorId !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Only published models or your own models may be remixed.",
+        });
+      }
+      const baseName = source.name.replace(/\s*\(Remix\)$/i, "").trim() || "Untitled";
+      return ctx.prisma.model.create({
+        data: {
+          name: `${baseName} (Remix)`.slice(0, 64),
+          data: source.data,
+          published: false,
+          authorId: ctx.session.user.id,
+        },
+      });
+    }),
 
   get: publicProcedure
     .input(z.object({ id: z.string() }))
     .query(({ input, ctx }) => {
-      return ctx.prisma.model.findUnique({ where: { id: input.id } });
+      return ctx.prisma.model.findUnique({
+        where: { id: input.id },
+        include: {
+          author: {
+            select: { id: true, name: true, image: true },
+          },
+        },
+      });
     }),
 
   getPublished: publicProcedure

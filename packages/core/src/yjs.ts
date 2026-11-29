@@ -14,6 +14,7 @@ import {
 } from "./spatial";
 import {
   type Assembly,
+  type CameraBookmark,
   type Command,
   createDefaultPart,
   createDefaultSceneState,
@@ -34,6 +35,35 @@ const normalizeWorkspaceMode = (raw: unknown): WorkspaceMode =>
   (WORKSPACE_MODES as readonly string[]).includes(raw)
     ? (raw as WorkspaceMode)
     : DEFAULT_WORKSPACE_MODE;
+
+const normalizeHeroCamera = (raw: unknown): CameraBookmark | null | undefined => {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const candidate = raw as Partial<{
+    position: number[];
+    target: number[];
+  }>;
+  if (
+    Array.isArray(candidate.position) &&
+    candidate.position.length === 3 &&
+    Array.isArray(candidate.target) &&
+    candidate.target.length === 3
+  ) {
+    return {
+      position: [
+        Number(candidate.position[0]) || 0,
+        Number(candidate.position[1]) || 0,
+        Number(candidate.position[2]) || 0,
+      ],
+      target: [
+        Number(candidate.target[0]) || 0,
+        Number(candidate.target[1]) || 0,
+        Number(candidate.target[2]) || 0,
+      ],
+    };
+  }
+  return undefined;
+};
 
 export const YJS_ROOT_MAP = "scene";
 
@@ -302,6 +332,12 @@ export const applyYjsEventsToSceneState = (
           targetState.workspaceMode = normalizeWorkspaceMode(
             root.get("workspaceMode")
           );
+        } else if (key === "environmentId") {
+          const envVal = root.get("environmentId");
+          targetState.environmentId =
+            typeof envVal === "string" && envVal.length > 0 ? envVal : undefined;
+        } else if (key === "heroCamera") {
+          targetState.heroCamera = normalizeHeroCamera(root.get("heroCamera"));
         } else if (key === "version") {
           targetState.version = SCENE_SCHEMA_VERSION;
         } else {
@@ -473,9 +509,17 @@ export const readSceneStateFromYDoc = (ydoc: Y.Doc): SceneState => {
           }
         : defaults.bounds;
 
+  const environmentId =
+    typeof raw.environmentId === "string" && raw.environmentId.length > 0
+      ? raw.environmentId
+      : undefined;
+  const heroCamera = normalizeHeroCamera(raw.heroCamera);
+
   return {
     version: SCENE_SCHEMA_VERSION,
     workspaceMode: normalizeWorkspaceMode(raw.workspaceMode),
+    ...(environmentId ? { environmentId } : {}),
+    ...(heroCamera !== undefined ? { heroCamera } : {}),
     bounds,
     parts: normalizePartsRecord(raw.parts),
     assemblies: raw.assemblies ?? {},
@@ -501,6 +545,20 @@ export const encodeSceneState = (state: SceneState): string => {
     "workspaceMode",
     normalizeWorkspaceMode(state.workspaceMode)
   );
+  if (state.environmentId) {
+    root.set("environmentId", state.environmentId);
+  }
+  if (state.heroCamera !== undefined) {
+    root.set(
+      "heroCamera",
+      state.heroCamera
+        ? {
+            position: [...state.heroCamera.position],
+            target: [...state.heroCamera.target],
+          }
+        : null
+    );
+  }
   root.set(
     "bounds",
     state.bounds
@@ -572,6 +630,26 @@ export const applyCommandToYDoc = (
 
     if (command.type === "set_workspace_mode") {
       root.set("workspaceMode", normalizeWorkspaceMode(state.workspaceMode));
+      return;
+    }
+
+    if (command.type === "set_environment") {
+      if (state.environmentId) {
+        root.set("environmentId", state.environmentId);
+      }
+      return;
+    }
+
+    if (command.type === "set_hero_camera") {
+      root.set(
+        "heroCamera",
+        state.heroCamera
+          ? {
+              position: [...state.heroCamera.position],
+              target: [...state.heroCamera.target],
+            }
+          : null
+      );
       return;
     }
 

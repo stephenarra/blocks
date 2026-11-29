@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/router";
+import { useSession } from "next-auth/react";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,10 +10,13 @@ import {
   Flame,
   FlipHorizontal2,
   Heart,
+  Loader2,
   Rocket,
   RotateCw,
+  Share2,
   Shield,
   Sparkles,
+  Swords,
   Trash2,
   Undo2,
   Wrench,
@@ -19,9 +24,13 @@ import {
 } from "lucide-react";
 import {
   analyzeShip,
+  CONTRAPTION_ARENA_MODE_ID,
   coordKey,
+  createDefaultSceneState,
   createShipSceneFromBlueprint,
   DEFAULT_LAYER_ID,
+  encodeSceneState,
+  generateRoomCode,
   getPartDefinition,
   rotateQuarterTurn,
   SHIP_BLUEPRINTS,
@@ -31,6 +40,9 @@ import {
   type ShipPartKind,
   type SocketPlacementResult,
 } from "@blocks/core";
+import { api } from "@/utils/api";
+import { signInApp } from "@/lib/auth-client";
+import { PENDING_ARENA_SHIP_KEY } from "@/components/viewer/PlayablePostcard";
 import {
   ShipyardCanvas,
   type FlightHudSnapshot,
@@ -77,6 +89,8 @@ const INITIAL_FLIGHT_HUD: FlightHudSnapshot = {
 };
 
 export const ShipyardWorkspace: React.FC = () => {
+  const router = useRouter();
+  const { data: session } = useSession();
   const [phase, setPhase] = useState<"build" | "flight">("build");
   const [parts, setParts] = useState<Record<string, Part>>(
     () => createShipSceneFromBlueprint("dart").parts
@@ -84,6 +98,47 @@ export const ShipyardWorkspace: React.FC = () => {
   const [history, setHistory] = useState<Array<Record<string, Part>>>([]);
   const [activeBlueprint, setActiveBlueprint] =
     useState<ShipBlueprintId | null>("dart");
+
+  const savePostcardMutation = api.model.create.useMutation({
+    onSuccess: (created) => {
+      void router.push(`/m/${created.id}`);
+    },
+  });
+
+  const handleSavePostcard = useCallback(() => {
+    if (!session?.user) {
+      void signInApp({ callbackUrl: "/shipyard" });
+      return;
+    }
+    const base = createDefaultSceneState();
+    base.parts = parts;
+    const bpLabel =
+      (activeBlueprint
+        ? SHIP_BLUEPRINTS.find((b) => b.id === activeBlueprint)?.label
+        : null) ?? "Custom Ship";
+    savePostcardMutation.mutate({
+      name: `${bpLabel} Ship`,
+      data: encodeSceneState(base),
+      published: true,
+    });
+  }, [session?.user, parts, activeBlueprint, savePostcardMutation]);
+
+  const handleLaunchPartyBattle = useCallback(() => {
+    const bpLabel =
+      (activeBlueprint
+        ? SHIP_BLUEPRINTS.find((b) => b.id === activeBlueprint)?.label
+        : null) ?? "Custom Ship";
+    try {
+      sessionStorage.setItem(
+        PENDING_ARENA_SHIP_KEY,
+        JSON.stringify({ name: bpLabel, parts })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    const code = generateRoomCode();
+    void router.push(`/play/${code}?mode=${CONTRAPTION_ARENA_MODE_ID}`);
+  }, [activeBlueprint, parts, router]);
 
   const [activePartKind, setActivePartKind] = useState<ShipPartKind>("thruster");
   const [removeMode, setRemoveMode] = useState(false);
@@ -407,6 +462,32 @@ export const ShipyardWorkspace: React.FC = () => {
                 title="Undo (Cmd/Ctrl+Z)"
               >
                 <Undo2 className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSavePostcard}
+                disabled={!diagnostics.hasCore || savePostcardMutation.isLoading}
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3 text-xs font-bold text-emerald-200 backdrop-blur-md transition hover:bg-emerald-500/25 disabled:opacity-40"
+                title="Save & Share as Playable 3D Postcard"
+              >
+                {savePostcardMutation.isLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Share2 className="h-4 w-4" />
+                )}
+                <span className="hidden md:inline">Postcard</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleLaunchPartyBattle}
+                disabled={!diagnostics.hasCore}
+                className="flex h-10 items-center gap-1.5 rounded-xl border border-amber-400/50 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 backdrop-blur-md transition hover:bg-amber-500/25 disabled:opacity-40"
+                title="Take this ship into a multiplayer Build & Battle Arena"
+              >
+                <Swords className="h-4 w-4" />
+                <span className="hidden md:inline">Battle</span>
               </button>
 
               <button

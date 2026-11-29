@@ -1,10 +1,14 @@
 import {
   applyCommand,
   ClientMessageSchema,
+  CONTRAPTION_ARENA_MODE_ID,
+  createShipSceneFromBlueprint,
   DEFAULT_GAME_MODE_ID,
+  getArenaSpawnSlot,
   getGameMode,
   normalizeRoomCode,
   validateWorldCommandForSession,
+  type Assembly,
   type PlayerRole,
   type PlayerState,
   type RoomState,
@@ -70,6 +74,7 @@ export class GameRoom {
       players: {},
       buildBudgetRemaining: mode.buildBudget,
       buildBudgetMax: mode.buildBudget,
+      eliminatedIds: [],
       lastResult: null,
     };
   }
@@ -105,6 +110,10 @@ export class GameRoom {
   }
 
   private pickAutoRole(preferred?: PlayerRole): PlayerRole {
+    const mode = getGameMode(this.room.modeId);
+    if (mode.roles.includes("player")) {
+      return preferred === "spectator" ? "spectator" : "player";
+    }
     if (preferred && preferred !== "player") return preferred;
     const active = Object.values(this.room.players).filter((p) => p.connected);
     const hasArchitect = active.some((p) => p.role === "architect");
@@ -138,13 +147,71 @@ export class GameRoom {
     });
   }
 
+  private async beginArenaCountdown() {
+    const mode = getGameMode(this.room.modeId);
+    const activePlayers = Object.values(this.room.players).filter(
+      (p) => p.connected && p.role === "player"
+    );
+
+    // Ensure every active player has a contraption assembly & evenly spaced spawn slot
+    activePlayers.forEach((p, idx) => {
+      const slot = getArenaSpawnSlot(idx, activePlayers.length);
+      const halfYaw = slot.yaw / 2;
+      const existing = this.scene.assemblies[p.id];
+      const parts =
+        existing && Object.keys(existing.parts).length > 0
+          ? existing.parts
+          : createShipSceneFromBlueprint("dart").parts;
+
+      const assembly: Assembly = {
+        id: p.id,
+        name: existing?.name ?? `${p.name}'s Craft`,
+        parts,
+        transform: {
+          position: slot.position,
+          quaternion: [0, Math.sin(halfYaw), 0, Math.cos(halfYaw)],
+          scale: 1,
+        },
+        physicsMode: "dynamic",
+        ownerId: p.id,
+        tags: ["contraption"],
+      };
+      this.scene.assemblies[p.id] = assembly;
+    });
+
+    this.seq += 1;
+    this.broadcast({
+      type: "scene_reset",
+      scene: this.scene,
+      seq: this.seq,
+    });
+
+    if (mode.countdownSec > 0) {
+      this.room.phase = "countdown";
+      await this.setPhaseAlarm(Date.now() + mode.countdownSec * 1000);
+    } else {
+      this.room.phase = "playing";
+      await this.setPhaseAlarm(Date.now() + mode.roundDurationSec * 1000);
+    }
+    this.broadcast({ type: "room_state", room: this.room });
+  }
+
   private async startRound() {
     const mode = getGameMode(this.room.modeId);
     this.room.roundNumber += 1;
     this.room.lastResult = null;
+    this.room.eliminatedIds = [];
+    for (const p of Object.values(this.room.players)) {
+      p.ready = false;
+    }
     this.resetSceneForCurrentMode();
 
-    if (mode.countdownSec > 0) {
+    if ((mode.buildDurationSec ?? 0) > 0) {
+      this.room.phase = "building";
+      await this.setPhaseAlarm(
+        Date.now() + (mode.buildDurationSec ?? 60) * 1000
+      );
+    } else if (mode.countdownSec > 0) {
       this.room.phase = "countdown";
       await this.setPhaseAlarm(Date.now() + mode.countdownSec * 1000);
     } else {
@@ -167,7 +234,11 @@ export class GameRoom {
     const mode = getGameMode(this.room.modeId);
     const scores: Record<string, number> = {};
     for (const player of Object.values(this.room.players)) {
-      if (mode.cooperative && winnerRole !== null) {
+      if (winnerPlayerId) {
+        if (player.id === winnerPlayerId) {
+          player.score += 1;
+        }
+      } else if (mode.cooperative && winnerRole !== null) {
         if (player.connected && player.role !== "spectator") {
           player.score += 1;
         }
@@ -327,6 +398,11 @@ export class GameRoom {
       return;
     }
 
+    if (msg.type === "fire_bolt") {
+      this.broadcast({ type: "fire_bolt", playerId, bolt: msg.bolt }, ws);
+      return;
+    }
+
     // Channel 1: Authoritative World & Session State
     switch (msg.type) {
       case "join": {
@@ -349,6 +425,20 @@ export class GameRoom {
         this.room.modeId = mode.id;
         this.room.phase = "lobby";
         this.room.lastResult = null;
+        this.room.eliminatedIds = [];
+        const isContraptionMode = mode.roles.includes("player");
+        let idx = 0;
+        for (const p of Object.values(this.room.players)) {
+          p.ready = false;
+          if (p.role !== "spectator") {
+            p.role = isContraptionMode
+              ? "player"
+              : idx % 2 === 0
+              ? "architect"
+              : "runner";
+            idx += 1;
+          }
+        }
         await this.setPhaseAlarm(null);
         this.resetSceneForCurrentMode();
         this.broadcast({ type: "room_state", room: this.room });
@@ -415,6 +505,69 @@ export class GameRoom {
         break;
       }
 
+      case "submit_assembly": {
+        if (this.room.phase !== "building" && this.room.phase !== "lobby") {
+          this.send(ws, {
+            type: "error",
+            code: "ASSEMBLY_LOCKED",
+            message: "Contraptions can only be submitted during the workshop.",
+          });
+          return;
+        }
+        const partCount = Object.keys(msg.parts).length;
+        if (partCount === 0 || partCount > 40) {
+          this.send(ws, {
+            type: "error",
+            code: "INVALID_ASSEMBLY",
+            message: "Contraption must have between 1 and 40 parts.",
+          });
+          return;
+        }
+        const activePlayers = Object.values(this.room.players).filter(
+          (p) => p.connected && p.role === "player"
+        );
+        const slotIndex = Math.max(
+          0,
+          activePlayers.findIndex((p) => p.id === playerId)
+        );
+        const slot = getArenaSpawnSlot(slotIndex, Math.max(1, activePlayers.length));
+        const halfYaw = slot.yaw / 2;
+        const assembly: Assembly = {
+          id: playerId,
+          name: msg.name.trim().slice(0, 32) || `${player.name}'s Craft`,
+          parts: msg.parts,
+          transform: {
+            position: slot.position,
+            quaternion: [0, Math.sin(halfYaw), 0, Math.cos(halfYaw)],
+            scale: 1,
+          },
+          physicsMode: "dynamic",
+          ownerId: playerId,
+          tags: ["contraption"],
+        };
+        const cmd = { type: "add_assembly" as const, assembly };
+        applyCommand(this.scene, cmd);
+        player.ready = true;
+        this.seq += 1;
+        this.broadcast({
+          type: "world_delta",
+          seq: this.seq,
+          actorId: playerId,
+          command: cmd,
+          buildBudgetRemaining: this.room.buildBudgetRemaining,
+        });
+        this.broadcast({ type: "room_state", room: this.room });
+
+        if (
+          this.room.phase === "building" &&
+          activePlayers.length > 0 &&
+          activePlayers.every((p) => p.ready)
+        ) {
+          await this.beginArenaCountdown();
+        }
+        break;
+      }
+
       case "trigger_event": {
         if (this.room.phase !== "playing") return;
         const mode = getGameMode(this.room.modeId);
@@ -426,6 +579,37 @@ export class GameRoom {
               ? `${player.name} crossed the Sky Bridge to the Goal!`
               : `${player.name} reached the Goal Beacon!`
           );
+        } else if (
+          msg.event === "eliminated" &&
+          mode.id === CONTRAPTION_ARENA_MODE_ID
+        ) {
+          if (!this.room.eliminatedIds.includes(playerId)) {
+            this.room.eliminatedIds = [...this.room.eliminatedIds, playerId];
+          }
+          const activePlayers = Object.values(this.room.players).filter(
+            (p) => p.connected && p.role === "player"
+          );
+          const survivors = activePlayers.filter(
+            (p) => !this.room.eliminatedIds.includes(p.id)
+          );
+          if (activePlayers.length > 1 && survivors.length <= 1) {
+            const champ = survivors[0] ?? null;
+            await this.finishRound(
+              champ ? "player" : null,
+              champ?.id ?? null,
+              champ
+                ? `${champ.name} wins the Contraption Arena!`
+                : "Double knockout — draw!"
+            );
+          } else if (activePlayers.length === 1 && survivors.length === 0) {
+            await this.finishRound(
+              null,
+              null,
+              `${player.name} was knocked out of the arena!`
+            );
+          } else {
+            this.broadcast({ type: "room_state", room: this.room });
+          }
         } else if (msg.event === "player_fell" && player.role === "runner") {
           // Runners respawn cleanly on Start Pad in-client; no instant round loss
           // unless we want fall counters later.
@@ -437,6 +621,11 @@ export class GameRoom {
 
   async alarm(): Promise<void> {
     const mode = getGameMode(this.room.modeId);
+    if (this.room.phase === "building") {
+      await this.beginArenaCountdown();
+      return;
+    }
+
     if (this.room.phase === "countdown") {
       this.room.phase = "playing";
       await this.setPhaseAlarm(Date.now() + mode.roundDurationSec * 1000);
@@ -445,6 +634,24 @@ export class GameRoom {
     }
 
     if (this.room.phase === "playing") {
+      if (mode.id === CONTRAPTION_ARENA_MODE_ID) {
+        const survivors = Object.values(this.room.players).filter(
+          (p) =>
+            p.connected &&
+            p.role === "player" &&
+            !this.room.eliminatedIds.includes(p.id)
+        );
+        const champ = survivors.length === 1 ? survivors[0]! : null;
+        await this.finishRound(
+          champ ? "player" : null,
+          champ?.id ?? null,
+          champ
+            ? `Time up! ${champ.name} stands victorious!`
+            : `Time up! ${survivors.length} contraption(s) survived the arena!`
+        );
+        return;
+      }
+
       await this.finishRound(
         mode.cooperative ? null : "architect",
         null,

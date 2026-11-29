@@ -134,4 +134,58 @@ describe("router", () => {
     const deleted = await caller2.model.delete(input);
     expect(deleted).toEqual(mockModel);
   });
+
+  it("allows authenticated users to fork published models and blocks private non-owner forks", async () => {
+    const prisma = mockDeep<PrismaClient>();
+    const caller = appRouter.createCaller(
+      createInnerTRPCContext({
+        session: {
+          expires: new Date().toISOString(),
+          user: { id: "remixer", name: "Remixer" },
+        },
+        prisma,
+      })
+    );
+
+    const privateModel = makeModel({
+      id: "priv1",
+      name: "Secret",
+      published: false,
+      authorId: "other-user",
+    });
+    prisma.model.findUnique.mockResolvedValueOnce(privateModel);
+    await expect(caller.model.fork({ id: "priv1" })).rejects.toThrowError(
+      /Only published/
+    );
+
+    const publicModel = makeModel({
+      id: "pub1",
+      name: "Star Dart",
+      data: "encoded-bytes",
+      published: true,
+      authorId: "other-user",
+    });
+    const remixed = makeModel({
+      id: "remix1",
+      name: "Star Dart (Remix)",
+      data: "encoded-bytes",
+      published: false,
+      authorId: "remixer",
+    });
+    prisma.model.findUnique.mockResolvedValueOnce(publicModel);
+    prisma.model.create.mockResolvedValueOnce(remixed);
+
+    const result = await caller.model.fork({ id: "pub1" });
+    expect(result).toEqual(remixed);
+    expect(prisma.model.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          name: "Star Dart (Remix)",
+          data: "encoded-bytes",
+          authorId: "remixer",
+          published: false,
+        }),
+      })
+    );
+  });
 });

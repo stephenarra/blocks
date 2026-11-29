@@ -644,10 +644,33 @@ export const applyCommand = (
       return result;
     }
 
+    case "set_environment": {
+      if (state.environmentId === command.environmentId) {
+        return result;
+      }
+      state.environmentId = command.environmentId;
+      result.changed = true;
+      return result;
+    }
+
+    case "set_hero_camera": {
+      state.heroCamera = command.camera
+        ? {
+            position: [...command.camera.position],
+            target: [...command.camera.target],
+          }
+        : null;
+      result.changed = true;
+      return result;
+    }
+
     case "restore_scene": {
       const next = command.state;
       state.version = next.version;
       state.workspaceMode = next.workspaceMode ?? state.workspaceMode;
+      state.environmentId = next.environmentId ?? state.environmentId;
+      state.heroCamera =
+        next.heroCamera !== undefined ? next.heroCamera : state.heroCamera;
       state.bounds = next.bounds
         ? { min: [...next.bounds.min], max: [...next.bounds.max] }
         : null;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { SceneState } from "@blocks/core";
@@ -14,16 +14,20 @@ import {
   type SimulationRuntime,
 } from "@/simulation";
 import { playRotateSound } from "@/lib/sound";
-import {
-  useActions,
-  useLocalState,
-  useStore,
-} from "@/stores/editor/useStore";
+import { StoreContext } from "@/stores/editor/useStore";
+import { useSnapshot } from "valtio";
 import { CubesRenderer, type CubeRenderItem } from "./Cubes";
 import Wires from "./Wires";
 
 interface PlaySimulationProps {
   sceneState: SceneState;
+  /** Optional standalone reset trigger (used by Playable 3D Postcards outside StoreProvider) */
+  resetSeq?: number;
+  /** Optional standalone trigger to drop a physics sphere onto the creation */
+  dropBallSeq?: number;
+  /** When true, clicking any body applies a fun upward/radial physics impulse */
+  blastOnClick?: boolean;
+  onBlast?: () => void;
 }
 
 const BROADCAST_INTERVAL_MS = 50; // ~20 Hz host state broadcast
@@ -70,13 +74,27 @@ const SimulatedBodyMesh = ({
 
 /**
  * Synced Co-op Lab Test 60fps Rapier Physics Renderer.
- * - Lowest connected Yjs Awareness clientID acts as the Physics Host, stepping Rapier
- *   and broadcasting compact dynamic body poses + active wire signals at ~20Hz when peers are present.
- * - Clicking interactive mechanisms (Switches, Spawners, Launchers) activates them cleanly across all peers.
+ * - Inside StoreProvider (Editor): lowest connected Yjs Awareness clientID acts as Physics Host,
+ *   stepping Rapier and broadcasting compact dynamic body poses + active wire signals at ~20Hz.
+ * - Outside StoreProvider (Playable 3D Postcard /m/[id]): runs standalone local Rapier physics
+ *   with optional click-to-blast impulses and cannonball drops.
  */
-export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
-  const { provider } = useStore();
-  const awareness = provider.awareness as unknown as SimAwarenessLike;
+export default function PlaySimulation({
+  sceneState,
+  resetSeq = 0,
+  dropBallSeq = 0,
+  blastOnClick = false,
+  onBlast,
+}: PlaySimulationProps) {
+  const store = useContext(StoreContext);
+  const hasStore = Boolean(store && store.provider && store.localState);
+  const awareness = (
+    hasStore ? store.provider.awareness : null
+  ) as unknown as SimAwarenessLike | null;
+  const fallbackLocalState = useMemo(() => ({ physicsResetSeq: 0 }), []);
+  const localSnap = useSnapshot(hasStore ? store.localState : fallbackLocalState);
+  const physicsResetSeq = (localSnap.physicsResetSeq ?? 0) + resetSeq;
+  const setIsPhysicsHost = hasStore ? store.actions.setIsPhysicsHost : null;
 
   const runtimeRef = useRef<SimulationRuntime | null>(null);
   const sceneStateRef = useRef<SceneState>(sceneState);
@@ -96,16 +114,29 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
   const [activeSignals, setActiveSignals] = useState<ReadonlySet<string>>(
     () => new Set()
   );
-  const { physicsResetSeq } = useLocalState();
-  const { setIsPhysicsHost } = useActions();
+
+  // Drop a physics cannonball when requested by standalone Postcard controls
+  useEffect(() => {
+    if (dropBallSeq <= 0) return;
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+    const jitterX = (Math.random() - 0.5) * 2.5;
+    const jitterZ = (Math.random() - 0.5) * 2.5;
+    runtime.spawnLiveBody("sphere", [jitterX, 9.5, jitterZ], "#F97316");
+    playRotateSound();
+  }, [dropBallSeq]);
 
   // Track Physics Host election & incoming peer control activations via Yjs Awareness
   useEffect(() => {
+    if (!awareness) {
+      isHostRef.current = true;
+      return;
+    }
     const syncHostAndActions = () => {
       if (typeof awareness.getStates !== "function") return;
       const hostNow = isLocalPhysicsHost(awareness);
       isHostRef.current = hostNow;
-      setIsPhysicsHost(hostNow);
+      setIsPhysicsHost?.(hostNow);
 
       const runtime = runtimeRef.current;
       if (!runtime) return;
@@ -181,18 +212,22 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
     if (isHost) {
       runtime.step(delta);
 
-      const states =
-        typeof awareness.getStates === "function" ? awareness.getStates() : null;
-      if (states && states.size > 1) {
-        const now = performance.now();
-        if (now - lastBroadcastAtRef.current >= BROADCAST_INTERVAL_MS) {
-          lastBroadcastAtRef.current = now;
-          broadcastSeqRef.current += 1;
-          awareness.setLocalStateField(SIM_STATE_FIELD, {
-            hostId: awareness.clientID,
-            seq: broadcastSeqRef.current,
-            snapshot: runtime.exportSnapshot(),
-          });
+      if (awareness) {
+        const states =
+          typeof awareness.getStates === "function"
+            ? awareness.getStates()
+            : null;
+        if (states && states.size > 1) {
+          const now = performance.now();
+          if (now - lastBroadcastAtRef.current >= BROADCAST_INTERVAL_MS) {
+            lastBroadcastAtRef.current = now;
+            broadcastSeqRef.current += 1;
+            awareness.setLocalStateField(SIM_STATE_FIELD, {
+              hostId: awareness.clientID,
+              seq: broadcastSeqRef.current,
+              snapshot: runtime.exportSnapshot(),
+            });
+          }
         }
       }
     }
@@ -253,13 +288,23 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
         if (runtime.activateBodyControl(body.id)) {
           playRotateSound();
         }
-      } else {
+      } else if (awareness) {
         sendRemoteSimAction(awareness, {
           type: "activate_control",
           bodyId: body.id,
         });
         playRotateSound();
       }
+      return;
+    }
+
+    if (blastOnClick && isHostRef.current) {
+      e.stopPropagation();
+      const dx = (body.position[0] - e.point.x) * 4 + (Math.random() - 0.5) * 4;
+      const dz = (body.position[2] - e.point.z) * 4 + (Math.random() - 0.5) * 4;
+      runtime.pokeBody(body.id, [dx, 14, dz]);
+      playRotateSound();
+      onBlast?.();
     }
   };
 
@@ -273,7 +318,7 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
           onInteract={handleInteract}
         />
       ))}
-      <Wires activeSignals={activeSignals} />
+      {hasStore && <Wires activeSignals={activeSignals} />}
     </group>
   );
 }

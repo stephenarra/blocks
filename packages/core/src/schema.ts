@@ -180,9 +180,17 @@ export const WorkspaceModeSchema = z.enum(WORKSPACE_MODES);
 export type WorkspaceMode = z.infer<typeof WorkspaceModeSchema>;
 export const DEFAULT_WORKSPACE_MODE: WorkspaceMode = "lab";
 
+export const CameraBookmarkSchema = z.object({
+  position: PositionSchema,
+  target: PositionSchema,
+});
+export type CameraBookmark = z.infer<typeof CameraBookmarkSchema>;
+
 export const SceneStateSchema = z.object({
   version: z.literal(SCENE_SCHEMA_VERSION),
   workspaceMode: WorkspaceModeSchema.optional(),
+  environmentId: z.string().optional(),
+  heroCamera: CameraBookmarkSchema.nullable().optional(),
   bounds: WorldBoundsSchema,
   parts: z.record(z.string(), PartSchema),
   assemblies: z.record(z.string(), AssemblySchema),
@@ -362,6 +370,14 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("set_workspace_mode"),
     mode: WorkspaceModeSchema,
+  }),
+  z.object({
+    type: z.literal("set_environment"),
+    environmentId: z.string().min(1).max(32),
+  }),
+  z.object({
+    type: z.literal("set_hero_camera"),
+    camera: CameraBookmarkSchema.nullable(),
   }),
   z.object({
     type: z.literal("restore_scene"),

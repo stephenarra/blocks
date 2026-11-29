@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_LAYER_ID, type ServerMessage } from "@blocks/core";
+import {
+  CONTRAPTION_ARENA_MODE_ID,
+  createShipSceneFromBlueprint,
+  DEFAULT_LAYER_ID,
+  type ServerMessage,
+} from "@blocks/core";
 import { GameRoom } from "../game-room";
 
 class FakeGameSocket {
@@ -172,5 +177,99 @@ describe("GameRoom Durable Object", () => {
     await room.webSocketClose(runnerWs as unknown as WebSocket);
     mock.sockets.splice(0, 1);
     expect(mock.getAlarmAt()).toBeNull();
+  });
+
+  it("runs Build & Battle (contraption_arena): workshop -> submit_assembly -> countdown -> battle -> last standing wins", async () => {
+    const mock = createMockGameDO();
+    const room = new GameRoom(mock.ctx);
+
+    const wsReq = () =>
+      new Request("https://ws.example.com/play/BOTS", {
+        headers: { Upgrade: "websocket" },
+      });
+
+    await room.fetch(wsReq());
+    await room.fetch(wsReq());
+
+    const ws1 = mock.sockets[0]!;
+    const ws2 = mock.sockets[1]!;
+
+    // Switch to contraption_arena
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "set_mode", modeId: CONTRAPTION_ARENA_MODE_ID })
+    );
+
+    // Start round -> enters "building" workshop phase
+    ws1.sent.length = 0;
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "start_round" })
+    );
+    const roomStateAfterStart = ws1.sent.find((m) => m.type === "room_state");
+    expect(roomStateAfterStart?.type).toBe("room_state");
+    if (roomStateAfterStart?.type === "room_state") {
+      expect(roomStateAfterStart.room.phase).toBe("building");
+    }
+
+    // Both players submit their contraptions -> auto-advances to countdown
+    const dartParts = createShipSceneFromBlueprint("dart").parts;
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({
+        type: "submit_assembly",
+        name: "Viper One",
+        parts: dartParts,
+      })
+    );
+    ws1.sent.length = 0;
+    await room.webSocketMessage(
+      ws2 as unknown as WebSocket,
+      JSON.stringify({
+        type: "submit_assembly",
+        name: "Iron Fang",
+        parts: dartParts,
+      })
+    );
+    const countdownState = ws1.sent.find(
+      (m) => m.type === "room_state" && m.room.phase === "countdown"
+    );
+    expect(countdownState).toBeDefined();
+
+    // Alarm advances countdown -> playing
+    await room.alarm();
+
+    // Blaster bolt relays to peer without echo
+    ws1.sent.length = 0;
+    ws2.sent.length = 0;
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({
+        type: "fire_bolt",
+        bolt: {
+          id: "b1",
+          origin: [0, 2, 5],
+          direction: [0, 0, -1],
+          color: "#FACC15",
+          ts: 1234,
+        },
+      })
+    );
+    expect(ws1.sent).toHaveLength(0);
+    expect(ws2.sent).toHaveLength(1);
+    expect(ws2.sent[0]?.type).toBe("fire_bolt");
+
+    // Player 2 eliminated -> Player 1 wins the round
+    ws1.sent.length = 0;
+    await room.webSocketMessage(
+      ws2 as unknown as WebSocket,
+      JSON.stringify({ type: "trigger_event", event: "eliminated" })
+    );
+    const resultMsg = ws1.sent.find((m) => m.type === "round_result");
+    expect(resultMsg?.type).toBe("round_result");
+    if (resultMsg?.type === "round_result") {
+      expect(resultMsg.result.winnerRole).toBe("player");
+      expect(resultMsg.result.winnerPlayerId).toBeTruthy();
+    }
   });
 });

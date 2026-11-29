@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   Box,
   Cable,
+  Component,
   Eraser,
   Magnet,
   MousePointer2,
@@ -12,8 +13,6 @@ import {
   Pipette,
   RotateCw,
   SlidersHorizontal,
-  Sparkles,
-  Stamp,
 } from "lucide-react";
 import {
   DEFAULT_WORKSPACE_MODE,
@@ -55,7 +54,6 @@ import {
   ToolbarSeparator,
 } from "@ui-sdk/react/toolbar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { toast } from "@ui-sdk/react/toast";
 import { cn } from "@/lib/utils";
 import {
   COLOR_MODE,
@@ -110,7 +108,7 @@ const CURATED_PART_STYLE: Record<
   sphere: { color: "#F97316", material: "glossy" },
 };
 
-const STARTER_CHASSIS = listStampDefinitions("chassis");
+const ALL_SYMBOLS = listStampDefinitions();
 
 const SCALE_LABELS: Record<DetailScale, string> = {
   1: "1×",
@@ -131,8 +129,6 @@ export const BuilderDock = ({
     setMode,
     setPartKind,
     setStampId,
-    placeStamp,
-    focusCamera,
     setDetailScale,
     rotatePart,
     toggleAutoOrient,
@@ -165,13 +161,10 @@ export const BuilderDock = ({
     setKitId(workspaceMode === "sculpt" ? "sculpt" : "circuits");
   }, [workspaceMode]);
 
-  const kitbashStamps = listStampDefinitions().filter(
-    (s) => s.category !== "chassis"
-  );
   const activePartLabel =
     ALL_PARTS.find((p) => p.kind === partKind)?.label ?? "Block";
-  const activeStampLabel =
-    kitbashStamps.find((s) => s.id === activeStampId)?.label ?? "Stamp";
+  const activeSymbolLabel =
+    ALL_SYMBOLS.find((s) => s.id === activeStampId)?.label ?? "Symbol";
   const isStampMode = mode === STAMP_MODE;
   const yDegrees = (partRotation[1] ?? 0) * 90;
   const primaryToolValue =
@@ -272,7 +265,7 @@ export const BuilderDock = ({
           <PopoverTrigger
             render={
               <ToolbarButton
-                aria-label="Shapes and stamps"
+                aria-label="Parts and symbols"
                 className={cn(
                   "flex h-10 items-center gap-1.5 rounded-full border-none px-3 text-xs font-semibold transition-colors",
                   isStampMode
@@ -283,12 +276,12 @@ export const BuilderDock = ({
             }
           >
             {isStampMode ? (
-              <Stamp className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <Component className="h-4 w-4 shrink-0" aria-hidden="true" />
             ) : (
               <Box className="h-4 w-4 shrink-0 text-blue-600" aria-hidden="true" />
             )}
-            <span className="max-w-[68px] truncate">
-              {isStampMode ? activeStampLabel : activePartLabel}
+            <span className="max-w-[74px] truncate">
+              {isStampMode ? activeSymbolLabel : activePartLabel}
             </span>
             {detailScale < 1 && !isStampMode && (
               <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
@@ -303,7 +296,7 @@ export const BuilderDock = ({
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <PopoverTitle className="text-sm font-bold text-slate-900">
-                Parts &amp; Starters
+                Parts &amp; Symbols
               </PopoverTitle>
               <Toggle
                 aria-label="Magnetic snap to surface"
@@ -316,32 +309,26 @@ export const BuilderDock = ({
               </Toggle>
             </div>
 
-            <Tabs defaultValue="shapes" className="flex flex-col gap-3">
+            <Tabs defaultValue="parts" className="flex flex-col gap-3">
               <TabsList
                 aria-label="Part catalog"
-                className="grid grid-cols-3 rounded-full bg-slate-100 p-0.5"
+                className="grid grid-cols-2 rounded-full bg-slate-100 p-0.5"
               >
                 <TabsTab
-                  value="shapes"
+                  value="parts"
                   className="rounded-full py-1.5 text-xs font-semibold text-slate-600 data-selected:bg-white data-selected:text-slate-900 data-selected:shadow-sm"
                 >
-                  Shapes
+                  Parts
                 </TabsTab>
                 <TabsTab
-                  value="stamps"
+                  value="symbols"
                   className="rounded-full py-1.5 text-xs font-semibold text-slate-600 data-selected:bg-white data-selected:text-slate-900 data-selected:shadow-sm"
                 >
-                  Stamps
-                </TabsTab>
-                <TabsTab
-                  value="starters"
-                  className="rounded-full py-1.5 text-xs font-semibold text-slate-600 data-selected:bg-white data-selected:text-slate-900 data-selected:shadow-sm"
-                >
-                  Starters
+                  Symbols
                 </TabsTab>
               </TabsList>
 
-              <TabsPanel value="shapes" className="flex flex-col gap-3">
+              <TabsPanel value="parts" className="flex flex-col gap-3">
                 {/* Cohesive Experience Kit Selector */}
                 <div className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
                   {(
@@ -495,50 +482,33 @@ export const BuilderDock = ({
                 )}
               </TabsPanel>
 
-              <TabsPanel value="stamps" className="grid max-h-[260px] grid-cols-2 gap-1.5 overflow-y-auto">
-                {kitbashStamps.map((stamp) => {
-                  const active = isStampMode && activeStampId === stamp.id;
-                  return (
-                    <Button
-                      key={stamp.id}
-                      onClick={() => {
-                        setStampId(stamp.id);
-                        setMode(STAMP_MODE);
-                        setShapesOpen(false);
-                      }}
-                      className={cn(
-                        "h-10 rounded-xl border text-xs font-semibold transition-all active:scale-95",
-                        active
-                          ? "border-purple-600 bg-purple-600 text-white hover:bg-purple-700"
-                          : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                      )}
-                    >
-                      {stamp.label}
-                    </Button>
-                  );
-                })}
-              </TabsPanel>
-
-              <TabsPanel value="starters" className="flex flex-col gap-2">
-                <p className="text-xs text-slate-500">
-                  Drop a starter base in the center to riff on immediately.
+              <TabsPanel value="symbols" className="flex flex-col gap-2">
+                <p className="text-[11px] text-slate-500">
+                  Reusable multi-part assemblies — click any symbol, then click the canvas to place it.
                 </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {STARTER_CHASSIS.map((chassis) => (
-                    <Button
-                      key={chassis.id}
-                      onClick={() => {
-                        placeStamp([0, 0, 0], chassis.id);
-                        focusCamera([0, 1, 0]);
-                        setShapesOpen(false);
-                        toast.success(`Spawned ${chassis.label}`);
-                      }}
-                      className="h-10 justify-start gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                      <span className="truncate">{chassis.label}</span>
-                    </Button>
-                  ))}
+                <div className="grid max-h-[240px] grid-cols-2 gap-1.5 overflow-y-auto">
+                  {ALL_SYMBOLS.map((symbol) => {
+                    const active = isStampMode && activeStampId === symbol.id;
+                    return (
+                      <Button
+                        key={symbol.id}
+                        onClick={() => {
+                          setStampId(symbol.id);
+                          setMode(STAMP_MODE);
+                          setShapesOpen(false);
+                        }}
+                        className={cn(
+                          "h-9 justify-start gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
+                          active
+                            ? "border-purple-600 bg-purple-600 text-white hover:bg-purple-700"
+                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                        )}
+                      >
+                        <Component className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                        <span className="truncate">{symbol.label}</span>
+                      </Button>
+                    );
+                  })}
                 </div>
               </TabsPanel>
             </Tabs>

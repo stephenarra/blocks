@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import {
   BoxSelect,
+  Camera,
+  Check,
   Compass,
   FlaskConical,
   Layers as LayersIcon,
@@ -69,12 +71,15 @@ interface StudioDrawerProps {
 }
 
 export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
+  const [coverSaved, setCoverSaved] = useState(false);
   const {
     setMode,
     toggleSymmetry,
     setBuildDragStyle,
     setWorkplaneY,
     setEnvironment,
+    captureHeroCamera,
+    setHeroCamera,
     setWorldBounds,
     setTurntableMode,
     toggleSound,
@@ -93,7 +98,8 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
     showExperimentalTools,
     showPerfHud,
   } = useLocalState();
-  const { bounds } = useSharedState();
+  const sharedState = useSharedState();
+  const { bounds } = sharedState;
   const [isMobile, setIsMobile] = useState(false);
 
   useEffect(() => {
@@ -331,7 +337,7 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
                 </div>
                 <SegmentedControl
                   aria-label="Scene lighting"
-                  value={environment}
+                  value={sharedState.environmentId ?? environment}
                   onValueChange={(value) => {
                     if (
                       value === "studio" ||
@@ -358,6 +364,48 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
                     );
                   })}
                 </SegmentedControl>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Postcard Cover View
+                  </span>
+                  {sharedState.heroCamera && (
+                    <button
+                      type="button"
+                      onClick={() => setHeroCamera(null)}
+                      className="text-[11px] font-semibold text-slate-400 hover:text-rose-500"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    captureHeroCamera();
+                    setCoverSaved(true);
+                    setTimeout(() => setCoverSaved(false), 1800);
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-sm transition hover:border-blue-300 hover:text-blue-600"
+                >
+                  {coverSaved ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                      <span>Cover View Saved!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>
+                        {sharedState.heroCamera
+                          ? "Update Cover View"
+                          : "Set Current View as Cover"}
+                      </span>
+                    </>
+                  )}
+                </button>
               </div>
 
               <div className="space-y-1.5">

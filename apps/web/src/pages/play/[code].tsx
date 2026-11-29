@@ -7,6 +7,8 @@ export default function PlayRoomPage() {
   const router = useRouter();
   const raw = typeof router.query.code === "string" ? router.query.code : "";
   const code = normalizeRoomCode(raw);
+  const initialMode =
+    typeof router.query.mode === "string" ? router.query.mode : undefined;
 
   if (!router.isReady || !code) {
     return (
@@ -21,7 +23,7 @@ export default function PlayRoomPage() {
       <Head>
         <title>Room {code} — Blocks Party</title>
       </Head>
-      <PlayWorkspace code={code} />
+      <PlayWorkspace code={code} initialMode={initialMode} />
     </>
   );
 }

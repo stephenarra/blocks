@@ -54,7 +54,7 @@ describe("BuilderDock & StudioDrawer (ui-sdk)", () => {
     const labels = components.map((entry) => entry.label);
     for (const label of [
       "Primary tool",
-      "Shapes and stamps",
+      "Parts and symbols",
       "Color and material",
       "Rotate shape 90 degrees",
       "Studio settings and advanced tools",

@@ -8,28 +8,51 @@ import { cn } from "@/lib/utils";
 import { useRouter } from "next/router";
 
 const items = [
-  { title: "Dashboard", disabled: false, href: "/dashboard" },
-  { title: "Explore", disabled: false, href: "/explore" },
+  {
+    title: "Studio",
+    disabled: false,
+    href: "/dashboard",
+    matchPrefixes: ["/dashboard", "/m"],
+  },
+  {
+    title: "Games",
+    disabled: false,
+    href: "/games",
+    matchPrefixes: ["/games", "/play", "/shipyard", "/defense"],
+  },
+  {
+    title: "Explore",
+    disabled: false,
+    href: "/explore",
+    matchPrefixes: ["/explore"],
+  },
 ];
 
 const Navigation = ({ onClick }: { onClick?: () => void }) => {
   const router = useRouter();
   return (
     <>
-      {items?.map((item, index) => (
-        <Link
-          key={index}
-          href={item.disabled ? "#" : item.href}
-          onClick={onClick}
-          className={cn(
-            "flex items-center text-lg font-semibold text-slate-600 sm:text-sm",
-            item.href === router.pathname && "text-slate-900",
-            item.disabled && "cursor-not-allowed opacity-80"
-          )}
-        >
-          {item.title}
-        </Link>
-      ))}
+      {items?.map((item, index) => {
+        const isActive =
+          item.href === router.pathname ||
+          item.matchPrefixes.some((prefix) =>
+            router.pathname.startsWith(prefix)
+          );
+        return (
+          <Link
+            key={index}
+            href={item.disabled ? "#" : item.href}
+            onClick={onClick}
+            className={cn(
+              "flex items-center text-lg font-semibold text-slate-600 transition-colors hover:text-slate-900 sm:text-sm",
+              isActive && "text-slate-900",
+              item.disabled && "cursor-not-allowed opacity-80"
+            )}
+          >
+            {item.title}
+          </Link>
+        );
+      })}
     </>
   );
 };

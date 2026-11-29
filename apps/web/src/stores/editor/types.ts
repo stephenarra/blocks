@@ -21,7 +21,7 @@ export type BuildDragStyle = "sculpt" | "brush" | "box";
 
 export interface CameraAction {
   seq: number;
-  type: "recenter" | "view" | "orbit_yaw" | "focus";
+  type: "recenter" | "view" | "orbit_yaw" | "focus" | "capture_cover";
   view?: CameraViewPreset;
   deltaYaw?: number;
   target?: Position;

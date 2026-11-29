@@ -16,7 +16,11 @@ import Wires from "./Wires";
 import { PerfSampler } from "./PerfHud";
 import { getEnvironmentPreset } from "./environments";
 import { getTool } from "./tools/registry";
-import { useLocalState, useSharedState } from "@/stores/editor/useStore";
+import {
+  useActions,
+  useLocalState,
+  useSharedState,
+} from "@/stores/editor/useStore";
 
 const DEFAULT_TARGET = new THREE.Vector3(0, 2, 0);
 const DEFAULT_CAMERA_POS: [number, number, number] = [18, 15, 18];
@@ -25,7 +29,8 @@ export default function Scene() {
   const [drag, setDrag] = useState(false);
   const { playMode, environment, showPerfHud } = useLocalState();
   const sharedState = useSharedState();
-  const env = getEnvironmentPreset(environment);
+  const activeEnvironmentId = sharedState.environmentId ?? environment;
+  const env = getEnvironmentPreset(activeEnvironmentId);
 
   const workspaceMode = sharedState.workspaceMode ?? DEFAULT_WORKSPACE_MODE;
   const isLabTesting = workspaceMode === "lab" && playMode;
@@ -48,7 +53,7 @@ export default function Scene() {
       <fog attach="fog" args={[env.fogColor, env.fogNear, env.fogFar]} />
       <KeyboardEvents />
 
-      <Lights environmentId={environment} />
+      <Lights environmentId={activeEnvironmentId} />
 
       <UserIndication />
       {!isLabTesting && <SelectedCubes />}
@@ -96,6 +101,21 @@ const Orbit = ({ drag }: { drag: boolean }) => {
   const { camera } = useThree();
   const { turntableMode, cameraAction, mode, buildDragStyle } =
     useLocalState();
+  const { setHeroCamera } = useActions();
+  const sharedState = useSharedState();
+  const appliedInitialHeroRef = useRef(false);
+
+  // Restore saved Hero Camera once on initial load if present
+  useEffect(() => {
+    if (appliedInitialHeroRef.current) return;
+    const hero = sharedState.heroCamera;
+    const controls = controlsRef.current;
+    if (!hero || !controls) return;
+    appliedInitialHeroRef.current = true;
+    camera.position.set(hero.position[0], hero.position[1], hero.position[2]);
+    controls.target.set(hero.target[0], hero.target[1], hero.target[2]);
+    controls.update();
+  }, [camera, sharedState.heroCamera]);
   const activeTool = getTool(mode);
   // Only reserve left-mouse drag for drawing in explicit 2D Slice (brush) or Box modes.
   // In default Sculpt (Potter's Wheel) mode, left-drag always spins smoothly around the model.
@@ -231,6 +251,23 @@ const Orbit = ({ drag }: { drag: boolean }) => {
       return;
     }
 
+    if (cameraAction.type === "capture_cover") {
+      const round2 = (n: number) => Math.round(n * 100) / 100;
+      setHeroCamera({
+        position: [
+          round2(camera.position.x),
+          round2(camera.position.y),
+          round2(camera.position.z),
+        ],
+        target: [
+          round2(controls.target.x),
+          round2(controls.target.y),
+          round2(controls.target.z),
+        ],
+      });
+      return;
+    }
+
     if (
       cameraAction.type === "orbit_yaw" &&
       typeof cameraAction.deltaYaw === "number"
@@ -240,7 +277,7 @@ const Orbit = ({ drag }: { drag: boolean }) => {
       camera.position.copy(controls.target).add(offset);
       controls.update();
     }
-  }, [camera, cameraAction]);
+  }, [camera, cameraAction, setHeroCamera]);
 
   return (
     <>
