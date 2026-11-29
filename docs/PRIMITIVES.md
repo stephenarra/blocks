@@ -76,7 +76,7 @@ Powers three concepts with one primitive:
 2. **Vehicles & Contraptions** in Play Mode (each `Assembly` becomes a compound rigid body).
 3. **Multiplayer Arena Spawns** (private workshops export as `Assembly` snapshots into a shared Arena).
 
-> **Future Extension — Hierarchical Rigs & Layer Promotion**: Adding optional `parentId`, `pivot`, and `joint` (`hinge | motor | spring | procedural`) fields to `Assembly` — and allowing existing `Layer`s to promote cleanly into rigged `Assembly`/Symbol nodes — unlocks articulated characters and mechanical contraptions without introducing a separate skeleton format.
+> **Hierarchical Rigs & Procedural Animation (`packages/core/src/rigs.ts`)**: `RigDefinition`, `RigNode` (`parentId`, `pivot`, `offset`, `partKind`, `scale`, `motion`), `RigJointMotion` (`spin | swing | bob | tilt`), `rigRegistry`, `buildRigTree`, and `evaluateRigPose` provide a zero-UI, deterministic skeleton & procedural motion runtime — proven out on `PATROL_BOT_RIG` (`apps/web/src/components/editor/RiggedPart.tsx`) and ready for future `Layer` → Symbol/rig node promotion.
 
 ---
 

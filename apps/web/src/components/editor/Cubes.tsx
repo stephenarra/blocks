@@ -7,13 +7,16 @@ import {
   DEFAULT_MATERIAL_ID,
   DEFAULT_PART_KIND,
   getMaterialDefinition,
+  getRigDefinition,
   partitionPartsIntoChunks,
   type ChunkCoords,
   type MaterialId,
   type QuarterTurn,
+  type RigDefinition,
 } from "@blocks/core";
 import { useAssemblies, useVisibleParts } from "@/stores/editor/useStore";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
+import { RiggedPart, type RigMotionState } from "./RiggedPart";
 
 export interface CubeRenderItem {
   position: readonly [x: number, y: number, z: number];
@@ -202,17 +205,26 @@ PartMaterialInstancedGroup.displayName = "PartMaterialInstancedGroup";
 export const CubesRenderer = ({
   data,
   chunkCoords,
+  rigMotionRef,
 }: {
   data: CubeRenderItem[];
   chunkCoords?: ChunkCoords;
+  rigMotionRef?: React.MutableRefObject<RigMotionState>;
 }) => {
-  const grouped = useMemo(() => {
+  const { grouped, riggedItems } = useMemo(() => {
     const map = new Map<
       string,
       { kind: string; materialId: MaterialId; cubes: CubeRenderItem[] }
     >();
+    const rigged: Array<{ item: CubeRenderItem; rig: RigDefinition }> = [];
+
     for (const item of data) {
       const kind = item.kind ?? DEFAULT_PART_KIND;
+      const rig = getRigDefinition(kind);
+      if (rig) {
+        rigged.push({ item, rig });
+        continue;
+      }
       const materialId = item.material ?? DEFAULT_MATERIAL_ID;
       const key = `${kind}:${materialId}`;
       const existing = map.get(key);
@@ -222,7 +234,7 @@ export const CubesRenderer = ({
         map.set(key, { kind, materialId, cubes: [item] });
       }
     }
-    return Array.from(map.values());
+    return { grouped: Array.from(map.values()), riggedItems: rigged };
   }, [data]);
 
   return (
@@ -234,6 +246,19 @@ export const CubesRenderer = ({
           materialId={materialId}
           cubes={cubes}
           chunkCoords={chunkCoords}
+        />
+      ))}
+      {riggedItems.map(({ item, rig }, idx) => (
+        <RiggedPart
+          key={item.id}
+          rig={rig}
+          position={item.position}
+          rotation={item.rotation}
+          scale={item.scale}
+          color={item.color}
+          material={item.material}
+          motionRef={rigMotionRef}
+          phaseSeed={idx * 1.37}
         />
       ))}
     </>

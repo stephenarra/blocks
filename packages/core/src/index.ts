@@ -1,6 +1,7 @@
 export * from "./registry";
 export * from "./materials";
 export * from "./parts";
+export * from "./rigs";
 export * from "./sockets";
 export * from "./stamps";
 export * from "./schema";

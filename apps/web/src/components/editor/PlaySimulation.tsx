@@ -17,6 +17,7 @@ import { playRotateSound } from "@/lib/sound";
 import { StoreContext } from "@/stores/editor/useStore";
 import { useSnapshot } from "valtio";
 import { CubesRenderer, type CubeRenderItem } from "./Cubes";
+import { type RigMotionState } from "./RiggedPart";
 import Wires from "./Wires";
 
 interface PlaySimulationProps {
@@ -37,10 +38,12 @@ const tempTargetQuat = new THREE.Quaternion();
 
 const SimulatedBodyMesh = ({
   body,
+  motionRef,
   registerRef,
   onInteract,
 }: {
   body: SimulatedBody;
+  motionRef: React.MutableRefObject<RigMotionState>;
   registerRef: (id: string, group: THREE.Group | null) => void;
   onInteract: (body: SimulatedBody, e: ThreeEvent<MouseEvent>) => void;
 }) => {
@@ -67,7 +70,7 @@ const SimulatedBodyMesh = ({
       scale={body.scale}
       onClick={(e) => onInteract(body, e)}
     >
-      <CubesRenderer data={items} />
+      <CubesRenderer data={items} rigMotionRef={motionRef} />
     </group>
   );
 };
@@ -101,6 +104,21 @@ export default function PlaySimulation({
   sceneStateRef.current = sceneState;
 
   const groupRefs = useRef<Map<string, THREE.Group>>(new Map());
+  const motionRefs = useRef<
+    Map<string, React.MutableRefObject<RigMotionState>>
+  >(new Map());
+  const prevPositionsRef = useRef<Map<string, [number, number, number]>>(
+    new Map()
+  );
+
+  const getMotionRef = (bodyId: string) => {
+    let ref = motionRefs.current.get(bodyId);
+    if (!ref) {
+      ref = { current: { speed: 0 } };
+      motionRefs.current.set(bodyId, ref);
+    }
+    return ref;
+  };
   const lastBodiesVersionRef = useRef<number>(0);
   const lastSignalKeyRef = useRef<string>("");
 
@@ -245,9 +263,29 @@ export default function PlaySimulation({
     }
 
     const lerpAlpha = Math.min(1, delta * 18);
+    const safeDt = Math.max(delta, 1 / 120);
     for (const body of runtime.bodies) {
       const group = groupRefs.current.get(body.id);
       if (!group) continue;
+
+      // Update live speed & travel heading for any articulated RiggedParts inside this body
+      const prevPos = prevPositionsRef.current.get(body.id);
+      const motion = getMotionRef(body.id);
+      if (prevPos) {
+        const vx = (body.position[0] - prevPos[0]) / safeDt;
+        const vz = (body.position[2] - prevPos[2]) / safeDt;
+        const horizSpeed = Math.hypot(vx, vz);
+        motion.current.speed = motion.current.speed * 0.7 + horizSpeed * 0.3;
+        if (horizSpeed > 0.25) {
+          motion.current.heading = Math.atan2(vx, vz);
+        }
+      }
+      prevPositionsRef.current.set(body.id, [
+        body.position[0],
+        body.position[1],
+        body.position[2],
+      ]);
+
       if (isHost || body.physicsMode !== "dynamic") {
         group.position.set(body.position[0], body.position[1], body.position[2]);
         group.quaternion.set(
@@ -314,6 +352,7 @@ export default function PlaySimulation({
         <SimulatedBodyMesh
           key={body.id}
           body={body}
+          motionRef={getMotionRef(body.id)}
           registerRef={registerRef}
           onInteract={handleInteract}
         />
