@@ -5,6 +5,7 @@ import { useLocalState, useSharedState } from "@/stores/editor/useStore";
 import { getEnvironmentPreset } from "./environments";
 
 const FLOOR_EXTENT = 240;
+const NO_RAYCAST = () => null;
 
 const Background = () => {
   const { bounds } = useSharedState();
@@ -52,8 +53,9 @@ const Background = () => {
         <shadowMaterial transparent opacity={0.18} />
       </mesh>
 
-      {/* Infinite fading studio grid */}
+      {/* Infinite fading studio grid (purely visual — never intercept ground raycasts) */}
       <Grid
+        raycast={NO_RAYCAST}
         position={[0.5, -0.495, 0.5]}
         args={[FLOOR_EXTENT, FLOOR_EXTENT]}
         cellSize={1}
@@ -70,6 +72,7 @@ const Background = () => {
       {/* Optional baseplate tint & crisp border when finite WorldBounds is active */}
       {padSize && (
         <mesh
+          raycast={NO_RAYCAST}
           rotation={[-Math.PI / 2, 0, 0]}
           position={[padSize.centerX, -0.498, padSize.centerZ]}
           receiveShadow
@@ -84,7 +87,7 @@ const Background = () => {
         </mesh>
       )}
       {padGeometry && (
-        <lineLoop geometry={padGeometry}>
+        <lineLoop raycast={NO_RAYCAST} geometry={padGeometry}>
           <lineBasicMaterial
             color={env.padBorderColor}
             transparent
@@ -107,6 +110,7 @@ const Background = () => {
             />
           </mesh>
           <Grid
+            raycast={NO_RAYCAST}
             position={[0.5, 0.005, 0.5]}
             args={[padSize ? padSize.width : 48, padSize ? padSize.depth : 48]}
             cellSize={1}
@@ -121,9 +125,10 @@ const Background = () => {
         </group>
       )}
 
-      {/* Visual Symmetry Mirror Planes (visible in Edit mode when Mirror X/Z is enabled) */}
+      {/* Visual Symmetry Mirror Planes (purely visual — never block clicks through center) */}
       {!playMode && symmetry.x && (
         <mesh
+          raycast={NO_RAYCAST}
           position={[0, mirrorHeight / 2 - 0.5, 0]}
           rotation={[0, Math.PI / 2, 0]}
         >
@@ -138,7 +143,10 @@ const Background = () => {
         </mesh>
       )}
       {!playMode && symmetry.z && (
-        <mesh position={[0, mirrorHeight / 2 - 0.5, 0]}>
+        <mesh
+          raycast={NO_RAYCAST}
+          position={[0, mirrorHeight / 2 - 0.5, 0]}
+        >
           <planeGeometry args={[mirrorSpan, mirrorHeight]} />
           <meshBasicMaterial
             color="#EC4899"

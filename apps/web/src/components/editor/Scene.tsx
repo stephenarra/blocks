@@ -13,6 +13,7 @@ import SelectedCubes from "./SelectedCubes";
 import PlaySimulation from "./PlaySimulation";
 import { PerfSampler } from "./PerfHud";
 import { getEnvironmentPreset } from "./environments";
+import { getTool } from "./tools/registry";
 import { useLocalState, useSharedState } from "@/stores/editor/useStore";
 
 const DEFAULT_TARGET = new THREE.Vector3(0, 2, 0);
@@ -36,6 +37,7 @@ export default function Scene() {
       className="touch-none select-none"
       gl={{ alpha: false, antialias: true }}
       camera={{ fov: 45, position: DEFAULT_CAMERA_POS, near: 0.2, far: 300 }}
+      onContextMenu={(e) => e.preventDefault()}
     >
       <color attach="background" args={[env.background]} />
       <fog attach="fog" args={[env.fogColor, env.fogNear, env.fogFar]} />
@@ -68,7 +70,15 @@ const Orbit = ({ drag }: { drag: boolean }) => {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const focusGoalRef = useRef<THREE.Vector3 | null>(null);
   const { camera } = useThree();
-  const { turntableMode, cameraAction } = useLocalState();
+  const { turntableMode, cameraAction, mode, buildDragStyle, playMode } =
+    useLocalState();
+  const activeTool = getTool(mode);
+  // Only reserve left-mouse drag for drawing in explicit 2D Slice (brush) or Box modes.
+  // In default Sculpt (Potter's Wheel) mode, left-drag always spins smoothly around the model.
+  const leftDragDraws =
+    !playMode &&
+    activeTool.supportsDrag &&
+    (!activeTool.supportsStroke || buildDragStyle !== "sculpt");
 
   useFrame((_, delta) => {
     const controls = controlsRef.current;
@@ -157,6 +167,19 @@ const Orbit = ({ drag }: { drag: boolean }) => {
           ONE: THREE.TOUCH.ROTATE,
           TWO: THREE.TOUCH.DOLLY_PAN,
         }}
+        mouseButtons={
+          leftDragDraws
+            ? {
+                LEFT: undefined,
+                MIDDLE: THREE.MOUSE.DOLLY,
+                RIGHT: THREE.MOUSE.ROTATE,
+              }
+            : {
+                LEFT: THREE.MOUSE.ROTATE,
+                MIDDLE: THREE.MOUSE.DOLLY,
+                RIGHT: THREE.MOUSE.PAN,
+              }
+        }
       />
 
       <GizmoHelper

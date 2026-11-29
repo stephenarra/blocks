@@ -319,7 +319,7 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
   it("manages workplane elevation, build drag style, and focus-on-target camera", () => {
     const { store } = renderWithProviders(<Scene />);
     expect(store.localState.workplaneY).toBe(0);
-    expect(store.localState.buildDragStyle).toBe("brush");
+    expect(store.localState.buildDragStyle).toBe("sculpt");
 
     store.actions.stepWorkplaneY(3);
     expect(store.localState.workplaneY).toBe(3);

@@ -3,9 +3,10 @@ import {
   FlaskConical,
   FlipHorizontal2,
   FlipVertical2,
+  Layers,
   MoreHorizontal,
   Orbit,
-  Paintbrush2,
+  Sparkles,
 } from "lucide-react";
 import {
   ADVANCED_TOOLS,
@@ -66,7 +67,7 @@ const CanvasControls = () => {
         />
       ))}
 
-      {/* Inline Brush vs Box Drag Style for stroke-capable tools */}
+      {/* Inline Sculpt (Potter's Wheel) vs 2D Slice vs Box Drag Style */}
       {activeTool.supportsStroke && (
         <>
           <div className="mx-1 h-5 w-px bg-gray-200" />
@@ -76,8 +77,22 @@ const CanvasControls = () => {
           >
             <button
               type="button"
+              onClick={() => setBuildDragStyle("sculpt")}
+              title="Sculpt (Potter's Wheel): click to add, right-click to carve, drag to spin around"
+              className={cn(
+                "flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
+                buildDragStyle === "sculpt"
+                  ? "bg-white text-blue-600 shadow-sm"
+                  : "text-gray-500 hover:text-gray-800"
+              )}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sculpt</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setBuildDragStyle("brush")}
-              title="3D Brush: drag along any surface to paint continuously"
+              title="2D Slice Brush: left-drag paints continuously on one plane, right-drag spins"
               className={cn(
                 "flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                 buildDragStyle === "brush"
@@ -85,13 +100,13 @@ const CanvasControls = () => {
                   : "text-gray-500 hover:text-gray-800"
               )}
             >
-              <Paintbrush2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Brush</span>
+              <Layers className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">2D Slice</span>
             </button>
             <button
               type="button"
               onClick={() => setBuildDragStyle("box")}
-              title="Box Drag: drag a rectangular 3D volume"
+              title="Box Fill: left-drag pulls a 3D volume, right-drag spins"
               className={cn(
                 "flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                 buildDragStyle === "box"

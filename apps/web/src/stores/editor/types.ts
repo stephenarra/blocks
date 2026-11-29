@@ -17,7 +17,7 @@ import {
 export type EditorUiMode = "party" | "toybox" | "studio";
 export type CameraViewPreset = "iso" | "front" | "side" | "top";
 export type EnvironmentId = "studio" | "toybox" | "night";
-export type BuildDragStyle = "brush" | "box";
+export type BuildDragStyle = "sculpt" | "brush" | "box";
 
 export interface CameraAction {
   seq: number;
@@ -72,7 +72,7 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   hoverRotation: null,
   detailScale: 1,
   autoOrient: true,
-  buildDragStyle: "brush",
+  buildDragStyle: "sculpt",
   workplaneY: 0,
   showExperimentalTools: false,
   showPerfHud: false,

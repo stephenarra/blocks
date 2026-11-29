@@ -209,6 +209,9 @@ export default function PointerControls({
   const tool = getTool(mode);
   const useBrushStroke =
     Boolean(tool.supportsStroke) && buildDragStyle === "brush";
+  // In default Sculpt (Potter's Wheel) mode, left-drag orbits cleanly instead of fighting with brush/box drag
+  const supportsActiveDrag =
+    tool.supportsDrag && (!tool.supportsStroke || buildDragStyle !== "sculpt");
 
   const getHit = (evt: R3FEvent) =>
     resolveHit(
@@ -284,6 +287,7 @@ export default function PointerControls({
           }
         }
         evt.stopPropagation();
+        if (!supportsActiveDrag) return;
         const hit = getHit(evt);
         dragInfo.current = {
           kind: "box",
@@ -330,7 +334,7 @@ export default function PointerControls({
         }
       },
       onDragStart: ({ event }) => {
-        if (!tool.supportsDrag || isMultiTouchActive()) return;
+        if (!supportsActiveDrag || isMultiTouchActive()) return;
         const evt = event as unknown as ThreeEvent<PointerEvent>;
         if (evt.pointerType === "mouse" && evt.buttons !== 1) return;
 
@@ -407,7 +411,7 @@ export default function PointerControls({
           cancelActiveDrag();
           return;
         }
-        if (!tool.supportsDrag || !dragInfo.current) return;
+        if (!supportsActiveDrag || !dragInfo.current) return;
         const evt = event as unknown as R3FEvent;
 
         if (dragInfo.current.kind === "stroke") {
@@ -522,7 +526,7 @@ export default function PointerControls({
         }
 
         if (
-          !tool.supportsDrag ||
+          !supportsActiveDrag ||
           !dragInfo.current?.start ||
           !dragInfo.current?.end ||
           !dragInfo.current?.box
@@ -563,7 +567,20 @@ export default function PointerControls({
           <meshBasicMaterial transparent color="#333" side={THREE.DoubleSide} />
         </Edges>
       </mesh>
-      <group ref={ref} {...(bind() as Record<string, unknown>)}>
+      <group
+        ref={ref}
+        {...(bind() as Record<string, unknown>)}
+        onContextMenu={(evt: ThreeEvent<MouseEvent>) => {
+          evt.nativeEvent.preventDefault();
+          if (isMultiTouchActive() || evt.delta > 8) return;
+          if (mode !== DRAW_MODE) return;
+          const hit = getHit(evt);
+          if (hit?.cubeId) {
+            evt.stopPropagation();
+            actions.removeCubes([hit.cubeId]);
+          }
+        }}
+      >
         {children}
       </group>
     </>
