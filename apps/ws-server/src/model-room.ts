@@ -13,7 +13,9 @@ export interface Env {
 
 const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
-const FLUSH_DEBOUNCE_MS = 1500;
+// Edits are persisted immediately to DO SQLite and flushed on last disconnect,
+// so a 5s debounce cuts Neon/Vercel snapshot writes ~3x during active building.
+const FLUSH_DEBOUNCE_MS = 5000;
 const FLUSH_RETRY_MS = 5000;
 const MAX_FLUSH_RETRIES = 5;
 
@@ -75,6 +77,18 @@ export class ModelRoom {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       if (origin === "hydrate") return;
 
+      // Broadcast the tiny incremental update to peers FIRST for minimal relay latency
+      if (this.ctx.getWebSockets().length > 1) {
+        const encoder = encoding.createEncoder();
+        encoding.writeVarUint(encoder, MESSAGE_SYNC);
+        syncProtocol.writeUpdate(encoder, update);
+        this.broadcast(
+          encoding.toUint8Array(encoder),
+          origin as WebSocket | null
+        );
+      }
+
+      // Persist durably to DO SQLite and schedule debounced Postgres snapshot flush
       this.version += 1;
       this.saveToSqlite(true);
       this.dirty = true;
@@ -83,11 +97,6 @@ export class ModelRoom {
       } else {
         void this.scheduleFlush();
       }
-
-      const encoder = encoding.createEncoder();
-      encoding.writeVarUint(encoder, MESSAGE_SYNC);
-      syncProtocol.writeUpdate(encoder, update);
-      this.broadcast(encoding.toUint8Array(encoder), origin as WebSocket | null);
     });
 
     this.awareness.on(
@@ -101,7 +110,12 @@ export class ModelRoom {
         origin: unknown
       ) => {
         const changedClients = added.concat(updated, removed);
-        if (origin && typeof origin === "object" && "deserializeAttachment" in origin) {
+        if (
+          (added.length > 0 || removed.length > 0) &&
+          origin &&
+          typeof origin === "object" &&
+          "deserializeAttachment" in origin
+        ) {
           const ws = origin as WebSocket;
           const attachment = this.getAttachment(ws);
           const idSet = new Set(attachment.clientIds);
@@ -113,13 +127,21 @@ export class ModelRoom {
           } satisfies SocketAttachment);
         }
 
+        // Skip encoding & broadcasting awareness when nobody else is in the room
+        if (this.ctx.getWebSockets().length <= 1) return;
+
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MESSAGE_AWARENESS);
         encoding.writeVarUint8Array(
           encoder,
           awarenessProtocol.encodeAwarenessUpdate(this.awareness, changedClients)
         );
-        this.broadcast(encoding.toUint8Array(encoder), null);
+        this.broadcast(
+          encoding.toUint8Array(encoder),
+          origin && typeof origin === "object" && "send" in origin
+            ? (origin as WebSocket)
+            : null
+        );
       }
     );
   }

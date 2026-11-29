@@ -28,15 +28,20 @@ export const modelRouter = createTRPCRouter({
         .optional()
     )
     .query(async ({ ctx, input }) => {
-      const limit = input?.limit || 8;
-      const page = input?.page || 0;
+      const limit = Math.min(Math.max(input?.limit ?? 8, 1), 24);
+      const page = Math.max(input?.page ?? 0, 0);
 
       // must create a separate count query for now: https://github.com/prisma/prisma/issues/7550
       const res = await ctx.prisma.$transaction([
         ctx.prisma.model.count({ where: { published: true } }),
         ctx.prisma.model.findMany({
           where: { published: true },
-          include: { author: true },
+          include: {
+            author: {
+              select: { id: true, name: true, image: true },
+            },
+          },
+          orderBy: { updatedAt: "desc" },
           skip: limit * page,
           take: limit,
         }),
@@ -48,6 +53,8 @@ export const modelRouter = createTRPCRouter({
   getMine: protectedProcedure.query(({ ctx }) => {
     return ctx.prisma.model.findMany({
       where: { authorId: ctx.session.user.id },
+      orderBy: { updatedAt: "desc" },
+      take: 50,
     });
   }),
 
@@ -61,6 +68,7 @@ export const modelRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       const model = await ctx.prisma.model.findUnique({
         where: { id: input.id },
+        select: { id: true, authorId: true },
       });
 
       if (!model) {
@@ -77,6 +85,12 @@ export const modelRouter = createTRPCRouter({
       return ctx.prisma.model.update({
         where: { id: input.id },
         data: input.data,
+        select: {
+          id: true,
+          name: true,
+          published: true,
+          updatedAt: true,
+        },
       });
     }),
 
@@ -85,6 +99,7 @@ export const modelRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       const model = await ctx.prisma.model.findUnique({
         where: { id: input.id },
+        select: { id: true, authorId: true },
       });
 
       if (!model) {
@@ -98,6 +113,9 @@ export const modelRouter = createTRPCRouter({
         });
       }
 
-      return ctx.prisma.model.delete({ where: { id: input.id } });
+      return ctx.prisma.model.delete({
+        where: { id: input.id },
+        select: { id: true },
+      });
     }),
 });

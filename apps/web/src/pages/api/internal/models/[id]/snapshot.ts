@@ -87,6 +87,7 @@ export default async function handler(
       await prisma.model.update({
         where: { id },
         data: { data: parsed.data.data },
+        select: { id: true },
       });
       console.log(
         `[snapshot] Saved model ${id} (${parsed.data.data.length}B)`

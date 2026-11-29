@@ -141,6 +141,12 @@ const DepthStem = ({
 export default function UserIndication() {
   const { clientId } = useStore();
   const {
+    position: selfPosition,
+    mode: selfMode,
+    color: selfColor,
+    partKind: selfPartKind,
+    partRotation: selfPartRotation,
+    activeStampId: selfActiveStampId,
     symmetry,
     detailScale,
     autoOrient,
@@ -154,11 +160,33 @@ export default function UserIndication() {
 
   const referenceFloorY = workplaneY > 0 ? workplaneY - 0.5 : -0.5;
 
+  // Render local user's hover directly from localState (60fps zero-latency even when solo awareness
+  // broadcasts are suppressed), and render remote peers from Yjs awareness.
+  const entries: Array<[number, AwarenessProps]> = [];
+  if (selfPosition) {
+    entries.push([
+      clientId,
+      {
+        name: "You",
+        color: selfColor,
+        mode: selfMode,
+        position: [...selfPosition],
+        partKind: selfPartKind,
+        partRotation: [...selfPartRotation],
+        detailScale,
+        activeStampId: selfActiveStampId,
+      },
+    ]);
+  }
+  for (const [id, data] of users.entries()) {
+    if (id !== clientId && data.position) {
+      entries.push([id, data]);
+    }
+  }
+
   return (
     <>
-      {Array.from(users.entries())
-        .filter(([, data]) => data.position)
-        .map(([id, data]) => {
+      {entries.map(([id, data]) => {
           const isSelf = id === clientId;
           const opacity = isSelf ? 0.5 : 0.3;
 

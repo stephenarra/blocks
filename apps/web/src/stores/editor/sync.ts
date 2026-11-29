@@ -44,6 +44,14 @@ export const createRoomSync = (
   ) => void
 ): RoomSync => {
   const ydoc = getBaseDocument(model.data);
+  let hasLocalMutation = false;
+  const handleYDocUpdate = (_update: Uint8Array, origin: unknown) => {
+    if (origin === LOCAL_ORIGIN) {
+      hasLocalMutation = true;
+    }
+  };
+  ydoc.on("update", handleYDocUpdate);
+
   // Disable BroadcastChannel so every tab syncs exclusively through the authoritative
   // Cloudflare Durable Object room (prevents stale tabs from cross-talking locally).
   const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc, {
@@ -75,7 +83,10 @@ export const createRoomSync = (
   }
 
   const flush = async () => {
+    // Never wake the Durable Object with a flush HTTP call if this tab made no edits
+    if (!hasLocalMutation) return;
     if (!httpServerUrl || typeof fetch !== "function") return;
+    hasLocalMutation = false;
     try {
       await fetch(`${httpServerUrl}/${encodeURIComponent(model.id)}/flush`, {
         method: "POST",
@@ -83,6 +94,7 @@ export const createRoomSync = (
       });
     } catch {
       // Best-effort flush; the Durable Object alarm will also persist to Postgres
+      hasLocalMutation = true;
     }
   };
 
@@ -130,6 +142,7 @@ export const createRoomSync = (
         provider.off("sync", handleProviderSync);
       }
       ymap.unobserveDeep(handleDeepObserve);
+      ydoc.off("update", handleYDocUpdate);
       provider.destroy();
       undoManager.destroy();
       ydoc.destroy();

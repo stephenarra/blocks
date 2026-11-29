@@ -1,11 +1,13 @@
 import dynamic from "next/dynamic";
-import { type Model, type User } from "database";
+import { type Model } from "database";
 import Link from "next/link";
 import { formatRelative } from "date-fns";
 
 const ModelCard = dynamic(() => import("../viewer"), { ssr: false });
 
-export type ModelWithAuthor = Model & { author?: User | null };
+export type ModelWithAuthor = Model & {
+  author?: { id: string; name: string | null; image: string | null } | null;
+};
 
 export default function ModelGrid({
   models,

@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Canvas, useThree } from "@react-three/fiber";
 import { Play, Square } from "lucide-react";
 import { type Model } from "database";
 import { decodeSceneState, getVisibleParts } from "@blocks/core";
@@ -9,67 +9,142 @@ import { OrbitControls } from "@react-three/drei";
 
 import { SIZE } from "@/lib/utils";
 
+/**
+ * Renders 1 crisp WebGL frame for a gallery card, snapshots it to a lightweight
+ * data URL, and immediately unmounts the <Canvas> so the browser never hits the
+ * 8-16 active WebGL context limit on /explore or /dashboard.
+ */
+const SnapshotCapture = ({ onCapture }: { onCapture: (url: string) => void }) => {
+  const { gl, scene, camera } = useThree();
+  const capturedRef = useRef(false);
+
+  useEffect(() => {
+    if (capturedRef.current) return;
+    const raf = requestAnimationFrame(() => {
+      if (capturedRef.current) return;
+      capturedRef.current = true;
+      try {
+        gl.render(scene, camera);
+        const url = gl.domElement.toDataURL("image/webp", 0.82);
+        if (url && url.length > 64) {
+          onCapture(url);
+        }
+      } catch {
+        // Fallback: keep live demand-rendered canvas if snapshot fails
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [gl, scene, camera, onCapture]);
+
+  return null;
+};
+
 const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
   const [playing, setPlaying] = useState(false);
+  const [inView, setInView] = useState(Boolean(orbit));
+  const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (orbit || inView) return;
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "120px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [orbit, inView]);
 
   const { state, parts, assemblies } = useMemo(() => {
+    if (!inView && !orbit) {
+      return { state: null, parts: [], assemblies: [] };
+    }
     const decoded = decodeSceneState(model.data);
     return {
       state: decoded,
       parts: getVisibleParts(decoded),
       assemblies: Object.values(decoded.assemblies),
     };
-  }, [model.data]);
+  }, [model.data, inView, orbit]);
 
   return (
-    <div className="relative h-full w-full">
-      <Canvas
-        shadows
-        frameloop={orbit || playing ? "always" : "demand"}
-        camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
-      >
-        <ambientLight intensity={Math.PI * 0.35} />
-        <pointLight
-          castShadow
-          decay={0}
-          intensity={Math.PI * 0.8}
-          position={[200, 200, 0]}
+    <div ref={containerRef} className="relative h-full w-full">
+      {!orbit && snapshotUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={snapshotUrl}
+          alt={model.name}
+          className="h-full w-full object-contain"
+          loading="lazy"
         />
-        {playing ? (
-          <PlaySimulation sceneState={state} />
-        ) : (
-          <>
-            <CubesRenderer data={parts} />
-            {assemblies.map((assembly) => (
-              <group
-                key={assembly.id}
-                position={assembly.transform.position}
-                quaternion={assembly.transform.quaternion}
-                scale={assembly.transform.scale}
-              >
-                <CubesRenderer
-                  data={Object.entries(assembly.parts).map(([id, part]) => ({
-                    id,
-                    ...part,
-                  }))}
-                />
-              </group>
-            ))}
-          </>
-        )}
-        {!!orbit && (
-          <OrbitControls
-            makeDefault
-            minPolarAngle={0}
-            maxPolarAngle={Math.PI / 2.15}
-            target={[0, -1, 0]}
-            autoRotate={!playing}
-            autoRotateSpeed={2}
-            enableZoom={true}
-            enablePan={false}
+      ) : inView && state ? (
+        <Canvas
+          shadows={Boolean(orbit)}
+          dpr={orbit ? [1, 2] : [1, 1.5]}
+          frameloop={orbit || playing ? "always" : "demand"}
+          gl={{
+            antialias: true,
+            preserveDrawingBuffer: !orbit,
+            powerPreference: orbit ? "high-performance" : "low-power",
+          }}
+          camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
+        >
+          <ambientLight intensity={Math.PI * 0.35} />
+          <pointLight
+            castShadow={Boolean(orbit)}
+            decay={0}
+            intensity={Math.PI * 0.8}
+            position={[200, 200, 0]}
           />
-        )}
-      </Canvas>
+          {playing ? (
+            <PlaySimulation sceneState={state} />
+          ) : (
+            <>
+              <CubesRenderer data={parts} />
+              {assemblies.map((assembly) => (
+                <group
+                  key={assembly.id}
+                  position={assembly.transform.position}
+                  quaternion={assembly.transform.quaternion}
+                  scale={assembly.transform.scale}
+                >
+                  <CubesRenderer
+                    data={Object.entries(assembly.parts).map(([id, part]) => ({
+                      id,
+                      ...part,
+                    }))}
+                  />
+                </group>
+              ))}
+            </>
+          )}
+          {!orbit && <SnapshotCapture onCapture={setSnapshotUrl} />}
+          {!!orbit && (
+            <OrbitControls
+              makeDefault
+              minPolarAngle={0}
+              maxPolarAngle={Math.PI / 2.15}
+              target={[0, -1, 0]}
+              autoRotate={!playing}
+              autoRotateSpeed={2}
+              enableZoom={true}
+              enablePan={false}
+            />
+          )}
+        </Canvas>
+      ) : (
+        <div className="h-full w-full animate-pulse bg-slate-100/70" />
+      )}
 
       {!!orbit && (
         <button

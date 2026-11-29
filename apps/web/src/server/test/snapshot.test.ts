@@ -89,6 +89,7 @@ describe("/api/internal/models/[id]/snapshot", () => {
     expect(mockUpdate).toHaveBeenCalledWith({
       where: { id: "m1" },
       data: { data },
+      select: { id: true },
     });
   });
 });

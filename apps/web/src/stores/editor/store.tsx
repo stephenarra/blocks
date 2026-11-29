@@ -184,6 +184,9 @@ export const createStore = (model: Model) => {
   sync = createRoomSync(model, syncFromYDoc);
   syncFromYDoc();
 
+  let lastAwarenessPosSentAt = 0;
+  const AWARENESS_POSITION_THROTTLE_MS = 80;
+
   sync.provider.awareness.setLocalState({
     ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
     name: "Unknown",
@@ -655,8 +658,35 @@ export const createStore = (model: Model) => {
     },
 
     setPosition: (position: Position | null) => {
+      const prev = localState.position;
+      if (
+        prev === position ||
+        (prev !== null &&
+          position !== null &&
+          prev[0] === position[0] &&
+          prev[1] === position[1] &&
+          prev[2] === position[2])
+      ) {
+        return;
+      }
       localState.position = position;
-      sync.provider.awareness.setLocalStateField("position", position);
+
+      // Only broadcast cursor position over WebSocket when at least one other peer is in the room,
+      // throttled to ~12.5Hz so solo editing sends 0 awareness frames and the DO hibernates immediately.
+      const states =
+        typeof sync.provider.awareness.getStates === "function"
+          ? sync.provider.awareness.getStates()
+          : null;
+      if (states && states.size <= 1) return;
+
+      const now = Date.now();
+      if (
+        position === null ||
+        now - lastAwarenessPosSentAt >= AWARENESS_POSITION_THROTTLE_MS
+      ) {
+        lastAwarenessPosSentAt = now;
+        sync.provider.awareness.setLocalStateField("position", position);
+      }
     },
 
     setActiveLayer: (activeLayer: string) => {
