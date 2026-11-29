@@ -80,8 +80,13 @@ const Orbit = ({ drag }: { drag: boolean }) => {
 const Lights = () => {
   return (
     <>
-      <ambientLight intensity={0.3} />
-      <pointLight castShadow intensity={0.8} position={[200, 200, 0]} />
+      <ambientLight intensity={Math.PI * 0.3} />
+      <pointLight
+        castShadow
+        decay={0}
+        intensity={Math.PI * 0.8}
+        position={[200, 200, 0]}
+      />
     </>
   );
 };

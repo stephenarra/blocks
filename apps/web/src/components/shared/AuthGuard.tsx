@@ -1,9 +1,10 @@
+import type React from "react";
 import { useRouter } from "next/router";
 import { useEffect } from "react";
 import { useSession, signIn } from "next-auth/react";
 import { Loader2 } from "lucide-react";
 
-export function AuthGuard({ children }: { children: JSX.Element }) {
+export function AuthGuard({ children }: { children: React.ReactNode }) {
   const { status, data: user } = useSession();
 
   // const { user, initializing, setRedirect } = useAuth();

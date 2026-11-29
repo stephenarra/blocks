@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "eslint": "^8.34.0",
+    "eslint": "^8.57.1",
     "eslint-config-custom": "*",
     "rimraf": "^3.0.2",
     "tsconfig": "*",

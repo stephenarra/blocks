@@ -19,8 +19,13 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
       frameloop={orbit ? "always" : "demand"}
       camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
     >
-      <ambientLight intensity={0.3} />
-      <pointLight castShadow intensity={0.8} position={[200, 200, 0]} />
+      <ambientLight intensity={Math.PI * 0.3} />
+      <pointLight
+        castShadow
+        decay={0}
+        intensity={Math.PI * 0.8}
+        position={[200, 200, 0]}
+      />
       <CubesRenderer data={data} />
       {!!orbit && (
         <OrbitControls

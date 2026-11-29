@@ -35,7 +35,7 @@ export const renderWithProviders = (
     ...renderOptions
   }: ExtendedRenderOptions = {}
 ) => {
-  function Wrapper({ children }: PropsWithChildren<{}>): JSX.Element {
+  function Wrapper({ children }: PropsWithChildren<{}>): React.JSX.Element {
     return (
       <SessionProvider session={session}>
         <StoreContext.Provider value={store}>{children}</StoreContext.Provider>

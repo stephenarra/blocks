@@ -21,7 +21,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250129.0",
-    "eslint": "^8.34.0",
+    "eslint": "^8.57.1",
     "eslint-config-custom": "*",
     "rimraf": "^3.0.2",
     "tsconfig": "*",

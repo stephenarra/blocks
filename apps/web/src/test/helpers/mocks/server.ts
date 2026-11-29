@@ -4,11 +4,25 @@ import { setupServer } from "msw/node";
 
 export const trpcMsw = createTRPCMsw<AppRouter>();
 
+const mockModelBase = {
+  authorId: "user-1",
+  data: "",
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+  published: false,
+};
+
 export const server = setupServer(
   trpcMsw.model.get.query((req, res, ctx) => {
-    return res(ctx.status(200), ctx.data({ id: "1", name: "Uncle bob" }));
+    return res(
+      ctx.status(200),
+      ctx.data({ ...mockModelBase, id: "1", name: "Uncle bob" })
+    );
   }),
   trpcMsw.model.create.mutation(async (req, res, ctx) => {
-    return res(ctx.status(200), ctx.data({ id: "2", name: await req.json() }));
+    return res(
+      ctx.status(200),
+      ctx.data({ ...mockModelBase, id: "2", name: String(await req.json()) })
+    );
   })
 );
