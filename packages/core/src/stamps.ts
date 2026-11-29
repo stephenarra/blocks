@@ -8,6 +8,13 @@ export const StampPartSchema = z.object({
   color: z.string().optional(),
   kind: z.string().optional(),
   rotation: QuarterTurnSchema.optional(),
+  scale: z
+    .tuple([
+      z.number().positive(),
+      z.number().positive(),
+      z.number().positive(),
+    ])
+    .optional(),
   material: MaterialIdSchema.optional(),
   /** If true, inherits the user's currently selected color */
   useActiveColor: z.boolean().optional(),
@@ -19,13 +26,22 @@ export type StampCategory =
   | "vehicle"
   | "character"
   | "structure"
-  | "chassis";
+  | "chassis"
+  | "custom";
+
+export interface StampWireSpec {
+  fromIndex: number;
+  toIndex: number;
+  color?: string;
+}
 
 export interface StampDefinition {
   id: string;
   label: string;
   category: StampCategory;
   parts: readonly StampPart[];
+  /** Optional pre-wired signal links referencing indices in `parts` */
+  wires?: readonly StampWireSpec[];
 }
 
 export const BUILTIN_STAMPS: readonly StampDefinition[] = [
@@ -240,6 +256,83 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
       { offset: [1, 1, 2], useActiveColor: true, kind: "cube" },
     ],
   },
+  {
+    id: "chassis_marble_maze",
+    label: "Marble Run",
+    category: "chassis",
+    parts: [
+      // Elevated sloped launch ramp
+      { offset: [-3, 3, 0], color: "#38BDF8", kind: "wedge", rotation: [0, 0, 0], scale: [2, 1, 2], material: "glossy" },
+      { offset: [-1, 2, 0], color: "#0EA5E9", kind: "wedge", rotation: [0, 0, 0], scale: [2, 1, 2], material: "glossy" },
+      // Support pillars
+      { offset: [-3, 1, 0], color: "#64748B", kind: "cylinder", scale: [1, 3, 1], material: "metallic" },
+      { offset: [-1, 0, 0], color: "#64748B", kind: "cylinder", scale: [1, 2, 1], material: "metallic" },
+      // Flat chute runway
+      { offset: [1, 1, 0], color: "#CBD5E1", kind: "chute", scale: [2, 1, 2], material: "glossy" },
+      { offset: [3, 1, 0], color: "#CBD5E1", kind: "chute", scale: [2, 1, 2], material: "glossy" },
+      // Bouncy pinball bumpers at the bottom
+      { offset: [5, 0, -1], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [5, 0, 1], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [7, 0, 0], color: "#FACC15", kind: "bumper", material: "emissive" },
+      // Rolling marbles poised at the top
+      { offset: [-3, 5, 0], color: "#F97316", kind: "sphere", material: "glossy" },
+      { offset: [-3, 6, 0], color: "#A855F7", kind: "sphere", material: "glossy" },
+    ],
+  },
+  {
+    id: "chassis_patrol_arena",
+    label: "Patrol Arena",
+    category: "chassis",
+    parts: [
+      // Corner defense bumpers
+      { offset: [-4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [-4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      // Center guard turret
+      { offset: [0, 0, 0], color: "#38BDF8", kind: "turret", material: "metallic" },
+      // Autonomous patrolling bots
+      { offset: [-2, 0, -2], color: "#F97316", kind: "patrol_bot", material: "glossy" },
+      { offset: [2, 0, 2], color: "#22C55E", kind: "patrol_bot", material: "glossy" },
+      { offset: [-2, 0, 2], color: "#A855F7", kind: "patrol_bot", material: "glossy" },
+      // Loose physics balls to knock around
+      { offset: [2, 1, -2], color: "#FACC15", kind: "sphere", material: "glossy" },
+    ],
+  },
+  {
+    id: "chassis_chain_reaction",
+    label: "Chain Reaction",
+    category: "chassis",
+    parts: [
+      // 0: Clickable Switch console on the left
+      { offset: [-4, 0, 2], color: "#06B6D4", kind: "switch", material: "glossy" },
+      // 1: Elevated Ball Dropper above ramp
+      { offset: [-4, 4, 0], color: "#F59E0B", kind: "spawner", material: "metallic" },
+      // 2-3: Sloped runway
+      { offset: [-4, 2, 0], color: "#38BDF8", kind: "wedge", rotation: [0, 0, 0], scale: [2, 1, 2], material: "glossy" },
+      { offset: [-2, 1, 0], color: "#0EA5E9", kind: "wedge", rotation: [0, 0, 0], scale: [2, 1, 2], material: "glossy" },
+      // 4: Sensor Pad at the bottom of the ramp
+      { offset: [0, 0, 0], color: "#EC4899", kind: "pressure_plate", material: "emissive" },
+      // 5: Signal Lamp beacon that lights up when Sensor Pad triggers
+      { offset: [0, 2, -2], color: "#FACC15", kind: "lamp", material: "emissive" },
+      // 6: Spring Launcher further along the path
+      { offset: [2, 0, 0], color: "#F97316", kind: "launcher", material: "metallic" },
+      // 7: Second Signal Lamp over the launcher
+      { offset: [2, 2, -2], color: "#22D3EE", kind: "lamp", material: "emissive" },
+      // 8: Target bumper to catch launched marbles
+      { offset: [5, 1, 0], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      // 9: Initial marble ready to drop
+      { offset: [-4, 3, 0], color: "#A855F7", kind: "sphere", material: "glossy" },
+    ],
+    wires: [
+      // Switch -> Ball Dropper (click Switch in Play Mode to drop more balls!)
+      { fromIndex: 0, toIndex: 1, color: "#06B6D4" },
+      // Sensor Pad -> Lamp 1 + Launcher + Lamp 2
+      { fromIndex: 4, toIndex: 5, color: "#FACC15" },
+      { fromIndex: 4, toIndex: 6, color: "#EC4899" },
+      { fromIndex: 4, toIndex: 7, color: "#22D3EE" },
+    ],
+  },
 ];
 
 export const DEFAULT_STAMP_ID = "tree";
@@ -290,10 +383,21 @@ export const rotateStampParts = (
       "y",
       steps
     );
+    const nextScale =
+      part.scale && steps % 2 === 1
+        ? ([part.scale[2], part.scale[1], part.scale[0]] as [
+            number,
+            number,
+            number,
+          ])
+        : part.scale
+          ? ([...part.scale] as [number, number, number])
+          : undefined;
     return {
       ...part,
       offset: [x, y, z],
       rotation: nextRotation,
+      ...(nextScale ? { scale: nextScale } : {}),
     };
   });
 };

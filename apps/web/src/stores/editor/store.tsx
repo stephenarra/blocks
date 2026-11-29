@@ -21,10 +21,12 @@ import {
   getPartIdsInBounds,
   getStampDefinition,
   readSceneStateFromYDoc,
+  registerStamp,
   rotateQuarterTurn,
   SELECT_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  WIRE_MODE,
   type Assembly,
   type Bounds3,
   type Command,
@@ -38,10 +40,18 @@ import {
   type Scale3,
   type SharedState,
   type SpatialIndex,
+  type StampDefinition,
+  type StampPart,
   type SymmetryAxes,
   type ToolMode,
+  type WorkspaceMode,
   type WorldBounds,
 } from "@blocks/core";
+import {
+  collectNewRemoteActions,
+  sendRemoteSimAction,
+  type SimAwarenessLike,
+} from "@/simulation";
 
 import {
   playEraseSound,
@@ -74,6 +84,7 @@ export {
   EXTRUDE_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  WIRE_MODE,
   getBaseDocument,
   type Position,
   type Layer,
@@ -147,6 +158,26 @@ const playFeedbackForCommand = (
   }
 };
 
+const CUSTOM_STAMPS_STORAGE_KEY = "blocks:custom-stamps";
+
+if (typeof window !== "undefined") {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_STAMPS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as StampDefinition[];
+      if (Array.isArray(parsed)) {
+        for (const stamp of parsed) {
+          if (stamp?.id && stamp?.label && Array.isArray(stamp.parts)) {
+            registerStamp(stamp);
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore corrupted storage
+  }
+}
+
 export const createStore = (model: Model) => {
   const sharedState = proxy<SharedState>(createDefaultSceneState());
   const localState = proxy<LocalState>(cloneDeep(DEFAULT_LOCAL_STATE));
@@ -172,9 +203,11 @@ export const createStore = (model: Model) => {
     }
     const next = readSceneStateFromYDoc(sync.ydoc);
     sharedState.version = next.version;
+    sharedState.workspaceMode = next.workspaceMode;
     sharedState.bounds = next.bounds;
     sharedState.parts = next.parts;
     sharedState.assemblies = next.assemblies;
+    sharedState.wires = next.wires ?? {};
     sharedState.layers = next.layers;
     sharedState.layerOrder = next.layerOrder;
     spatialIndex = buildSpatialIndex(next.parts);
@@ -186,6 +219,30 @@ export const createStore = (model: Model) => {
 
   let lastAwarenessPosSentAt = 0;
   const AWARENESS_POSITION_THROTTLE_MS = 80;
+  const lastRoomActionByClient = new Map<number, number>();
+  const awarenessLike = sync.provider.awareness as unknown as SimAwarenessLike;
+
+  const handleRoomSimAwareness = () => {
+    if (typeof awarenessLike.getStates !== "function") return;
+    const actionsFromPeers = collectNewRemoteActions(
+      awarenessLike,
+      lastRoomActionByClient
+    );
+    for (const action of actionsFromPeers) {
+      if (action.type === "set_test_running") {
+        localState.playMode = action.running;
+        if (action.running) {
+          localState.selected = [];
+          localState.wireSourcePartId = null;
+        }
+      } else if (action.type === "reset") {
+        localState.physicsResetSeq += 1;
+      }
+    }
+  };
+  if (typeof awarenessLike.on === "function") {
+    awarenessLike.on("change", handleRoomSimAwareness);
+  }
 
   sync.provider.awareness.setLocalState({
     ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
@@ -269,11 +326,78 @@ export const createStore = (model: Model) => {
         type: "stamp_parts",
         origin,
         parts: [...stamp.parts],
+        ...(stamp.wires ? { wires: [...stamp.wires] } : {}),
         color: localState.color,
         material: localState.material,
         layer: localState.activeLayer,
         rotationY: localState.partRotation[1] ?? 0,
       });
+    },
+
+    connectWirePart: (partId?: string) => {
+      if (!partId || !sharedState.parts[partId]) {
+        localState.wireSourcePartId = null;
+        return;
+      }
+      if (!localState.wireSourcePartId) {
+        localState.wireSourcePartId = partId;
+        playRotateSound();
+        return;
+      }
+      if (localState.wireSourcePartId === partId) {
+        localState.wireSourcePartId = null;
+        return;
+      }
+      const fromPart = sharedState.parts[localState.wireSourcePartId];
+      actions.dispatch({
+        type: "add_wire",
+        fromPartId: localState.wireSourcePartId,
+        toPartId: partId,
+        color: fromPart?.color ?? "#06B6D4",
+      });
+      localState.wireSourcePartId = null;
+      playStampSound();
+    },
+
+    removeWire: (id: string) => {
+      actions.dispatch({ type: "remove_wire", id });
+      playEraseSound();
+    },
+
+    triggerLiveDrop: (kind: "sphere" | "patrol_bot") => {
+      localState.liveDropRequest = {
+        seq: (localState.liveDropRequest?.seq ?? 0) + 1,
+        kind,
+      };
+    },
+
+    updateSelectedProps: (patch: Record<string, unknown>) => {
+      if (!localState.selected.length) return;
+      for (const id of localState.selected) {
+        const part = sharedState.parts[id];
+        if (!part) continue;
+        const nextProps = { ...(part.props ?? {}), ...patch };
+        actions.updateCubes([id], { props: nextProps }, { captureUndo: false });
+      }
+      actions.endStroke();
+    },
+
+    startWireFromSelected: () => {
+      const firstId = localState.selected[0];
+      if (!firstId || !sharedState.parts[firstId]) return;
+      localState.wireSourcePartId = firstId;
+      localState.mode = WIRE_MODE;
+      localState.selected = [];
+      playRotateSound();
+    },
+
+    pokeSelected: () => {
+      const firstId = localState.selected[0];
+      if (!firstId) return;
+      localState.pokePartRequest = {
+        seq: (localState.pokePartRequest?.seq ?? 0) + 1,
+        partId: firstId,
+      };
     },
 
     addAssembly: (assembly: Omit<Assembly, "id"> & { id?: string }) => {
@@ -420,6 +544,92 @@ export const createStore = (model: Model) => {
     },
 
     /**
+     * Nudge all selected parts by [dx, dy, dz] in one undoable gesture (used by 3D move gizmo).
+     */
+    nudgeSelected: (delta: Position) => {
+      if (!localState.selected.length) return;
+      const [dx, dy, dz] = delta;
+      for (const id of localState.selected) {
+        const part = sharedState.parts[id];
+        if (!part) continue;
+        const nextPos: Position = [
+          part.position[0] + dx,
+          Math.max(0, part.position[1] + dy),
+          part.position[2] + dz,
+        ];
+        actions.updateCubes([id], { position: nextPos }, { captureUndo: false });
+      }
+      actions.endStroke();
+      playPlaceSound(0);
+    },
+
+    /**
+     * Save the currently selected parts as a reusable custom Stamp/Prefab in stampRegistry
+     * and localStorage, then activate it in Stamp mode.
+     */
+    saveSelectionAsStamp: (label?: string): StampDefinition | null => {
+      const selectedParts = localState.selected
+        .map((id) => sharedState.parts[id])
+        .filter((p): p is Part => Boolean(p));
+      if (selectedParts.length === 0) return null;
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of selectedParts) {
+        minX = Math.min(minX, p.position[0]);
+        maxX = Math.max(maxX, p.position[0]);
+        minY = Math.min(minY, p.position[1]);
+        minZ = Math.min(minZ, p.position[2]);
+        maxZ = Math.max(maxZ, p.position[2]);
+      }
+      const originX = Math.round((minX + maxX) / 2);
+      const originY = minY;
+      const originZ = Math.round((minZ + maxZ) / 2);
+
+      const stampParts: StampPart[] = selectedParts.map((p) => ({
+        offset: [
+          p.position[0] - originX,
+          p.position[1] - originY,
+          p.position[2] - originZ,
+        ],
+        color: p.color,
+        kind: p.kind,
+        material: p.material,
+        rotation: [...p.rotation],
+        ...(p.scale ? { scale: [p.scale[0], p.scale[1], p.scale[2]] } : {}),
+      }));
+
+      const stamp: StampDefinition = {
+        id: `custom_${Date.now().toString(36)}`,
+        label: label?.trim() || `Custom (${selectedParts.length})`,
+        category: "custom",
+        parts: stampParts,
+      };
+
+      registerStamp(stamp);
+      if (typeof window !== "undefined") {
+        try {
+          const key = "blocks:custom-stamps";
+          const raw = window.localStorage.getItem(key);
+          const existing = raw ? (JSON.parse(raw) as StampDefinition[]) : [];
+          const next = [...existing.filter((s) => s.id !== stamp.id), stamp];
+          window.localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+
+      localState.activeStampId = stamp.id;
+      localState.mode = STAMP_MODE;
+      localState.selected = [];
+      playStampSound();
+      return stamp;
+    },
+
+    /**
      * Pick color, material, and part shape from the first selected part (eyedropper).
      */
     pickFromSelected: () => {
@@ -460,11 +670,13 @@ export const createStore = (model: Model) => {
     cyclePartKind: (delta: 1 | -1 = 1) => {
       const sculptKinds = [
         "cube",
+        "sphere",
         "wedge",
         "cylinder",
+        "chute",
         "dome",
         "arch",
-        "stair",
+        "stairs",
       ];
       const idx = sculptKinds.indexOf(localState.partKind);
       const nextIdx =
@@ -585,33 +797,56 @@ export const createStore = (model: Model) => {
 
     setUiMode: (uiMode: EditorUiMode) => {
       localState.uiMode = uiMode;
-      if (uiMode === "party") {
-        // Party Rush: fast chunky 1x building with bilateral Mirror X on by default
-        localState.detailScale = 1;
-        localState.symmetry.x = true;
-        localState.symmetry.z = false;
-        localState.symmetry.radial4 = false;
-        if (
-          localState.mode !== DRAW_MODE &&
-          localState.mode !== COLOR_MODE &&
-          localState.mode !== ERASE_MODE &&
-          localState.mode !== STAMP_MODE
-        ) {
-          actions.setMode(DRAW_MODE);
-        }
-      }
     },
 
-    setPlayMode: (playMode: boolean) => {
+    setPlayMode: (playMode: boolean, options?: { broadcast?: boolean }) => {
+      localState.playMode = playMode;
       if (playMode) {
         localState.selected = [];
-        localState.position = null;
+        localState.wireSourcePartId = null;
       }
-      localState.playMode = playMode;
+      if (
+        options?.broadcast !== false &&
+        typeof sync.provider.awareness.setLocalStateField === "function"
+      ) {
+        sendRemoteSimAction(
+          sync.provider.awareness as unknown as SimAwarenessLike,
+          { type: "set_test_running", running: playMode }
+        );
+      }
     },
 
     togglePlayMode: () => {
       actions.setPlayMode(!localState.playMode);
+    },
+
+    setWorkspaceMode: (workspaceMode: WorkspaceMode) => {
+      actions.dispatch({ type: "set_workspace_mode", mode: workspaceMode });
+      localState.selected = [];
+      localState.wireSourcePartId = null;
+      localState.playMode = false;
+      if (workspaceMode === "sculpt" && localState.mode === WIRE_MODE) {
+        actions.setMode(DRAW_MODE);
+      }
+    },
+
+    resetPhysics: (options?: { broadcast?: boolean }) => {
+      localState.physicsResetSeq += 1;
+      if (
+        options?.broadcast !== false &&
+        typeof sync.provider.awareness.setLocalStateField === "function"
+      ) {
+        sendRemoteSimAction(
+          sync.provider.awareness as unknown as SimAwarenessLike,
+          { type: "reset" }
+        );
+      }
+    },
+
+    setIsPhysicsHost: (isHost: boolean) => {
+      if (localState.isPhysicsHost !== isHost) {
+        localState.isPhysicsHost = isHost;
+      }
     },
 
     setTurntableMode: (enabled: boolean) => {
@@ -776,7 +1011,12 @@ export const createStore = (model: Model) => {
     clientId: sync.clientId,
     actions,
     flush: sync.flush,
-    destroy: sync.destroy,
+    destroy: () => {
+      if (typeof awarenessLike.off === "function") {
+        awarenessLike.off("change", handleRoomSimAwareness);
+      }
+      sync.destroy();
+    },
   };
 };
 

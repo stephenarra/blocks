@@ -11,6 +11,7 @@ import "../styles/globals.css";
 import { AuthGuard } from "@/components/shared/AuthGuard";
 import { NextPage } from "next";
 import { Analytics } from "@vercel/analytics/react";
+import { OverlayHost } from "@ui-sdk/react/overlays";
 import HealthCheck from "@/components/shared/HealthCheck";
 
 export type NextApplicationPage<P = any, IP = P> = NextPage<P, IP> & {
@@ -52,6 +53,7 @@ const MyApp: AppType<{ session: Session | null }> = (props) => {
             <Component {...pageProps} />
           )}
         </main>
+        <OverlayHost />
         <Analytics />
         <HealthCheck />
       </SessionProvider>

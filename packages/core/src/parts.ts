@@ -45,9 +45,12 @@ export const DEFAULT_ROTATION: QuarterTurn = [0, 0, 0];
 
 export const SHAPED_PART_KINDS = [
   "cube",
+  "sphere",
+  "capsule",
   "wedge",
   "corner_wedge",
   "cylinder",
+  "chute",
   "arch",
   "dome",
   "plate",
@@ -55,6 +58,19 @@ export const SHAPED_PART_KINDS = [
 ] as const;
 
 export type ShapedPartKind = (typeof SHAPED_PART_KINDS)[number];
+
+export const INTERACTIVE_PART_KINDS = [
+  "bumper",
+  "patrol_bot",
+  "turret",
+  "pressure_plate",
+  "switch",
+  "lamp",
+  "launcher",
+  "spawner",
+] as const;
+
+export type InteractivePartKind = (typeof INTERACTIVE_PART_KINDS)[number];
 
 export const SHIP_PART_KINDS = [
   "cockpit",
@@ -116,6 +132,20 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     budgetCost: 1,
   },
   {
+    kind: "sphere",
+    label: "Ball",
+    category: "shape",
+    physics: { mass: 0.7, friction: 0.25, restitution: 0.65, collider: "sphere" },
+    budgetCost: 1,
+  },
+  {
+    kind: "capsule",
+    label: "Capsule",
+    category: "shape",
+    physics: { mass: 0.9, friction: 0.4, restitution: 0.25, collider: "cylinder" },
+    budgetCost: 1,
+  },
+  {
     kind: "wedge",
     label: "Slope",
     category: "shape",
@@ -134,6 +164,13 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Cylinder",
     category: "shape",
     physics: { ...DEFAULT_PHYSICS, mass: 0.8, collider: "cylinder" },
+    budgetCost: 1,
+  },
+  {
+    kind: "chute",
+    label: "Track",
+    category: "shape",
+    physics: { mass: 1.0, friction: 0.12, restitution: 0.15, collider: "box" },
     budgetCost: 1,
   },
   {
@@ -286,6 +323,72 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       defaultMaterial: "emissive",
       hint: "Heavy bumper — absorbs 5 asteroid hits",
     },
+    budgetCost: 2,
+  },
+  // ── Interactive & Autonomous Toybox / Engineering Parts ────────────────────
+  {
+    kind: "bumper",
+    label: "Bumper",
+    category: "functional",
+    physics: { mass: 2.0, friction: 0.1, restitution: 1.35, collider: "cylinder" },
+    defaultProps: { staticBody: true, bounceBoost: 14 },
+    budgetCost: 2,
+  },
+  {
+    kind: "patrol_bot",
+    label: "Patrol Bot",
+    category: "functional",
+    physics: { mass: 1.2, friction: 0.25, restitution: 0.3, collider: "cylinder" },
+    defaultProps: { speed: 5, turnInterval: 2.4 },
+    budgetCost: 3,
+  },
+  {
+    kind: "turret",
+    label: "Guard Turret",
+    category: "functional",
+    physics: { mass: 2.5, friction: 0.6, restitution: 0.2, collider: "cylinder" },
+    defaultProps: { staticBody: true, pulseRadius: 7, pulseForce: 11 },
+    budgetCost: 3,
+  },
+  // ── Signal & Circuit Parts (Wireable Outputs & Inputs) ─────────────────────
+  {
+    kind: "pressure_plate",
+    label: "Sensor Pad",
+    category: "functional",
+    physics: { mass: 1.0, friction: 0.3, restitution: 0.1, collider: "box" },
+    defaultProps: { staticBody: true, signalRole: "output", triggerRadius: 1.35 },
+    budgetCost: 2,
+  },
+  {
+    kind: "switch",
+    label: "Switch",
+    category: "functional",
+    physics: { mass: 1.0, friction: 0.5, restitution: 0.1, collider: "box" },
+    defaultProps: { staticBody: true, signalRole: "output" },
+    budgetCost: 1,
+  },
+  {
+    kind: "lamp",
+    label: "Signal Lamp",
+    category: "functional",
+    physics: { mass: 0.8, friction: 0.5, restitution: 0.1, collider: "sphere" },
+    defaultProps: { staticBody: true, signalRole: "input" },
+    budgetCost: 1,
+  },
+  {
+    kind: "launcher",
+    label: "Launcher",
+    category: "functional",
+    physics: { mass: 1.5, friction: 0.2, restitution: 0.4, collider: "box" },
+    defaultProps: { staticBody: true, signalRole: "input", launchForce: 15 },
+    budgetCost: 2,
+  },
+  {
+    kind: "spawner",
+    label: "Ball Dropper",
+    category: "functional",
+    physics: { mass: 1.5, friction: 0.5, restitution: 0.1, collider: "cylinder" },
+    defaultProps: { staticBody: true, signalRole: "input" },
     budgetCost: 2,
   },
 ];

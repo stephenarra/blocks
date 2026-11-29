@@ -22,6 +22,7 @@ export const BUCKET_MODE = "bucket" as const;
 export const EXTRUDE_MODE = "extrude" as const;
 export const SPHERE_MODE = "sphere" as const;
 export const STAMP_MODE = "stamp" as const;
+export const WIRE_MODE = "wire" as const;
 
 export const TOOL_MODES = [
   DRAW_MODE,
@@ -32,6 +33,7 @@ export const TOOL_MODES = [
   EXTRUDE_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  WIRE_MODE,
 ] as const;
 
 export const ToolModeSchema = z.enum(TOOL_MODES);
@@ -158,11 +160,33 @@ export const AssemblySchema = z.object({
 });
 export type Assembly = z.infer<typeof AssemblySchema>;
 
+export const WireSchema = z.object({
+  id: z.string(),
+  fromPartId: z.string(),
+  toPartId: z.string(),
+  color: z.string().optional(),
+});
+export type Wire = z.infer<typeof WireSchema>;
+
+export const StampWireSchema = z.object({
+  fromIndex: z.number().int().min(0),
+  toIndex: z.number().int().min(0),
+  color: z.string().optional(),
+});
+export type StampWire = z.infer<typeof StampWireSchema>;
+
+export const WORKSPACE_MODES = ["sculpt", "lab"] as const;
+export const WorkspaceModeSchema = z.enum(WORKSPACE_MODES);
+export type WorkspaceMode = z.infer<typeof WorkspaceModeSchema>;
+export const DEFAULT_WORKSPACE_MODE: WorkspaceMode = "lab";
+
 export const SceneStateSchema = z.object({
   version: z.literal(SCENE_SCHEMA_VERSION),
+  workspaceMode: WorkspaceModeSchema.optional(),
   bounds: WorldBoundsSchema,
   parts: z.record(z.string(), PartSchema),
   assemblies: z.record(z.string(), AssemblySchema),
+  wires: z.record(z.string(), WireSchema).optional(),
   layers: z.record(z.string(), LayerSchema),
   layerOrder: z.array(z.string()),
 });
@@ -193,14 +217,17 @@ export const createDefaultPart = (
 });
 
 export const createDefaultSceneState = (
-  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS,
+  workspaceMode: WorkspaceMode = DEFAULT_WORKSPACE_MODE
 ): SceneState => ({
   version: SCENE_SCHEMA_VERSION,
+  workspaceMode,
   bounds: bounds
     ? { min: [...bounds.min], max: [...bounds.max] }
     : null,
   parts: {},
   assemblies: {},
+  wires: {},
   layers: {
     [DEFAULT_LAYER_ID]: { name: DEFAULT_LAYER_NAME, visible: true },
   },
@@ -278,10 +305,22 @@ export const CommandSchema = z.discriminatedUnion("type", [
     type: z.literal("stamp_parts"),
     origin: PositionSchema,
     parts: z.array(StampPartSchema),
+    wires: z.array(StampWireSchema).optional(),
     color: z.string(),
     layer: z.string(),
     material: MaterialIdSchema.optional(),
     rotationY: z.number().int().min(0).max(3).optional(),
+  }),
+  z.object({
+    type: z.literal("add_wire"),
+    id: z.string().optional(),
+    fromPartId: z.string(),
+    toPartId: z.string(),
+    color: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("remove_wire"),
+    id: z.string(),
   }),
   z.object({
     type: z.literal("add_assembly"),
@@ -319,6 +358,14 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("set_world_bounds"),
     bounds: WorldBoundsSchema,
+  }),
+  z.object({
+    type: z.literal("set_workspace_mode"),
+    mode: WorkspaceModeSchema,
+  }),
+  z.object({
+    type: z.literal("restore_scene"),
+    state: SceneStateSchema,
   }),
   z.object({
     type: z.literal("reset_scene"),

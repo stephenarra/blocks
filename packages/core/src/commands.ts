@@ -49,6 +49,12 @@ export const getNextLayerId = (existing: string[], prefix = "layer"): string => 
   return id;
 };
 
+export const generateWireId = (): string => {
+  idCounter += 1;
+  const rand = Math.random().toString(16).slice(2, 10);
+  return `w_${rand}_${idCounter}`;
+};
+
 export interface ApplyCommandOptions {
   generateId?: () => string;
   spatialIndex?: SpatialIndex;
@@ -59,6 +65,8 @@ export interface CommandResult {
   createdPartIds: string[];
   removedPartIds: string[];
   updatedPartIds: string[];
+  createdWireIds?: string[];
+  removedWireIds?: string[];
   createdAssemblyId?: string;
   updatedAssemblyId?: string;
   removedAssemblyId?: string;
@@ -162,11 +170,25 @@ export const applyCommand = (
     }
 
     case "remove_parts": {
+      const removedSet = new Set<string>();
       for (const id of command.ids) {
         if (state.parts[id]) {
           delete state.parts[id];
           result.removedPartIds.push(id);
+          removedSet.add(id);
           result.changed = true;
+        }
+      }
+      if (removedSet.size > 0 && state.wires) {
+        for (const [wireId, wire] of Object.entries(state.wires)) {
+          if (
+            removedSet.has(wire.fromPartId) ||
+            removedSet.has(wire.toPartId)
+          ) {
+            delete state.wires[wireId];
+            result.removedWireIds = result.removedWireIds ?? [];
+            result.removedWireIds.push(wireId);
+          }
         }
       }
       return result;
@@ -415,6 +437,7 @@ export const applyCommand = (
 
       const index = options.spatialIndex ?? buildSpatialIndex(state.parts);
       const rotated = rotateStampParts(command.parts, command.rotationY ?? 0);
+      const createdByIndex: Array<string | null> = [];
 
       for (const part of rotated) {
         const pos: Position = [
@@ -431,12 +454,72 @@ export const applyCommand = (
           material: part.material ?? command.material,
           kind: part.kind,
           rotation: part.rotation,
+          scale: part.scale,
         });
+        createdByIndex.push(id);
         if (id) {
           result.createdPartIds.push(id);
           result.changed = true;
         }
       }
+
+      if (command.wires && command.wires.length > 0) {
+        state.wires = state.wires ?? {};
+        for (const w of command.wires) {
+          const fromId = createdByIndex[w.fromIndex];
+          const toId = createdByIndex[w.toIndex];
+          if (!fromId || !toId || fromId === toId) continue;
+          const wireId = generateWireId();
+          state.wires[wireId] = {
+            id: wireId,
+            fromPartId: fromId,
+            toPartId: toId,
+            ...(w.color ? { color: w.color } : {}),
+          };
+          result.createdWireIds = result.createdWireIds ?? [];
+          result.createdWireIds.push(wireId);
+          result.changed = true;
+        }
+      }
+      return result;
+    }
+
+    case "add_wire": {
+      if (
+        command.fromPartId === command.toPartId ||
+        !state.parts[command.fromPartId] ||
+        !state.parts[command.toPartId]
+      ) {
+        return result;
+      }
+      state.wires = state.wires ?? {};
+      // Prevent duplicate identical directional wires
+      const duplicate = Object.values(state.wires).find(
+        (w) =>
+          w.fromPartId === command.fromPartId && w.toPartId === command.toPartId
+      );
+      if (duplicate) {
+        return result;
+      }
+      const id = command.id ?? generateWireId();
+      state.wires[id] = {
+        id,
+        fromPartId: command.fromPartId,
+        toPartId: command.toPartId,
+        ...(command.color ? { color: command.color } : {}),
+      };
+      result.createdWireIds = [id];
+      result.changed = true;
+      return result;
+    }
+
+    case "remove_wire": {
+      if (!state.wires || !state.wires[command.id]) {
+        return result;
+      }
+      delete state.wires[command.id];
+      result.removedWireIds = [command.id];
+      result.changed = true;
       return result;
     }
 
@@ -552,12 +635,43 @@ export const applyCommand = (
       return result;
     }
 
+    case "set_workspace_mode": {
+      if (state.workspaceMode === command.mode) {
+        return result;
+      }
+      state.workspaceMode = command.mode;
+      result.changed = true;
+      return result;
+    }
+
+    case "restore_scene": {
+      const next = command.state;
+      state.version = next.version;
+      state.workspaceMode = next.workspaceMode ?? state.workspaceMode;
+      state.bounds = next.bounds
+        ? { min: [...next.bounds.min], max: [...next.bounds.max] }
+        : null;
+      state.parts = Object.fromEntries(
+        Object.entries(next.parts).map(([id, p]) => [id, createDefaultPart(p)])
+      );
+      state.assemblies = { ...next.assemblies };
+      state.wires = { ...(next.wires ?? {}) };
+      state.layers = Object.fromEntries(
+        Object.entries(next.layers).map(([id, l]) => [id, { ...l }])
+      );
+      state.layerOrder = [...next.layerOrder];
+      result.changed = true;
+      return result;
+    }
+
     case "reset_scene": {
-      const defaults = createDefaultSceneState(state.bounds);
+      const defaults = createDefaultSceneState(state.bounds, state.workspaceMode);
       state.version = defaults.version;
+      state.workspaceMode = defaults.workspaceMode;
       state.bounds = defaults.bounds;
       state.parts = defaults.parts;
       state.assemblies = defaults.assemblies;
+      state.wires = defaults.wires;
       state.layers = defaults.layers;
       state.layerOrder = defaults.layerOrder;
       result.changed = true;

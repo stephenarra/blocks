@@ -1,23 +1,19 @@
 import type React from "react";
-import { useRouter } from "next/router";
-import { useEffect } from "react";
-import { useSession, signIn } from "next-auth/react";
+import { useEffect, useRef } from "react";
+import { useSession } from "next-auth/react";
 import { Loader2 } from "lucide-react";
+import { signInApp } from "@/lib/auth-client";
 
 export function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { status, data: user } = useSession();
-
-  // const { user, initializing, setRedirect } = useAuth();
-  const router = useRouter();
+  const { status } = useSession();
+  const triggeredRef = useRef(false);
 
   useEffect(() => {
-    if (status === "unauthenticated") {
-      // remember the page that user tried to access
-      // setRedirect(router.route);
-      // router.push("/auth/signin");
-      signIn();
+    if (status === "unauthenticated" && !triggeredRef.current) {
+      triggeredRef.current = true;
+      void signInApp();
     }
-  }, [status, router]);
+  }, [status]);
 
   /* show loading indicator while the auth provider is still initializing */
   if (status === "loading") {

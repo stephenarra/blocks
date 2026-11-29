@@ -7,12 +7,16 @@ import {
   type Quaternion,
   type SceneState,
 } from "@blocks/core";
+import * as THREE from "three";
 import { getPartBehavior } from "./behaviors";
 import { partitionConnectedComponents } from "./components";
 import {
   EMPTY_PLAYER_INPUT,
+  type NearbyBodyHandle,
   type PartBehavior,
   type PlayerInputState,
+  type SimBodyPose,
+  type SimRuntimeSnapshot,
   type SimulatedBody,
   type SimulatedPart,
   type SimulationPartContext,
@@ -34,7 +38,28 @@ const loadRapier = async (): Promise<RapierModule> => {
   return rapierPromise;
 };
 
-const createColliderDesc = (
+const STATIC_ARENA_PART_KINDS = new Set([
+  "chute",
+  "bumper",
+  "turret",
+  "pressure_plate",
+  "switch",
+  "lamp",
+  "launcher",
+  "spawner",
+]);
+
+const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boolean => {
+  if (typeof part.props?.staticBody === "boolean") {
+    return part.props.staticBody;
+  }
+  return STATIC_ARENA_PART_KINDS.has(part.kind);
+};
+
+const tempEuler = new THREE.Euler();
+const tempQuat = new THREE.Quaternion();
+
+const createColliderDescs = (
   RAPIER: RapierModule,
   part: SimulatedPart,
   assemblyScale: number
@@ -44,8 +69,68 @@ const createColliderDesc = (
   const hx = 0.5 * assemblyScale * psx;
   const hy = 0.5 * assemblyScale * psy;
   const hz = 0.5 * assemblyScale * psz;
-  let desc;
 
+  let rot: { x: number; y: number; z: number; w: number } | null = null;
+  if (part.rotation) {
+    tempEuler.set(
+      part.rotation[0] * (Math.PI / 2),
+      part.rotation[1] * (Math.PI / 2),
+      part.rotation[2] * (Math.PI / 2),
+      "XYZ"
+    );
+    tempQuat.setFromEuler(tempEuler);
+    rot = { x: tempQuat.x, y: tempQuat.y, z: tempQuat.z, w: tempQuat.w };
+  }
+
+  const volumeScale = psx * psy * psz;
+  const configuredMass =
+    typeof part.props?.mass === "number" && part.props.mass > 0
+      ? part.props.mass
+      : def.physics.mass;
+  const configuredRestitution =
+    typeof part.props?.restitution === "number"
+      ? part.props.restitution
+      : def.physics.restitution;
+  const baseMass = Math.max(0.05, configuredMass * volumeScale);
+
+  // U-shaped marble track chute: floor + 2 side rails so balls roll inside cleanly
+  if (part.kind === "chute") {
+    const floor = RAPIER.ColliderDesc.cuboid(hx, hy * 0.24, hz)
+      .setTranslation(
+        part.localPosition[0] * assemblyScale,
+        part.localPosition[1] * assemblyScale - 0.38 * assemblyScale * psy,
+        part.localPosition[2] * assemblyScale
+      )
+      .setFriction(def.physics.friction)
+      .setRestitution(def.physics.restitution);
+    const railThickness = Math.max(0.08, hz * 0.16);
+    const railOffsetZ = hz - railThickness;
+    const leftRail = RAPIER.ColliderDesc.cuboid(hx, hy * 0.38, railThickness)
+      .setTranslation(
+        part.localPosition[0] * assemblyScale,
+        part.localPosition[1] * assemblyScale - 0.12 * assemblyScale * psy,
+        part.localPosition[2] * assemblyScale - railOffsetZ
+      )
+      .setFriction(def.physics.friction)
+      .setRestitution(def.physics.restitution);
+    const rightRail = RAPIER.ColliderDesc.cuboid(hx, hy * 0.38, railThickness)
+      .setTranslation(
+        part.localPosition[0] * assemblyScale,
+        part.localPosition[1] * assemblyScale - 0.12 * assemblyScale * psy,
+        part.localPosition[2] * assemblyScale + railOffsetZ
+      )
+      .setFriction(def.physics.friction)
+      .setRestitution(def.physics.restitution);
+
+    if (rot) {
+      floor.setRotation(rot);
+      leftRail.setRotation(rot);
+      rightRail.setRotation(rot);
+    }
+    return [floor, leftRail, rightRail];
+  }
+
+  let desc;
   if (def.physics.collider === "sphere") {
     desc = RAPIER.ColliderDesc.ball(Math.max(hx, hy, hz));
   } else if (def.physics.collider === "cylinder") {
@@ -61,11 +146,13 @@ const createColliderDesc = (
     part.localPosition[1] * assemblyScale + offsetY,
     part.localPosition[2] * assemblyScale
   );
-  const volumeScale = psx * psy * psz;
-  desc.setMass(Math.max(0.05, def.physics.mass * volumeScale));
+  if (rot) {
+    desc.setRotation(rot);
+  }
+  desc.setMass(baseMass);
   desc.setFriction(def.physics.friction);
-  desc.setRestitution(def.physics.restitution);
-  return desc;
+  desc.setRestitution(configuredRestitution);
+  return [desc];
 };
 
 interface InternalBodyEntry {
@@ -103,6 +190,35 @@ export const createSimulationRuntime = async (
   world.createCollider(floorCollider);
 
   const entries = new Map<string, InternalBodyEntry>();
+  /** Tracks which rigid body owns each blueprint part ID for live hot-syncing */
+  const partToBodyId = new Map<string, string>();
+  const emittedSignals = new Set<string>();
+  const incomingSignals = new Set<string>();
+  const toggledParts = new Set<string>();
+  let wires = Object.values(sceneState.wires ?? {});
+  let liveSpawnSeq = 0;
+  let bodiesVersion = 1;
+
+  const spawnLiveBody = (
+    kind: "sphere" | "patrol_bot",
+    position: Position,
+    color = kind === "sphere" ? "#F97316" : "#22C55E"
+  ) => {
+    liveSpawnSeq += 1;
+    const id = `live_${kind}_${liveSpawnSeq}`;
+    const part: SimulatedPart = {
+      id: `${id}_part`,
+      position: [...position],
+      localPosition: [0, 0, 0],
+      color,
+      layer: "layer_1",
+      kind,
+      material: "glossy",
+      rotation: [0, 0, 0],
+    };
+    spawnBody(id, id, "dynamic", position, [0, 0, 0, 1], 1, [part]);
+    bodiesVersion += 1;
+  };
 
   const spawnBody = (
     id: string,
@@ -133,6 +249,14 @@ export const createSimulationRuntime = async (
 
     const rigidBody = world.createRigidBody(rbDesc);
 
+    // Keep autonomous patrol bots upright so they glide cleanly across the arena
+    if (
+      physicsMode === "dynamic" &&
+      parts.some((p) => p.kind === "patrol_bot")
+    ) {
+      rigidBody.setEnabledRotations(false, true, false, true);
+    }
+
     const body: SimulatedBody = {
       id,
       name,
@@ -146,8 +270,10 @@ export const createSimulationRuntime = async (
     const behaviors: InternalBodyEntry["behaviors"] = [];
 
     for (const part of parts) {
-      const colDesc = createColliderDesc(RAPIER, part, scale);
-      world.createCollider(colDesc, rigidBody);
+      const colDescs = createColliderDescs(RAPIER, part, scale);
+      for (const colDesc of colDescs) {
+        world.createCollider(colDesc, rigidBody);
+      }
 
       const behavior = getPartBehavior(part.kind);
       const ctx: SimulationPartContext = {
@@ -186,6 +312,49 @@ export const createSimulationRuntime = async (
           const r = rigidBody.rotation();
           return [r.x, r.y, r.z, r.w];
         },
+        getLinvel: () => {
+          const v = rigidBody.linvel();
+          return [v.x, v.y, v.z];
+        },
+        setLinvel: (vel) => {
+          rigidBody.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
+        },
+        queryNearbyBodies: (radius): NearbyBodyHandle[] => {
+          const origin = rigidBody.translation();
+          const rSq = radius * radius;
+          const results: NearbyBodyHandle[] = [];
+          for (const [otherId, other] of entries.entries()) {
+            if (otherId === id) continue;
+            const ot = other.rigidBody.translation();
+            const dx = ot.x - origin.x;
+            const dy = ot.y - origin.y;
+            const dz = ot.z - origin.z;
+            if (dx * dx + dy * dy + dz * dz <= rSq) {
+              results.push({
+                id: otherId,
+                position: [ot.x, ot.y, ot.z],
+                physicsMode: other.body.physicsMode,
+                applyImpulse: (imp) => {
+                  other.rigidBody.applyImpulse(
+                    { x: imp[0], y: imp[1], z: imp[2] },
+                    true
+                  );
+                },
+              });
+            }
+          }
+          return results;
+        },
+        emitSignal: (active) => {
+          if (active) {
+            emittedSignals.add(part.id);
+          } else {
+            emittedSignals.delete(part.id);
+          }
+        },
+        isSignaled: () => incomingSignals.has(part.id),
+        isToggled: () => toggledParts.has(part.id),
+        spawnLiveBody,
       };
 
       behavior.onAttach?.(ctx);
@@ -195,16 +364,21 @@ export const createSimulationRuntime = async (
     }
 
     entries.set(id, { body, rigidBody, behaviors });
+    for (const part of parts) {
+      partToBodyId.set(part.id, id);
+    }
   };
 
-  // 1. Spawn connected components from visible grid parts as dynamic rigid bodies
+  // 1. Spawn connected components from visible grid parts
+  //    Arena/track components (chute, bumper, turret, or staticBody prop) stay fixed so balls & bots can interact with them.
   const visibleParts = getVisibleParts(sceneState);
   const gridGroups = partitionConnectedComponents(visibleParts);
   for (const group of gridGroups) {
+    const isStaticArenaGroup = group.parts.some((p) => isPartStatic(p));
     spawnBody(
       group.id,
       group.id,
-      "dynamic",
+      isStaticArenaGroup ? "static" : "dynamic",
       group.centroid,
       [0, 0, 0, 1],
       1,
@@ -239,10 +413,28 @@ export const createSimulationRuntime = async (
       return Array.from(entries.values()).map((e) => e.body);
     },
 
+    get activeSignals() {
+      const combined = new Set<string>(emittedSignals);
+      for (const id of incomingSignals) combined.add(id);
+      return combined;
+    },
+
+    get bodiesVersion() {
+      return bodiesVersion;
+    },
+
     step: (dt: number, input: PlayerInputState = EMPTY_PLAYER_INPUT) => {
       if (disposed) return;
       const clampedDt = Math.min(0.05, Math.max(0.001, dt));
       world.timestep = clampedDt;
+
+      // Propagate signals along all wires before behaviors tick
+      incomingSignals.clear();
+      for (const wire of wires) {
+        if (emittedSignals.has(wire.fromPartId)) {
+          incomingSignals.add(wire.toPartId);
+        }
+      }
 
       for (const entry of entries.values()) {
         for (const { behavior, ctx } of entry.behaviors) {
@@ -263,6 +455,367 @@ export const createSimulationRuntime = async (
         entry.body.quaternion[2] = r.z;
         entry.body.quaternion[3] = r.w;
       }
+    },
+
+    toggleBodySwitches: (bodyId: string): boolean => {
+      if (disposed) return false;
+      const entry = entries.get(bodyId);
+      if (!entry) return false;
+      let toggledAny = false;
+      for (const part of entry.body.parts) {
+        if (part.kind === "switch") {
+          if (toggledParts.has(part.id)) {
+            toggledParts.delete(part.id);
+          } else {
+            toggledParts.add(part.id);
+          }
+          toggledAny = true;
+        }
+      }
+      return toggledAny;
+    },
+
+    activateBodyControl: (bodyId: string): boolean => {
+      if (disposed) return false;
+      const entry = entries.get(bodyId);
+      if (!entry) return false;
+      let activated = false;
+      const t = entry.rigidBody.translation();
+
+      for (const part of entry.body.parts) {
+        if (part.kind === "switch") {
+          if (toggledParts.has(part.id)) {
+            toggledParts.delete(part.id);
+          } else {
+            toggledParts.add(part.id);
+          }
+          activated = true;
+        } else if (part.kind === "spawner") {
+          const spawnKind =
+            part.props?.spawnKind === "patrol_bot" ? "patrol_bot" : "sphere";
+          const color =
+            typeof part.props?.spawnColor === "string"
+              ? part.props.spawnColor
+              : "#F97316";
+          spawnLiveBody(
+            spawnKind,
+            [
+              t.x + part.localPosition[0],
+              t.y + part.localPosition[1] + 1.2,
+              t.z + part.localPosition[2],
+            ],
+            color
+          );
+          activated = true;
+        } else if (part.kind === "launcher") {
+          const launchForce =
+            typeof part.props?.launchForce === "number"
+              ? part.props.launchForce
+              : 15;
+          const cx = t.x + part.localPosition[0];
+          const cy = t.y + part.localPosition[1];
+          const cz = t.z + part.localPosition[2];
+          for (const other of entries.values()) {
+            if (other.body.id === bodyId || other.body.physicsMode !== "dynamic") {
+              continue;
+            }
+            const ot = other.rigidBody.translation();
+            const dx = ot.x - cx;
+            const dy = ot.y - cy;
+            const dz = ot.z - cz;
+            if (dx * dx + dy * dy + dz * dz <= 3.24) {
+              const mass = Math.max(1, other.rigidBody.mass());
+              other.rigidBody.applyImpulse(
+                { x: 0, y: launchForce * mass, z: 0 },
+                true
+              );
+            }
+          }
+          activated = true;
+        }
+      }
+      return activated;
+    },
+
+    spawnLiveBody: (kind, position, color) => {
+      if (disposed) return;
+      spawnLiveBody(kind, position, color);
+    },
+
+    syncBlueprint: (nextState: SceneState) => {
+      if (disposed) return;
+
+      // 1. Always hot-swap wires so newly wired circuits fire on the very next frame
+      wires = Object.values(nextState.wires ?? {});
+
+      const nextVisible = getVisibleParts(nextState);
+      const nextById = new Map(nextVisible.map((p) => [p.id, p]));
+      let mutated = false;
+
+      // 2. Remove deleted blueprint parts from the live world
+      for (const [partId, bodyId] of Array.from(partToBodyId.entries())) {
+        if (bodyId.startsWith("live_")) continue;
+        if (nextById.has(partId)) continue;
+
+        partToBodyId.delete(partId);
+        emittedSignals.delete(partId);
+        incomingSignals.delete(partId);
+        toggledParts.delete(partId);
+
+        const entry = entries.get(bodyId);
+        if (!entry) continue;
+
+        const remaining = entry.body.parts.filter((p) => p.id !== partId);
+        if (remaining.length === 0) {
+          world.removeRigidBody(entry.rigidBody);
+          entries.delete(bodyId);
+          mutated = true;
+        } else {
+          // Rebuild this body cleanly at its current pose without the deleted part
+          const t = entry.rigidBody.translation();
+          const r = entry.rigidBody.rotation();
+          const mode = entry.body.physicsMode;
+          const name = entry.body.name;
+          const scale = entry.body.scale;
+          world.removeRigidBody(entry.rigidBody);
+          entries.delete(bodyId);
+          spawnBody(
+            bodyId,
+            name,
+            mode,
+            [t.x, t.y, t.z],
+            [r.x, r.y, r.z, r.w],
+            scale,
+            remaining
+          );
+          mutated = true;
+        }
+      }
+
+      // 3. Hot-inject newly added parts & update visual/static edits on existing parts
+      for (const part of nextVisible) {
+        const existingBodyId = partToBodyId.get(part.id);
+        if (!existingBodyId) {
+          const isStatic = isPartStatic(part);
+          const newBodyId = `bp_${part.id}`;
+          const simPart: SimulatedPart = {
+            ...part,
+            localPosition: [0, 0, 0],
+          };
+          spawnBody(
+            newBodyId,
+            newBodyId,
+            isStatic ? "static" : "dynamic",
+            [part.position[0], part.position[1], part.position[2]],
+            [0, 0, 0, 1],
+            1,
+            [simPart]
+          );
+          mutated = true;
+          continue;
+        }
+
+        const entry = entries.get(existingBodyId);
+        if (!entry) continue;
+        const simPart = entry.body.parts.find((p) => p.id === part.id);
+        if (!simPart) continue;
+
+        const nextPropsJson = JSON.stringify(part.props ?? {});
+        const prevPropsJson = JSON.stringify(simPart.props ?? {});
+        const propsChanged = nextPropsJson !== prevPropsJson;
+        const desiredMode: PhysicsMode = entry.body.parts.some((p) =>
+          p.id === part.id ? isPartStatic(part) : isPartStatic(p)
+        )
+          ? "static"
+          : "dynamic";
+        const modeOrColliderChanged =
+          desiredMode !== entry.body.physicsMode ||
+          (propsChanged &&
+            (part.props?.mass !== simPart.props?.mass ||
+              part.props?.restitution !== simPart.props?.restitution));
+
+        if (propsChanged) {
+          simPart.props = part.props ? { ...part.props } : undefined;
+        }
+
+        if (modeOrColliderChanged) {
+          const t = entry.rigidBody.translation();
+          const r = entry.rigidBody.rotation();
+          const name = entry.body.name;
+          const scale = entry.body.scale;
+          const partsCopy = entry.body.parts.map((p) =>
+            p.id === part.id
+              ? {
+                  ...p,
+                  color: part.color,
+                  material: part.material,
+                  kind: part.kind,
+                  props: part.props ? { ...part.props } : undefined,
+                }
+              : p
+          );
+          world.removeRigidBody(entry.rigidBody);
+          entries.delete(existingBodyId);
+          spawnBody(
+            existingBodyId,
+            name,
+            desiredMode,
+            [t.x, t.y, t.z],
+            [r.x, r.y, r.z, r.w],
+            scale,
+            partsCopy
+          );
+          mutated = true;
+          continue;
+        }
+
+        if (
+          simPart.color !== part.color ||
+          simPart.material !== part.material ||
+          simPart.kind !== part.kind
+        ) {
+          simPart.color = part.color;
+          simPart.material = part.material;
+          simPart.kind = part.kind;
+          mutated = true;
+        }
+
+        // If a single-part body (static or dynamic) was nudged, move it live in Rapier
+        if (
+          entry.body.parts.length === 1 &&
+          (simPart.position[0] !== part.position[0] ||
+            simPart.position[1] !== part.position[1] ||
+            simPart.position[2] !== part.position[2])
+        ) {
+          simPart.position = [
+            part.position[0],
+            part.position[1],
+            part.position[2],
+          ];
+          entry.rigidBody.setTranslation(
+            {
+              x: part.position[0],
+              y: part.position[1],
+              z: part.position[2],
+            },
+            true
+          );
+          if (entry.body.physicsMode === "dynamic") {
+            entry.rigidBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
+            entry.rigidBody.setAngvel({ x: 0, y: 0, z: 0 }, true);
+          }
+          entry.body.position = [
+            part.position[0],
+            part.position[1],
+            part.position[2],
+          ];
+          mutated = true;
+        }
+      }
+
+      if (mutated) {
+        bodiesVersion += 1;
+      }
+    },
+
+    exportSnapshot: (): SimRuntimeSnapshot => {
+      const bodies: Record<string, SimBodyPose> = {};
+      const round3 = (n: number) => Math.round(n * 1000) / 1000;
+      for (const entry of entries.values()) {
+        // Only need to broadcast dynamic bodies (static bodies come from Yjs)
+        if (entry.body.physicsMode !== "dynamic") continue;
+        bodies[entry.body.id] = {
+          p: [
+            round3(entry.body.position[0]),
+            round3(entry.body.position[1]),
+            round3(entry.body.position[2]),
+          ],
+          q: [
+            round3(entry.body.quaternion[0]),
+            round3(entry.body.quaternion[1]),
+            round3(entry.body.quaternion[2]),
+            round3(entry.body.quaternion[3]),
+          ],
+        };
+      }
+      const signals: string[] = [];
+      for (const id of emittedSignals) signals.push(id);
+      for (const id of incomingSignals) {
+        if (!emittedSignals.has(id)) signals.push(id);
+      }
+      return { bodies, signals };
+    },
+
+    applyRemoteSnapshot: (snapshot: SimRuntimeSnapshot) => {
+      if (disposed) return;
+      for (const [bodyId, pose] of Object.entries(snapshot.bodies)) {
+        const entry = entries.get(bodyId);
+        if (!entry) continue;
+        entry.body.position = [pose.p[0], pose.p[1], pose.p[2]];
+        entry.body.quaternion = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
+        entry.rigidBody.setTranslation(
+          { x: pose.p[0], y: pose.p[1], z: pose.p[2] },
+          false
+        );
+        entry.rigidBody.setRotation(
+          { x: pose.q[0], y: pose.q[1], z: pose.q[2], w: pose.q[3] },
+          false
+        );
+      }
+      emittedSignals.clear();
+      incomingSignals.clear();
+      for (const id of snapshot.signals) {
+        emittedSignals.add(id);
+        incomingSignals.add(id);
+      }
+    },
+
+    captureLiveSceneState: (baseState: SceneState): SceneState => {
+      const snap = (n: number) => Math.round(n * 4) / 4;
+      const nextParts: SceneState["parts"] = {};
+      for (const [partId, part] of Object.entries(baseState.parts)) {
+        const bodyId = partToBodyId.get(partId);
+        const entry = bodyId ? entries.get(bodyId) : undefined;
+        if (entry && entry.body.physicsMode === "dynamic") {
+          const simPart = entry.body.parts.find((p) => p.id === partId);
+          const lx = simPart ? simPart.localPosition[0] : 0;
+          const ly = simPart ? simPart.localPosition[1] : 0;
+          const lz = simPart ? simPart.localPosition[2] : 0;
+          const t = entry.rigidBody.translation();
+          nextParts[partId] = {
+            ...part,
+            position: [
+              snap(t.x + lx),
+              Math.max(0, snap(t.y + ly)),
+              snap(t.z + lz),
+            ],
+            rotation: [...part.rotation],
+            ...(part.scale ? { scale: [...part.scale] } : {}),
+            ...(part.props ? { props: { ...part.props } } : {}),
+          };
+        } else {
+          nextParts[partId] = {
+            ...part,
+            position: [...part.position],
+            rotation: [...part.rotation],
+            ...(part.scale ? { scale: [...part.scale] } : {}),
+            ...(part.props ? { props: { ...part.props } } : {}),
+          };
+        }
+      }
+      return {
+        ...baseState,
+        bounds: baseState.bounds
+          ? { min: [...baseState.bounds.min], max: [...baseState.bounds.max] }
+          : null,
+        parts: nextParts,
+        wires: { ...(baseState.wires ?? {}) },
+        assemblies: { ...baseState.assemblies },
+        layers: Object.fromEntries(
+          Object.entries(baseState.layers).map(([id, l]) => [id, { ...l }])
+        ),
+        layerOrder: [...baseState.layerOrder],
+      };
     },
 
     pokeBody: (bodyId: string, impulse: Position = [0, 8, 0]) => {

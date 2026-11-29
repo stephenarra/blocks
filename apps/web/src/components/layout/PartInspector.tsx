@@ -1,0 +1,384 @@
+"use client";
+
+import {
+  ArrowDown,
+  ArrowUp,
+  Cable,
+  Lock,
+  LockOpen,
+  RotateCw,
+  X,
+} from "lucide-react";
+import { DEFAULT_WORKSPACE_MODE, getPartDefinition } from "@blocks/core";
+import { Button } from "@ui-sdk/react/button";
+import { cn } from "@/lib/utils";
+import {
+  useActions,
+  useLocalState,
+  useSharedState,
+} from "@/stores/editor/useStore";
+
+const STATIC_BY_DEFAULT_KINDS = new Set([
+  "chute",
+  "bumper",
+  "turret",
+  "pressure_plate",
+  "switch",
+  "lamp",
+  "launcher",
+  "spawner",
+]);
+
+interface SliderRowProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  unit?: string;
+  onChange: (value: number) => void;
+}
+
+const SliderRow = ({
+  label,
+  value,
+  min,
+  max,
+  step,
+  unit = "",
+  onChange,
+}: SliderRowProps) => (
+  <label className="flex flex-col gap-1">
+    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+      <span>{label}</span>
+      <span className="tabular-nums font-bold text-slate-900">
+        {Number(value.toFixed(2))}
+        {unit}
+      </span>
+    </div>
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      onChange={(e) => onChange(Number(e.target.value))}
+      className="h-1.5 w-full cursor-pointer accent-blue-600"
+    />
+  </label>
+);
+
+/**
+ * Floating Per-Object Inspector Card.
+ * Lets users tune physics & behavior settings (weight, bounce, thrust, fire rate, patrol speed),
+ * lift objects into mid-air without scaffolding, pin/unpin them, and start wiring in 1 click.
+ */
+export const PartInspector = () => {
+  const { selected } = useLocalState();
+  const { parts, workspaceMode: rawWorkspaceMode } = useSharedState();
+  const workspaceMode = rawWorkspaceMode ?? DEFAULT_WORKSPACE_MODE;
+  const isSculpt = workspaceMode === "sculpt";
+  const {
+    updateSelectedProps,
+    nudgeSelected,
+    rotatePart,
+    startWireFromSelected,
+    selectCubes,
+  } = useActions();
+
+  if (selected.length === 0) return null;
+  const firstId = selected[0];
+  const part = firstId ? parts[firstId] : undefined;
+  if (!part) return null;
+
+  const def = getPartDefinition(part.kind);
+  const props = part.props ?? {};
+
+  const isPinned =
+    typeof props.staticBody === "boolean"
+      ? props.staticBody
+      : STATIC_BY_DEFAULT_KINDS.has(part.kind);
+
+  const mass =
+    typeof props.mass === "number" ? props.mass : def.physics.mass;
+  const restitution =
+    typeof props.restitution === "number"
+      ? props.restitution
+      : def.physics.restitution;
+
+  const thrustForce =
+    typeof props.thrustForce === "number" ? props.thrustForce : 22;
+  const thrusterNeedsSignal = props.needsSignal !== false;
+
+  const turretFireRate =
+    typeof props.fireRate === "number" ? props.fireRate : 0.9;
+  const turretRadius =
+    typeof props.pulseRadius === "number" ? props.pulseRadius : 7;
+  const turretForce =
+    typeof props.pulseForce === "number" ? props.pulseForce : 11;
+  const turretNeedsSignal = props.needsSignal === true;
+
+  const patrolSpeed = typeof props.speed === "number" ? props.speed : 4.5;
+  const patrolTurn =
+    typeof props.turnInterval === "number" ? props.turnInterval : 2.4;
+
+  const bounceBoost =
+    typeof props.bounceBoost === "number" ? props.bounceBoost : 12;
+  const launchForce =
+    typeof props.launchForce === "number" ? props.launchForce : 15;
+  const triggerRadius =
+    typeof props.triggerRadius === "number" ? props.triggerRadius : 1.4;
+
+  return (
+    <aside
+      data-testid="part-inspector"
+      aria-label="Object Inspector"
+      className="pointer-events-auto absolute right-3 top-16 z-20 flex w-[256px] flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white/95 p-3.5 shadow-xl backdrop-blur-xl"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className="h-3 w-3 shrink-0 rounded-full ring-1 ring-black/15"
+            style={{ backgroundColor: part.color }}
+          />
+          <div className="min-w-0">
+            <div className="truncate text-xs font-bold text-slate-900">
+              {def.label}
+              {selected.length > 1 ? ` (+${selected.length - 1})` : ""}
+            </div>
+            <div className="text-[10px] font-medium text-slate-500">
+              Y: {part.position[1]}
+              {!isSculpt && ` · ${isPinned ? "Pinned (Static)" : "Dynamic"}`}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label="Close inspector"
+          onClick={() => selectCubes([])}
+          className="flex h-6 w-6 items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+        >
+          <X className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+
+      {/* Placement & Quick Actions (No Scaffolding Needed) */}
+      <div className="grid grid-cols-2 gap-1.5">
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-2 py-1">
+          <span className="text-[11px] font-semibold text-slate-600">Height</span>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              aria-label="Lower object"
+              onClick={() => nudgeSelected([0, -1, 0])}
+              className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-700 hover:bg-white"
+            >
+              <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Lift object"
+              onClick={() => nudgeSelected([0, 1, 0])}
+              className="flex h-6 w-6 items-center justify-center rounded-lg text-slate-700 hover:bg-white"
+            >
+              <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {!isSculpt && (
+          <>
+            <Button
+              onClick={() => updateSelectedProps({ staticBody: !isPinned })}
+              className={cn(
+                "flex h-8 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-semibold",
+                isPinned
+                  ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+              )}
+            >
+              {isPinned ? (
+                <Lock className="h-3 w-3" aria-hidden="true" />
+              ) : (
+                <LockOpen className="h-3 w-3" aria-hidden="true" />
+              )}
+              <span>{isPinned ? "Pinned" : "Free"}</span>
+            </Button>
+
+            <Button
+              onClick={startWireFromSelected}
+              className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-200 bg-cyan-50 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100"
+            >
+              <Cable className="h-3 w-3" aria-hidden="true" />
+              <span>Wire →</span>
+            </Button>
+          </>
+        )}
+
+        <Button
+          onClick={() => rotatePart("y", 1)}
+          className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
+        >
+          <RotateCw className="h-3 w-3" aria-hidden="true" />
+          <span>Rotate</span>
+        </Button>
+      </div>
+
+      {/* Tailored Physics & Behavior Sliders (Lab & Arena only) */}
+      {!isSculpt && (
+      <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-2.5">
+        {part.kind === "thruster" && (
+          <>
+            <SliderRow
+              label="Thrust Power"
+              value={thrustForce}
+              min={6}
+              max={50}
+              step={2}
+              onChange={(v) => updateSelectedProps({ thrustForce: v })}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                updateSelectedProps({ needsSignal: !thrusterNeedsSignal })
+              }
+              className={cn(
+                "flex h-8 items-center justify-between rounded-xl border px-2.5 text-[11px] font-semibold transition-colors",
+                thrusterNeedsSignal
+                  ? "border-cyan-200 bg-cyan-50 text-cyan-800"
+                  : "border-orange-200 bg-orange-50 text-orange-800"
+              )}
+            >
+              <span>Power Mode</span>
+              <span>{thrusterNeedsSignal ? "Switch / Wire" : "Always On"}</span>
+            </button>
+          </>
+        )}
+
+        {part.kind === "turret" && (
+          <>
+            <SliderRow
+              label="Fire Rate"
+              value={turretFireRate}
+              min={0.3}
+              max={4}
+              step={0.1}
+              unit="/s"
+              onChange={(v) => updateSelectedProps({ fireRate: v })}
+            />
+            <SliderRow
+              label="Range"
+              value={turretRadius}
+              min={3}
+              max={16}
+              step={1}
+              onChange={(v) => updateSelectedProps({ pulseRadius: v })}
+            />
+            <SliderRow
+              label="Knockback"
+              value={turretForce}
+              min={4}
+              max={25}
+              step={1}
+              onChange={(v) => updateSelectedProps({ pulseForce: v })}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                updateSelectedProps({ needsSignal: !turretNeedsSignal })
+              }
+              className={cn(
+                "flex h-8 items-center justify-between rounded-xl border px-2.5 text-[11px] font-semibold transition-colors",
+                turretNeedsSignal
+                  ? "border-cyan-200 bg-cyan-50 text-cyan-800"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800"
+              )}
+            >
+              <span>Activation</span>
+              <span>{turretNeedsSignal ? "Switch / Wire" : "Auto-Guard"}</span>
+            </button>
+          </>
+        )}
+
+        {part.kind === "patrol_bot" && (
+          <>
+            <SliderRow
+              label="Patrol Speed"
+              value={patrolSpeed}
+              min={1}
+              max={12}
+              step={0.5}
+              onChange={(v) => updateSelectedProps({ speed: v })}
+            />
+            <SliderRow
+              label="Turn Cadence"
+              value={patrolTurn}
+              min={0.6}
+              max={6}
+              step={0.2}
+              unit="s"
+              onChange={(v) => updateSelectedProps({ turnInterval: v })}
+            />
+          </>
+        )}
+
+        {part.kind === "bumper" && (
+          <SliderRow
+            label="Bounce Boost"
+            value={bounceBoost}
+            min={4}
+            max={28}
+            step={1}
+            onChange={(v) => updateSelectedProps({ bounceBoost: v })}
+          />
+        )}
+
+        {part.kind === "launcher" && (
+          <SliderRow
+            label="Launch Force"
+            value={launchForce}
+            min={6}
+            max={30}
+            step={1}
+            onChange={(v) => updateSelectedProps({ launchForce: v })}
+          />
+        )}
+
+        {part.kind === "pressure_plate" && (
+          <SliderRow
+            label="Sense Radius"
+            value={triggerRadius}
+            min={0.8}
+            max={4}
+            step={0.2}
+            onChange={(v) => updateSelectedProps({ triggerRadius: v })}
+          />
+        )}
+
+        {/* Universal Physics Tuning for dynamic parts (especially Balls, Capsules, Blocks) */}
+        {!isPinned && (
+          <>
+            <SliderRow
+              label="Weight (Mass)"
+              value={mass}
+              min={0.2}
+              max={5}
+              step={0.1}
+              onChange={(v) => updateSelectedProps({ mass: v })}
+            />
+            <SliderRow
+              label="Bounciness"
+              value={restitution}
+              min={0}
+              max={1.4}
+              step={0.05}
+              onChange={(v) => updateSelectedProps({ restitution: v })}
+            />
+          </>
+        )}
+      </div>
+      )}
+    </aside>
+  );
+};

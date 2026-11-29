@@ -14,7 +14,7 @@ import {
   type ToolMode,
 } from "@blocks/core";
 
-export type EditorUiMode = "party" | "toybox" | "studio";
+export type EditorUiMode = "toybox" | "studio";
 export type CameraViewPreset = "iso" | "front" | "side" | "top";
 export type EnvironmentId = "studio" | "toybox" | "night";
 export type BuildDragStyle = "sculpt" | "brush" | "box";
@@ -25,6 +25,16 @@ export interface CameraAction {
   view?: CameraViewPreset;
   deltaYaw?: number;
   target?: Position;
+}
+
+export interface LiveDropRequest {
+  seq: number;
+  kind: "sphere" | "patrol_bot";
+}
+
+export interface PokePartRequest {
+  seq: number;
+  partId: string;
 }
 
 export interface LocalState {
@@ -42,6 +52,9 @@ export interface LocalState {
   showExperimentalTools: boolean;
   showPerfHud: boolean;
   activeStampId: string;
+  wireSourcePartId: string | null;
+  liveDropRequest: LiveDropRequest | null;
+  pokePartRequest: PokePartRequest | null;
   soundEnabled: boolean;
   symmetry: SymmetryAxes;
   position: Position | null;
@@ -50,6 +63,8 @@ export interface LocalState {
   mode: ToolMode;
   uiMode: EditorUiMode;
   playMode: boolean;
+  physicsResetSeq: number;
+  isPhysicsHost: boolean;
   turntableMode: boolean;
   environment: EnvironmentId;
   cameraAction: CameraAction | null;
@@ -81,6 +96,9 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   showExperimentalTools: false,
   showPerfHud: false,
   activeStampId: DEFAULT_STAMP_ID,
+  wireSourcePartId: null,
+  liveDropRequest: null,
+  pokePartRequest: null,
   soundEnabled: true,
   symmetry: { x: false, y: false, z: false, radial4: false },
   position: null,
@@ -89,6 +107,8 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   mode: DRAW_MODE,
   uiMode: "studio",
   playMode: false,
+  physicsResetSeq: 0,
+  isPhysicsHost: true,
   turntableMode: true,
   environment: "studio",
   cameraAction: null,

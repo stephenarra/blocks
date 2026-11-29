@@ -16,6 +16,8 @@
     "test:e2e": "turbo run test:e2e",
     "test:smoke": "npm --workspace=web run test:e2e -- playwright/sync-save.spec.ts",
     "doctor": "node scripts/doctor.mjs",
+    "db:up": "docker compose up -d --wait && npm run db:migrate",
+    "db:migrate": "turbo run db:migrate:deploy",
     "test": "npm run test:unit",
     "check": "turbo run typecheck lint test:unit",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""

@@ -106,7 +106,10 @@ export const useActions = () => {
   return actions;
 };
 
-export const useUndoStack = () => {
+export const useUndoStack = (): {
+  undoStack: unknown[];
+  redoStack: unknown[];
+} => {
   const { undoManager } = useStore();
   const [stacks, setStacks] = useState<{
     undoStack: typeof undoManager.undoStack;

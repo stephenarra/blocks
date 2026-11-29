@@ -1,0 +1,166 @@
+import { useMemo, useRef } from "react";
+import { useFrame, type ThreeEvent } from "@react-three/fiber";
+import * as THREE from "three";
+import { WIRE_MODE, type Position, type Wire } from "@blocks/core";
+import {
+  useActions,
+  useLocalState,
+  useSharedState,
+} from "@/stores/editor/useStore";
+
+interface WireArcProps {
+  wire: Wire;
+  from: Position;
+  to: Position;
+  active: boolean;
+  removable: boolean;
+  onRemove?: (id: string) => void;
+}
+
+const WireArc = ({
+  wire,
+  from,
+  to,
+  active,
+  removable,
+  onRemove,
+}: WireArcProps) => {
+  const pulseRef = useRef<THREE.Mesh>(null);
+  const pulseT = useRef(Math.random());
+
+  const { curve, geometry } = useMemo(() => {
+    const start = new THREE.Vector3(from[0], from[1] + 0.15, from[2]);
+    const end = new THREE.Vector3(to[0], to[1] + 0.15, to[2]);
+    const dist = start.distanceTo(end);
+    const mid = start
+      .clone()
+      .add(end)
+      .multiplyScalar(0.5)
+      .add(new THREE.Vector3(0, Math.min(2.6, 0.5 + dist * 0.25), 0));
+    const bezier = new THREE.QuadraticBezierCurve3(start, mid, end);
+    const geo = new THREE.TubeGeometry(bezier, 24, active ? 0.065 : 0.045, 8, false);
+    return { curve: bezier, geometry: geo };
+  }, [from, to, active]);
+
+  useFrame((_, delta) => {
+    if (!pulseRef.current) return;
+    if (!active) {
+      pulseRef.current.visible = false;
+      return;
+    }
+    pulseRef.current.visible = true;
+    pulseT.current = (pulseT.current + delta * 1.8) % 1;
+    const pt = curve.getPoint(pulseT.current);
+    pulseRef.current.position.copy(pt);
+  });
+
+  const baseColor = wire.color ?? "#06B6D4";
+
+  const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    if (!removable || !onRemove) return;
+    e.stopPropagation();
+    onRemove(wire.id);
+  };
+
+  return (
+    <group>
+      <mesh geometry={geometry} onClick={handleClick}>
+        <meshStandardMaterial
+          color={active ? "#ffffff" : baseColor}
+          emissive={baseColor}
+          emissiveIntensity={active ? 2.2 : 0.65}
+          roughness={0.2}
+          metalness={0.1}
+          transparent
+          opacity={active ? 0.98 : 0.82}
+        />
+      </mesh>
+      {/* Glowing terminal nodes */}
+      <mesh position={[from[0], from[1] + 0.15, from[2]]}>
+        <sphereGeometry args={[0.11, 10, 10]} />
+        <meshStandardMaterial
+          color={baseColor}
+          emissive={baseColor}
+          emissiveIntensity={active ? 2.4 : 0.8}
+        />
+      </mesh>
+      <mesh position={[to[0], to[1] + 0.15, to[2]]}>
+        <sphereGeometry args={[0.11, 10, 10]} />
+        <meshStandardMaterial
+          color={baseColor}
+          emissive={baseColor}
+          emissiveIntensity={active ? 2.4 : 0.8}
+        />
+      </mesh>
+      {/* Travelling light pulse bead when wire is active in Play Mode */}
+      <mesh ref={pulseRef} visible={false}>
+        <sphereGeometry args={[0.14, 12, 12]} />
+        <meshBasicMaterial color="#ffffff" />
+      </mesh>
+    </group>
+  );
+};
+
+interface WiresProps {
+  activeSignals?: ReadonlySet<string>;
+}
+
+/**
+ * Renders glowing 3D curved signal wires between connected parts in both Edit and Play modes.
+ */
+export default function Wires({ activeSignals }: WiresProps) {
+  const { parts, wires, layers } = useSharedState();
+  const { mode, wireSourcePartId, hoverCubePosition, playMode } =
+    useLocalState();
+  const { removeWire } = useActions();
+
+  const wireList = Object.values(wires ?? {});
+  const sourcePart = wireSourcePartId ? parts[wireSourcePartId] : undefined;
+
+  return (
+    <group name="signal_wires">
+      {wireList.map((wire) => {
+        const fromPart = parts[wire.fromPartId];
+        const toPart = parts[wire.toPartId];
+        if (!fromPart || !toPart) return null;
+        if (
+          !layers[fromPart.layer]?.visible ||
+          !layers[toPart.layer]?.visible
+        ) {
+          return null;
+        }
+        const isActive = Boolean(activeSignals?.has(wire.fromPartId));
+        return (
+          <WireArc
+            key={wire.id}
+            wire={wire}
+            from={fromPart.position as Position}
+            to={toPart.position as Position}
+            active={isActive}
+            removable={!playMode && mode === WIRE_MODE}
+            onRemove={removeWire}
+          />
+        );
+      })}
+
+      {/* Live preview arc while connecting a new wire */}
+      {!playMode &&
+        mode === WIRE_MODE &&
+        sourcePart &&
+        hoverCubePosition && (
+          <WireArc
+            wire={{
+              id: "__preview__",
+              fromPartId: wireSourcePartId ?? "",
+              toPartId: "",
+              color: "#38BDF8",
+            }}
+            from={sourcePart.position as Position}
+            to={hoverCubePosition as Position}
+            active={true}
+            removable={false}
+          />
+        )}
+    </group>
+  );
+}

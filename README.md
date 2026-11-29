@@ -25,31 +25,33 @@ Real-time collaborative 3D voxel/block editor built as a TypeScript monorepo.
 2. **Configure environment**
 
    ```bash
-   cp .env.example .env
+   cp .env.example .env.local
    ```
 
-   Fill in `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` if testing OAuth sign-in locally.
+   No Google OAuth credentials or `NEXTAUTH_URL` are needed locally — in development, **Login** signs in immediately via a local dev session (and lets you switch between two local builder personas from the user menu).
 
-3. **Start Postgres** (or point `DATABASE_URL` at Neon)
+3. **Start local Postgres & apply migrations**
 
    ```bash
-   docker compose up -d
+   npm run db:up
    ```
 
-4. **Generate Prisma client & apply migrations**
+   Starts an isolated `postgres:16-alpine` container on port `5439` (override with `BLOCKS_PG_PORT`) and runs Prisma migrations.
 
-   ```bash
-   npx turbo run db:migrate:deploy
-   ```
-
-5. **Run dev servers**
+4. **Run dev servers**
 
    ```bash
    npm run dev
    ```
 
-   - Web app: `http://localhost:3000`
+   - Web app: `http://localhost:3000` (or `PORT=3001 npm run dev` — both `web` and `ws-server` pick up `PORT` automatically)
    - Cloudflare Durable Objects WS server (`wrangler dev`): `ws://localhost:4444`
+
+5. **Verify your local stack**
+
+   ```bash
+   npm run doctor
+   ```
 
 ## Hosting ($0/mo Hobby Stack)
 

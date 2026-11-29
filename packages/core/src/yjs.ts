@@ -19,11 +19,21 @@ import {
   createDefaultSceneState,
   DEFAULT_LAYER_ID,
   DEFAULT_LAYER_NAME,
+  DEFAULT_WORKSPACE_MODE,
   type Layer,
   type Part,
   SCENE_SCHEMA_VERSION,
   type SceneState,
+  type Wire,
+  WORKSPACE_MODES,
+  type WorkspaceMode,
 } from "./schema";
+
+const normalizeWorkspaceMode = (raw: unknown): WorkspaceMode =>
+  typeof raw === "string" &&
+  (WORKSPACE_MODES as readonly string[]).includes(raw)
+    ? (raw as WorkspaceMode)
+    : DEFAULT_WORKSPACE_MODE;
 
 export const YJS_ROOT_MAP = "scene";
 
@@ -122,6 +132,10 @@ const ensureYDocInitialized = (ydoc: Y.Doc) => {
     root.set("bounds", defaults.bounds);
   }
 
+  if (!root.has("workspaceMode")) {
+    root.set("workspaceMode", DEFAULT_WORKSPACE_MODE);
+  }
+
   let partsMap = root.get("parts") as Y.Map<unknown> | undefined;
   if (!(partsMap instanceof Y.Map)) {
     partsMap = new Y.Map<unknown>();
@@ -132,6 +146,12 @@ const ensureYDocInitialized = (ydoc: Y.Doc) => {
   if (!(assembliesMap instanceof Y.Map)) {
     assembliesMap = new Y.Map<unknown>();
     root.set("assemblies", assembliesMap);
+  }
+
+  let wiresMap = root.get("wires") as Y.Map<unknown> | undefined;
+  if (!(wiresMap instanceof Y.Map)) {
+    wiresMap = new Y.Map<unknown>();
+    root.set("wires", wiresMap);
   }
 
   let layersMap = root.get("layers") as Y.Map<unknown> | undefined;
@@ -151,7 +171,7 @@ const ensureYDocInitialized = (ydoc: Y.Doc) => {
     root.set("layerOrder", layerOrder);
   }
 
-  return { root, partsMap, assembliesMap, layersMap, layerOrder };
+  return { root, partsMap, assembliesMap, wiresMap, layersMap, layerOrder };
 };
 
 export const createEmptyYDoc = (): Y.Doc => {
@@ -261,6 +281,7 @@ export const applyYjsEventsToSceneState = (
   let needsFullSync = false;
   let layersChanged = false;
   let assembliesChanged = false;
+  let wiresChanged = false;
   let boundsChanged = false;
   const dirtyPartIds = new Set<string>();
 
@@ -277,6 +298,10 @@ export const applyYjsEventsToSceneState = (
       for (const key of changedKeys.keys()) {
         if (key === "bounds") {
           boundsChanged = true;
+        } else if (key === "workspaceMode") {
+          targetState.workspaceMode = normalizeWorkspaceMode(
+            root.get("workspaceMode")
+          );
         } else if (key === "version") {
           targetState.version = SCENE_SCHEMA_VERSION;
         } else {
@@ -336,6 +361,8 @@ export const applyYjsEventsToSceneState = (
       layersChanged = true;
     } else if (section === "assemblies") {
       assembliesChanged = true;
+    } else if (section === "wires") {
+      wiresChanged = true;
     } else if (section === "bounds") {
       boundsChanged = true;
     }
@@ -344,9 +371,11 @@ export const applyYjsEventsToSceneState = (
   if (needsFullSync) {
     const next = readSceneStateFromYDoc(ydoc);
     targetState.version = next.version;
+    targetState.workspaceMode = next.workspaceMode;
     targetState.bounds = next.bounds;
     targetState.parts = next.parts;
     targetState.assemblies = next.assemblies;
+    targetState.wires = next.wires ?? {};
     targetState.layers = next.layers;
     targetState.layerOrder = next.layerOrder;
     spatialIndex.clear();
@@ -390,6 +419,13 @@ export const applyYjsEventsToSceneState = (
     targetState.assemblies = (
       assembliesMap instanceof Y.Map ? assembliesMap.toJSON() : {}
     ) as Record<string, Assembly>;
+  }
+
+  if (wiresChanged) {
+    const wiresMap = root.get("wires") as Y.Map<unknown> | undefined;
+    targetState.wires = (
+      wiresMap instanceof Y.Map ? wiresMap.toJSON() : {}
+    ) as Record<string, Wire>;
   }
 
   return {
@@ -439,9 +475,11 @@ export const readSceneStateFromYDoc = (ydoc: Y.Doc): SceneState => {
 
   return {
     version: SCENE_SCHEMA_VERSION,
+    workspaceMode: normalizeWorkspaceMode(raw.workspaceMode),
     bounds,
     parts: normalizePartsRecord(raw.parts),
     assemblies: raw.assemblies ?? {},
+    wires: raw.wires ?? {},
     layers,
     layerOrder,
   };
@@ -460,6 +498,10 @@ export const encodeSceneState = (state: SceneState): string => {
 
   root.set("version", SCENE_SCHEMA_VERSION);
   root.set(
+    "workspaceMode",
+    normalizeWorkspaceMode(state.workspaceMode)
+  );
+  root.set(
     "bounds",
     state.bounds
       ? { min: [...state.bounds.min], max: [...state.bounds.max] }
@@ -476,6 +518,11 @@ export const encodeSceneState = (state: SceneState): string => {
     assembliesMap.set(id, createYAssembly(assembly));
   }
 
+  const wiresMap = new Y.Map<unknown>();
+  for (const [id, wire] of Object.entries(state.wires ?? {})) {
+    wiresMap.set(id, { ...wire });
+  }
+
   const layersMap = new Y.Map<unknown>();
   for (const [id, layer] of Object.entries(state.layers)) {
     layersMap.set(id, createYLayer(layer));
@@ -486,6 +533,7 @@ export const encodeSceneState = (state: SceneState): string => {
 
   root.set("parts", partsMap);
   root.set("assemblies", assembliesMap);
+  root.set("wires", wiresMap);
   root.set("layers", layersMap);
   root.set("layerOrder", layerOrder);
 
@@ -509,7 +557,7 @@ export const applyCommandToYDoc = (
   }
 
   ydoc.transact(() => {
-    const { root, partsMap, assembliesMap, layersMap, layerOrder } =
+    const { root, partsMap, assembliesMap, wiresMap, layersMap, layerOrder } =
       ensureYDocInitialized(ydoc);
 
     if (command.type === "set_world_bounds") {
@@ -522,12 +570,59 @@ export const applyCommandToYDoc = (
       return;
     }
 
+    if (command.type === "set_workspace_mode") {
+      root.set("workspaceMode", normalizeWorkspaceMode(state.workspaceMode));
+      return;
+    }
+
+    if (command.type === "restore_scene") {
+      root.set("workspaceMode", normalizeWorkspaceMode(state.workspaceMode));
+      root.set(
+        "bounds",
+        state.bounds
+          ? { min: [...state.bounds.min], max: [...state.bounds.max] }
+          : null
+      );
+      for (const key of Array.from(partsMap.keys())) {
+        partsMap.delete(key);
+      }
+      for (const [id, part] of Object.entries(state.parts)) {
+        partsMap.set(id, createYPart(part));
+      }
+      for (const key of Array.from(assembliesMap.keys())) {
+        assembliesMap.delete(key);
+      }
+      for (const [id, assembly] of Object.entries(state.assemblies)) {
+        assembliesMap.set(id, createYAssembly(assembly));
+      }
+      for (const key of Array.from(wiresMap.keys())) {
+        wiresMap.delete(key);
+      }
+      for (const [id, wire] of Object.entries(state.wires ?? {})) {
+        wiresMap.set(id, { ...wire });
+      }
+      for (const key of Array.from(layersMap.keys())) {
+        layersMap.delete(key);
+      }
+      for (const [id, layer] of Object.entries(state.layers)) {
+        layersMap.set(id, createYLayer(layer));
+      }
+      if (layerOrder.length > 0) {
+        layerOrder.delete(0, layerOrder.length);
+      }
+      layerOrder.insert(0, [...state.layerOrder]);
+      return;
+    }
+
     if (command.type === "reset_scene") {
       for (const key of Array.from(partsMap.keys())) {
         partsMap.delete(key);
       }
       for (const key of Array.from(assembliesMap.keys())) {
         assembliesMap.delete(key);
+      }
+      for (const key of Array.from(wiresMap.keys())) {
+        wiresMap.delete(key);
       }
       for (const key of Array.from(layersMap.keys())) {
         layersMap.delete(key);
@@ -562,6 +657,17 @@ export const applyCommandToYDoc = (
 
     for (const id of result.removedPartIds) {
       partsMap.delete(id);
+    }
+
+    for (const id of result.createdWireIds ?? []) {
+      const wire = state.wires?.[id];
+      if (wire) {
+        wiresMap.set(id, { ...wire });
+      }
+    }
+
+    for (const id of result.removedWireIds ?? []) {
+      wiresMap.delete(id);
     }
 
     if (result.createdAssemblyId) {

@@ -1,4 +1,5 @@
 import {
+  Cable,
   Circle,
   Eraser,
   Layers,
@@ -17,6 +18,7 @@ import {
   SELECT_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  WIRE_MODE,
   type ToolMode,
 } from "@blocks/core";
 import type { ToolDefinition } from "./types";
@@ -27,7 +29,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     label: "Select",
     shortcut: "V",
     icon: MousePointer2,
-    tier: "advanced",
+    tier: "core",
     hoverOut: false,
     supportsDrag: true,
     onClick: (actions, hit) => {
@@ -148,14 +150,27 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
       actions.placeStamp(hit.position);
     },
   },
+  [WIRE_MODE]: {
+    id: WIRE_MODE,
+    label: "Wire",
+    shortcut: "W",
+    icon: Cable,
+    tier: "core",
+    hoverOut: false,
+    supportsDrag: false,
+    onClick: (actions, hit) => {
+      actions.connectWirePart(hit.cubeId);
+    },
+  },
 };
 
 export const TOOL_LIST: readonly ToolDefinition[] = [
+  TOOLS[SELECT_MODE],
   TOOLS[DRAW_MODE],
   TOOLS[COLOR_MODE],
   TOOLS[ERASE_MODE],
+  TOOLS[WIRE_MODE],
   TOOLS[STAMP_MODE],
-  TOOLS[SELECT_MODE],
   TOOLS[BUCKET_MODE],
   TOOLS[EXTRUDE_MODE],
   TOOLS[SPHERE_MODE],

@@ -4,6 +4,7 @@ import { OrbitControls, GizmoHelper, GizmoViewcube } from "@react-three/drei";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 
+import { DEFAULT_WORKSPACE_MODE } from "@blocks/core";
 import Cubes from "./Cubes";
 import Background from "./Background";
 import UserIndication from "./UserIndication";
@@ -11,6 +12,7 @@ import KeyboardEvents from "./KeyboardEvents";
 import PointerControls from "./PointerControls";
 import SelectedCubes from "./SelectedCubes";
 import PlaySimulation from "./PlaySimulation";
+import Wires from "./Wires";
 import { PerfSampler } from "./PerfHud";
 import { getEnvironmentPreset } from "./environments";
 import { getTool } from "./tools/registry";
@@ -24,6 +26,9 @@ export default function Scene() {
   const { playMode, environment, showPerfHud } = useLocalState();
   const sharedState = useSharedState();
   const env = getEnvironmentPreset(environment);
+
+  const workspaceMode = sharedState.workspaceMode ?? DEFAULT_WORKSPACE_MODE;
+  const isLabTesting = workspaceMode === "lab" && playMode;
 
   const dragProps = {
     onDragStart: () => setDrag(true),
@@ -41,14 +46,14 @@ export default function Scene() {
     >
       <color attach="background" args={[env.background]} />
       <fog attach="fog" args={[env.fogColor, env.fogNear, env.fogFar]} />
-      {!playMode && <KeyboardEvents />}
+      <KeyboardEvents />
 
       <Lights environmentId={environment} />
 
-      {!playMode && <UserIndication />}
-      {!playMode && <SelectedCubes />}
+      <UserIndication />
+      {!isLabTesting && <SelectedCubes />}
 
-      {playMode ? (
+      {isLabTesting ? (
         <>
           <Background />
           <PlaySimulation sceneState={sharedState as never} />
@@ -57,6 +62,7 @@ export default function Scene() {
         <PointerControls {...dragProps}>
           <Background />
           <Cubes />
+          {workspaceMode !== "sculpt" && <Wires />}
         </PointerControls>
       )}
 
@@ -66,26 +72,112 @@ export default function Scene() {
   );
 }
 
+const isEditableTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+};
+
+const tempForward = new THREE.Vector3();
+const tempRight = new THREE.Vector3();
+const tempMove = new THREE.Vector3();
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
+
 const Orbit = ({ drag }: { drag: boolean }) => {
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const focusGoalRef = useRef<THREE.Vector3 | null>(null);
+  const heldKeysRef = useRef<Set<string>>(new Set());
+  const [spacePan, setSpacePan] = useState(false);
   const { camera } = useThree();
-  const { turntableMode, cameraAction, mode, buildDragStyle, playMode } =
+  const { turntableMode, cameraAction, mode, buildDragStyle } =
     useLocalState();
   const activeTool = getTool(mode);
   // Only reserve left-mouse drag for drawing in explicit 2D Slice (brush) or Box modes.
   // In default Sculpt (Potter's Wheel) mode, left-drag always spins smoothly around the model.
   const leftDragDraws =
-    !playMode &&
+    !spacePan &&
     activeTool.supportsDrag &&
     (!activeTool.supportsStroke || buildDragStyle !== "sculpt");
 
+  // Track Arrow keys for smooth floor-plane camera gliding & Spacebar for temporary pan
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditableTarget(e.target)) return;
+      if (e.code === "Space") {
+        e.preventDefault();
+        setSpacePan(true);
+        return;
+      }
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        e.key === "Shift"
+      ) {
+        heldKeysRef.current.add(e.key);
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === "Space") {
+        setSpacePan(false);
+      }
+      heldKeysRef.current.delete(e.key);
+    };
+    const onBlur = () => {
+      heldKeysRef.current.clear();
+      setSpacePan(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
   useFrame((_, delta) => {
     const controls = controlsRef.current;
-    const goal = focusGoalRef.current;
-    if (!controls || !goal) return;
+    if (!controls) return;
+    const clampedDelta = Math.min(delta, 0.1);
 
-    const alpha = 1 - Math.exp(-Math.min(delta, 0.1) * 12);
+    // Smooth floor-plane camera glide via Arrow keys (hold Shift for 2.5x speed)
+    const keys = heldKeysRef.current;
+    const moveForward =
+      (keys.has("ArrowUp") ? 1 : 0) - (keys.has("ArrowDown") ? 1 : 0);
+    const moveRight =
+      (keys.has("ArrowRight") ? 1 : 0) - (keys.has("ArrowLeft") ? 1 : 0);
+    if (moveForward !== 0 || moveRight !== 0) {
+      focusGoalRef.current = null;
+      camera.getWorldDirection(tempForward);
+      tempForward.y = 0;
+      if (tempForward.lengthSq() < 0.0001) {
+        tempForward.set(0, 0, -1);
+      } else {
+        tempForward.normalize();
+      }
+      tempRight.crossVectors(tempForward, UP_AXIS).normalize();
+      const speed = (keys.has("Shift") ? 30 : 14) * clampedDelta;
+      tempMove
+        .set(0, 0, 0)
+        .addScaledVector(tempForward, moveForward * speed)
+        .addScaledVector(tempRight, moveRight * speed);
+      camera.position.add(tempMove);
+      controls.target.add(tempMove);
+      controls.update();
+    }
+
+    const goal = focusGoalRef.current;
+    if (!goal) return;
+
+    const alpha = 1 - Math.exp(-clampedDelta * 12);
     const prevTarget = controls.target.clone();
     controls.target.lerp(goal, alpha);
     // Keep camera's relative offset while smoothly gliding focus to the target block
@@ -158,9 +250,11 @@ const Orbit = ({ drag }: { drag: boolean }) => {
         makeDefault
         enableDamping
         dampingFactor={0.08}
+        screenSpacePanning={false}
+        panSpeed={1.15}
         target={[DEFAULT_TARGET.x, DEFAULT_TARGET.y, DEFAULT_TARGET.z]}
-        minDistance={6}
-        maxDistance={120}
+        minDistance={2}
+        maxDistance={140}
         minPolarAngle={turntableMode ? 0.14 : 0}
         maxPolarAngle={turntableMode ? Math.PI / 2 - 0.04 : Math.PI}
         touches={{
@@ -168,17 +262,23 @@ const Orbit = ({ drag }: { drag: boolean }) => {
           TWO: THREE.TOUCH.DOLLY_PAN,
         }}
         mouseButtons={
-          leftDragDraws
+          spacePan
             ? {
-                LEFT: undefined,
-                MIDDLE: THREE.MOUSE.DOLLY,
+                LEFT: THREE.MOUSE.PAN,
+                MIDDLE: THREE.MOUSE.PAN,
                 RIGHT: THREE.MOUSE.ROTATE,
               }
-            : {
-                LEFT: THREE.MOUSE.ROTATE,
-                MIDDLE: THREE.MOUSE.DOLLY,
-                RIGHT: THREE.MOUSE.PAN,
-              }
+            : leftDragDraws
+              ? {
+                  LEFT: undefined,
+                  MIDDLE: THREE.MOUSE.PAN,
+                  RIGHT: THREE.MOUSE.ROTATE,
+                }
+              : {
+                  LEFT: THREE.MOUSE.ROTATE,
+                  MIDDLE: THREE.MOUSE.PAN,
+                  RIGHT: THREE.MOUSE.PAN,
+                }
         }
       />
 

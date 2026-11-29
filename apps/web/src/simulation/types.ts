@@ -1,4 +1,10 @@
-import type { Part, PhysicsMode, Position, Quaternion } from "@blocks/core";
+import type {
+  Part,
+  PhysicsMode,
+  Position,
+  Quaternion,
+  SceneState,
+} from "@blocks/core";
 
 export interface PlayerInputState {
   moveX: number;
@@ -32,6 +38,13 @@ export interface SimulatedBody {
   scale: number;
 }
 
+export interface NearbyBodyHandle {
+  id: string;
+  position: Position;
+  physicsMode: PhysicsMode;
+  applyImpulse: (impulse: Position) => void;
+}
+
 export interface SimulationPartContext {
   bodyId: string;
   part: SimulatedPart;
@@ -39,6 +52,17 @@ export interface SimulationPartContext {
   applyTorqueImpulse: (torque: Position) => void;
   getTranslation: () => Position;
   getRotation: () => Quaternion;
+  getLinvel: () => Position;
+  setLinvel: (vel: Position) => void;
+  queryNearbyBodies: (radius: number) => NearbyBodyHandle[];
+  emitSignal: (active: boolean) => void;
+  isSignaled: () => boolean;
+  isToggled: () => boolean;
+  spawnLiveBody: (
+    kind: "sphere" | "patrol_bot",
+    position: Position,
+    color?: string
+  ) => void;
 }
 
 export interface PartBehavior {
@@ -56,9 +80,37 @@ export interface PartBehavior {
   ) => void;
 }
 
+export interface SimBodyPose {
+  p: Position;
+  q: Quaternion;
+}
+
+export interface SimRuntimeSnapshot {
+  bodies: Record<string, SimBodyPose>;
+  signals: string[];
+}
+
 export interface SimulationRuntime {
   readonly bodies: readonly SimulatedBody[];
+  readonly activeSignals: ReadonlySet<string>;
+  readonly bodiesVersion: number;
   step: (dt: number, input?: PlayerInputState) => void;
   pokeBody: (bodyId: string, impulse?: Position) => void;
+  toggleBodySwitches: (bodyId: string) => boolean;
+  /** Activates real interactive mechanisms on a body (toggles switches, triggers spawners/launchers) */
+  activateBodyControl: (bodyId: string) => boolean;
+  spawnLiveBody: (
+    kind: "sphere" | "patrol_bot",
+    position: Position,
+    color?: string
+  ) => void;
+  /** Hot-syncs blueprint edits (new/deleted/updated parts & wires) into the live physics world without resetting moving bodies */
+  syncBlueprint: (nextState: SceneState) => void;
+  /** Exports compact body poses & active signals for multiplayer host broadcast */
+  exportSnapshot: () => SimRuntimeSnapshot;
+  /** Applies a remote host's snapshot into local bodies & Rapier state (for seamless peer sync & failover) */
+  applyRemoteSnapshot: (snapshot: SimRuntimeSnapshot) => void;
+  /** Captures the live world poses back into a SceneState checkpoint */
+  captureLiveSceneState: (baseState: SceneState) => SceneState;
   dispose: () => void;
 }

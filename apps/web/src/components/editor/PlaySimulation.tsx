@@ -1,27 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useFrame } from "@react-three/fiber";
-import type * as THREE from "three";
+import { type ThreeEvent, useFrame } from "@react-three/fiber";
+import * as THREE from "three";
 import type { SceneState } from "@blocks/core";
 import {
+  collectNewRemoteActions,
   createSimulationRuntime,
+  isLocalPhysicsHost,
+  readHostSimSnapshot,
+  sendRemoteSimAction,
+  SIM_STATE_FIELD,
+  type SimAwarenessLike,
   type SimulatedBody,
   type SimulationRuntime,
 } from "@/simulation";
-import { playStampSound } from "@/lib/sound";
+import { playRotateSound } from "@/lib/sound";
+import {
+  useActions,
+  useLocalState,
+  useStore,
+} from "@/stores/editor/useStore";
 import { CubesRenderer, type CubeRenderItem } from "./Cubes";
+import Wires from "./Wires";
 
 interface PlaySimulationProps {
   sceneState: SceneState;
 }
 
+const BROADCAST_INTERVAL_MS = 50; // ~20 Hz host state broadcast
+const INTERACTIVE_CONTROL_KINDS = new Set(["switch", "spawner", "launcher"]);
+const tempTargetPos = new THREE.Vector3();
+const tempTargetQuat = new THREE.Quaternion();
+
 const SimulatedBodyMesh = ({
   body,
   registerRef,
-  onPoke,
+  onInteract,
 }: {
   body: SimulatedBody;
   registerRef: (id: string, group: THREE.Group | null) => void;
-  onPoke: (id: string) => void;
+  onInteract: (body: SimulatedBody, e: ThreeEvent<MouseEvent>) => void;
 }) => {
   const items = useMemo<CubeRenderItem[]>(
     () =>
@@ -44,10 +61,7 @@ const SimulatedBodyMesh = ({
       position={body.position}
       quaternion={body.quaternion}
       scale={body.scale}
-      onClick={(e) => {
-        e.stopPropagation();
-        onPoke(body.id);
-      }}
+      onClick={(e) => onInteract(body, e)}
     >
       <CubesRenderer data={items} />
     </group>
@@ -55,21 +69,90 @@ const SimulatedBodyMesh = ({
 };
 
 /**
- * Ephemeral 60fps Rapier physics renderer for Play Mode.
- * Unmounting cleanly disposes the WASM world and leaves Edit state untouched.
+ * Synced Co-op Lab Test 60fps Rapier Physics Renderer.
+ * - Lowest connected Yjs Awareness clientID acts as the Physics Host, stepping Rapier
+ *   and broadcasting compact dynamic body poses + active wire signals at ~20Hz when peers are present.
+ * - Clicking interactive mechanisms (Switches, Spawners, Launchers) activates them cleanly across all peers.
  */
 export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
-  const runtimeRef = useRef<SimulationRuntime | null>(null);
-  const groupRefs = useRef<Map<string, THREE.Group>>(new Map());
-  const [bodies, setBodies] = useState<readonly SimulatedBody[]>([]);
+  const { provider } = useStore();
+  const awareness = provider.awareness as unknown as SimAwarenessLike;
 
+  const runtimeRef = useRef<SimulationRuntime | null>(null);
+  const sceneStateRef = useRef<SceneState>(sceneState);
+  sceneStateRef.current = sceneState;
+
+  const groupRefs = useRef<Map<string, THREE.Group>>(new Map());
+  const lastBodiesVersionRef = useRef<number>(0);
+  const lastSignalKeyRef = useRef<string>("");
+
+  const isHostRef = useRef<boolean>(true);
+  const lastBroadcastAtRef = useRef<number>(0);
+  const broadcastSeqRef = useRef<number>(0);
+  const lastRemoteSnapshotSeqRef = useRef<number>(-1);
+  const lastPeerActionByClientRef = useRef<Map<number, number>>(new Map());
+
+  const [bodies, setBodies] = useState<readonly SimulatedBody[]>([]);
+  const [activeSignals, setActiveSignals] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const { physicsResetSeq } = useLocalState();
+  const { setIsPhysicsHost } = useActions();
+
+  // Track Physics Host election & incoming peer control activations via Yjs Awareness
+  useEffect(() => {
+    const syncHostAndActions = () => {
+      if (typeof awareness.getStates !== "function") return;
+      const hostNow = isLocalPhysicsHost(awareness);
+      isHostRef.current = hostNow;
+      setIsPhysicsHost(hostNow);
+
+      const runtime = runtimeRef.current;
+      if (!runtime) return;
+
+      if (hostNow) {
+        const peerActions = collectNewRemoteActions(
+          awareness,
+          lastPeerActionByClientRef.current
+        );
+        for (const action of peerActions) {
+          if (action.type === "activate_control") {
+            runtime.activateBodyControl(action.bodyId);
+          }
+        }
+      } else {
+        const remote = readHostSimSnapshot(awareness);
+        if (remote && remote.seq !== lastRemoteSnapshotSeqRef.current) {
+          lastRemoteSnapshotSeqRef.current = remote.seq;
+          runtime.applyRemoteSnapshot(remote.snapshot);
+        }
+      }
+    };
+
+    syncHostAndActions();
+    if (typeof awareness.on === "function") {
+      awareness.on("change", syncHostAndActions);
+    }
+    return () => {
+      if (typeof awareness.off === "function") {
+        awareness.off("change", syncHostAndActions);
+      }
+      if (typeof awareness.setLocalStateField === "function") {
+        awareness.setLocalStateField(SIM_STATE_FIELD, null);
+      }
+    };
+  }, [awareness, setIsPhysicsHost]);
+
+  // Boot or restart the Rapier world from the exact Blueprint
   useEffect(() => {
     let cancelled = false;
     let activeRuntime: SimulationRuntime | null = null;
     const groups = groupRefs.current;
+    lastRemoteSnapshotSeqRef.current = -1;
 
-    // Deep-snapshot the SceneState at the moment Play starts (safe for Valtio snapshots)
-    const snapshot = JSON.parse(JSON.stringify(sceneState)) as SceneState;
+    const snapshot = JSON.parse(
+      JSON.stringify(sceneStateRef.current)
+    ) as SceneState;
 
     void createSimulationRuntime(snapshot).then((runtime) => {
       if (cancelled) {
@@ -78,7 +161,8 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
       }
       activeRuntime = runtime;
       runtimeRef.current = runtime;
-      setBodies(runtime.bodies);
+      lastBodiesVersionRef.current = runtime.bodiesVersion;
+      setBodies([...runtime.bodies]);
     });
 
     return () => {
@@ -87,24 +171,67 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
       groups.clear();
       activeRuntime?.dispose();
     };
-  }, [sceneState]);
+  }, [physicsResetSeq]);
 
   useFrame((_, delta) => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
 
-    runtime.step(delta);
+    const isHost = isHostRef.current;
+    if (isHost) {
+      runtime.step(delta);
 
+      const states =
+        typeof awareness.getStates === "function" ? awareness.getStates() : null;
+      if (states && states.size > 1) {
+        const now = performance.now();
+        if (now - lastBroadcastAtRef.current >= BROADCAST_INTERVAL_MS) {
+          lastBroadcastAtRef.current = now;
+          broadcastSeqRef.current += 1;
+          awareness.setLocalStateField(SIM_STATE_FIELD, {
+            hostId: awareness.clientID,
+            seq: broadcastSeqRef.current,
+            snapshot: runtime.exportSnapshot(),
+          });
+        }
+      }
+    }
+
+    if (runtime.bodiesVersion !== lastBodiesVersionRef.current) {
+      lastBodiesVersionRef.current = runtime.bodiesVersion;
+      setBodies([...runtime.bodies]);
+    }
+
+    const signals = runtime.activeSignals;
+    const sigKey = Array.from(signals).sort().join("|");
+    if (sigKey !== lastSignalKeyRef.current) {
+      lastSignalKeyRef.current = sigKey;
+      setActiveSignals(new Set(signals));
+    }
+
+    const lerpAlpha = Math.min(1, delta * 18);
     for (const body of runtime.bodies) {
       const group = groupRefs.current.get(body.id);
       if (!group) continue;
-      group.position.set(body.position[0], body.position[1], body.position[2]);
-      group.quaternion.set(
-        body.quaternion[0],
-        body.quaternion[1],
-        body.quaternion[2],
-        body.quaternion[3]
-      );
+      if (isHost || body.physicsMode !== "dynamic") {
+        group.position.set(body.position[0], body.position[1], body.position[2]);
+        group.quaternion.set(
+          body.quaternion[0],
+          body.quaternion[1],
+          body.quaternion[2],
+          body.quaternion[3]
+        );
+      } else {
+        tempTargetPos.set(body.position[0], body.position[1], body.position[2]);
+        tempTargetQuat.set(
+          body.quaternion[0],
+          body.quaternion[1],
+          body.quaternion[2],
+          body.quaternion[3]
+        );
+        group.position.lerp(tempTargetPos, lerpAlpha);
+        group.quaternion.slerp(tempTargetQuat, lerpAlpha);
+      }
     }
   });
 
@@ -116,13 +243,24 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
     }
   };
 
-  const handlePoke = (id: string) => {
-    runtimeRef.current?.pokeBody(id, [
-      (Math.random() - 0.5) * 4,
-      9,
-      (Math.random() - 0.5) * 4,
-    ]);
-    playStampSound();
+  const handleInteract = (body: SimulatedBody, e: ThreeEvent<MouseEvent>) => {
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+
+    if (body.parts.some((p) => INTERACTIVE_CONTROL_KINDS.has(p.kind))) {
+      e.stopPropagation();
+      if (isHostRef.current) {
+        if (runtime.activateBodyControl(body.id)) {
+          playRotateSound();
+        }
+      } else {
+        sendRemoteSimAction(awareness, {
+          type: "activate_control",
+          bodyId: body.id,
+        });
+        playRotateSound();
+      }
+    }
   };
 
   return (
@@ -132,9 +270,10 @@ export default function PlaySimulation({ sceneState }: PlaySimulationProps) {
           key={body.id}
           body={body}
           registerRef={registerRef}
-          onPoke={handlePoke}
+          onInteract={handleInteract}
         />
       ))}
+      <Wires activeSignals={activeSignals} />
     </group>
   );
 }

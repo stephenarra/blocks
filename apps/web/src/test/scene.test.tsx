@@ -27,8 +27,10 @@ import {
   COLOR_MODE,
   DRAW_MODE,
   ERASE_MODE,
+  SELECT_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  WIRE_MODE,
 } from "@/stores/editor/store";
 
 describe("Parts & Assemblies", () => {
@@ -154,10 +156,14 @@ describe("Parts & Assemblies", () => {
     expect(store.localState.soundEnabled).toBe(false);
 
     expect(store.localState.playMode).toBe(false);
+    expect(store.sharedState.workspaceMode).toBe("lab");
     store.actions.togglePlayMode();
     expect(store.localState.playMode).toBe(true);
-    store.actions.setPlayMode(false);
+    store.actions.setWorkspaceMode("sculpt");
+    expect(store.sharedState.workspaceMode).toBe("sculpt");
     expect(store.localState.playMode).toBe(false);
+    store.actions.setPlayMode(true);
+    expect(store.localState.playMode).toBe(true);
   });
 
   it("supports undo and redo via direct Yjs transactions", () => {
@@ -338,12 +344,14 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
     const { store } = renderWithProviders(<Scene />);
 
     expect(CORE_TOOLS.map((t) => t.id)).toEqual([
+      SELECT_MODE,
       DRAW_MODE,
       COLOR_MODE,
       ERASE_MODE,
+      WIRE_MODE,
       STAMP_MODE,
     ]);
-    expect(ADVANCED_TOOLS.length).toBeGreaterThanOrEqual(3);
+    expect(ADVANCED_TOOLS.length).toBeGreaterThanOrEqual(2);
     expect(EXPERIMENTAL_TOOLS.map((t) => t.id)).toContain(SPHERE_MODE);
 
     expect(getVisibleTools(false).some((t) => t.id === SPHERE_MODE)).toBe(false);
@@ -412,24 +420,17 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
     expect(store.localState.material).toBe("metallic");
   });
 
-  it("switches cleanly between Party Rush, Toybox, and Studio editor profiles", () => {
+  it("switches cleanly between Toybox and Studio editor profiles", () => {
     const { store } = renderWithProviders(<Scene />);
 
     const profiles = listEditorProfiles();
-    expect(profiles.map((p) => p.id)).toEqual(["party", "toybox", "studio"]);
-    expect(getEditorProfile("party").showPromptTimer).toBe(true);
-    expect(getEditorProfile("party").allowSubGrid).toBe(false);
+    expect(profiles.map((p) => p.id)).toEqual(["toybox", "studio"]);
+    expect(getEditorProfile("toybox").allowSubGrid).toBe(true);
     expect(getEditorProfile("studio").allowLayers).toBe(true);
 
-    // Entering Party Rush auto-enables Mirror X, resets scale to 1x, and exits experimental tools
-    store.actions.setDetailScale(0.25);
-    store.actions.setShowExperimentalTools(true);
-    store.actions.setMode(SPHERE_MODE);
-    store.actions.setUiMode("party");
-
-    expect(store.localState.uiMode).toBe("party");
-    expect(store.localState.detailScale).toBe(1);
-    expect(store.localState.symmetry.x).toBe(true);
-    expect(store.localState.mode).toBe(DRAW_MODE);
+    store.actions.setUiMode("toybox");
+    expect(store.localState.uiMode).toBe("toybox");
+    store.actions.setUiMode("studio");
+    expect(store.localState.uiMode).toBe("studio");
   });
 });

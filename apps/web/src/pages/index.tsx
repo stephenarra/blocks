@@ -1,7 +1,8 @@
 import { type NextPage } from "next";
 import Link from "next/link";
 import Image from "next/image";
-import { signIn, useSession } from "next-auth/react";
+import { useSession } from "next-auth/react";
+import { signInApp } from "@/lib/auth-client";
 import { motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/lib/ui/button";
@@ -104,7 +105,10 @@ const Home: NextPage = () => {
                 <Button variant="default">Get Started</Button>
               </Link>
             ) : (
-              <Button variant="default" onClick={() => signIn("google")}>
+              <Button
+                variant="default"
+                onClick={() => void signInApp({ callbackUrl: "/dashboard" })}
+              >
                 Get Started
               </Button>
             )}

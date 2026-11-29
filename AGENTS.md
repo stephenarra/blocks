@@ -88,6 +88,8 @@ npm run doctor       # One-command stack diagnostic (local by default; pass -- -
 
 ## Conventions & Extension Points
 
+- **UI Components (`ui-sdk`)**:
+  - Before using `ui-sdk`, follow the `ui-sdk` skill if it's installed, and read `node_modules/@ui-sdk/react/docs/llms.txt`. To build a new component, also search `node_modules/@ui-sdk/react/docs/core.md` by heading, and read `rendering.md` next to it.
 - **Adding a new editor tool**:
   - Register a `ToolDefinition` in `apps/web/src/components/editor/tools/registry.ts` (and add its mode to `TOOL_MODES` in `packages/core/src/schema.ts`). `PointerControls`, `CanvasControls`, and `KeyboardEvents` pick it up automatically.
 - **Adding a new modeling operation (for UI, AI generation, or procedural tools)**:

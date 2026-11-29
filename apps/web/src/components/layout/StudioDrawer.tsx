@@ -1,0 +1,563 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import {
+  BoxSelect,
+  Compass,
+  FlaskConical,
+  Layers as LayersIcon,
+  Minus,
+  Moon,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  X,
+} from "lucide-react";
+import { WORLD_PRESET_LIST } from "@blocks/core";
+import { Button } from "@ui-sdk/react/button";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerDescription,
+  DrawerTitle,
+} from "@ui-sdk/react/drawer";
+import { Field, FieldDescription, FieldLabel } from "@ui-sdk/react/field";
+import {
+  NumberInput,
+  NumberInputControl,
+  NumberInputDecrement,
+  NumberInputGroup,
+  NumberInputIncrement,
+} from "@ui-sdk/react/number-input";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@ui-sdk/react/segmented-control";
+import { Switch, SwitchThumb } from "@ui-sdk/react/switch";
+import { toast } from "@ui-sdk/react/toast";
+import {
+  ADVANCED_TOOLS,
+  EXPERIMENTAL_TOOLS,
+} from "@/components/editor/tools/registry";
+import {
+  ENVIRONMENT_LIST,
+  type EnvironmentPresetId,
+} from "@/components/editor/environments";
+import { cn } from "@/lib/utils";
+import {
+  useActions,
+  useLocalState,
+  useSharedState,
+} from "@/stores/editor/useStore";
+import Layers from "./Layers";
+
+const LABS_STORAGE_KEY = "blocks:show-experimental-tools";
+
+const ENV_ICONS: Record<EnvironmentPresetId, typeof Sun> = {
+  studio: Sun,
+  toybox: Sparkles,
+  night: Moon,
+};
+
+interface StudioDrawerProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
+  const {
+    setMode,
+    toggleSymmetry,
+    setBuildDragStyle,
+    setWorkplaneY,
+    setEnvironment,
+    setWorldBounds,
+    setTurntableMode,
+    toggleSound,
+    recenterCamera,
+    setShowExperimentalTools,
+    togglePerfHud,
+  } = useActions();
+  const {
+    mode,
+    symmetry,
+    buildDragStyle,
+    workplaneY,
+    environment,
+    turntableMode,
+    soundEnabled,
+    showExperimentalTools,
+    showPerfHud,
+  } = useLocalState();
+  const { bounds } = useSharedState();
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    const update = () => setIsMobile(window.innerWidth < 768);
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+
+  const activePresetId =
+    bounds === null
+      ? "unbounded"
+      : bounds.max[0] <= 8
+        ? "workshop"
+        : "diorama";
+
+  const handleToggleLabs = (checked: boolean) => {
+    setShowExperimentalTools(checked);
+    try {
+      window.localStorage.setItem(LABS_STORAGE_KEY, checked ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  return (
+    <Drawer
+      open={open}
+      onOpenChange={onOpenChange}
+      side={isMobile ? "bottom" : "right"}
+    >
+      <DrawerBackdrop className="bg-slate-900/25 backdrop-blur-[2px]" />
+      <DrawerContent
+        initialFocus="content"
+        className={cn(
+          "flex flex-col border-slate-200/90 shadow-2xl",
+          isMobile
+            ? "max-h-[82dvh] rounded-t-3xl border-t pb-[env(safe-area-inset-bottom)]"
+            : "h-full w-[340px] max-w-[92vw] border-l"
+        )}
+      >
+        {isMobile && (
+          <div
+            aria-hidden="true"
+            className="mx-auto mt-2.5 h-1.5 w-10 shrink-0 rounded-full bg-slate-300"
+          />
+        )}
+
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <div>
+            <DrawerTitle className="text-base font-bold text-slate-900">
+              Studio &amp; More
+            </DrawerTitle>
+            <DrawerDescription className="text-xs text-slate-500">
+              Precision sculpting, symmetry, scene &amp; labs
+            </DrawerDescription>
+          </div>
+          <DrawerClose
+            aria-label="Close studio drawer"
+            className="flex h-8 w-8 items-center justify-center rounded-full border-none bg-slate-100 text-slate-600 hover:bg-slate-200"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </DrawerClose>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-5 py-4">
+          <section className="space-y-3">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Symmetry
+            </h3>
+            <div className="space-y-2.5 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
+              <Field className="flex flex-row items-center justify-between gap-3">
+                <div>
+                  <FieldLabel className="text-xs font-semibold text-slate-800">
+                    Mirror X
+                  </FieldLabel>
+                  <FieldDescription className="text-[11px] text-slate-500">
+                    Reflect blocks left &amp; right
+                  </FieldDescription>
+                </div>
+                <Switch
+                  checked={Boolean(symmetry.x)}
+                  onCheckedChange={() => toggleSymmetry("x")}
+                >
+                  <SwitchThumb />
+                </Switch>
+              </Field>
+
+              <Field className="flex flex-row items-center justify-between gap-3">
+                <div>
+                  <FieldLabel className="text-xs font-semibold text-slate-800">
+                    Mirror Z
+                  </FieldLabel>
+                  <FieldDescription className="text-[11px] text-slate-500">
+                    Reflect blocks front &amp; back
+                  </FieldDescription>
+                </div>
+                <Switch
+                  checked={Boolean(symmetry.z)}
+                  onCheckedChange={() => toggleSymmetry("z")}
+                >
+                  <SwitchThumb />
+                </Switch>
+              </Field>
+
+              <Field className="flex flex-row items-center justify-between gap-3">
+                <div>
+                  <FieldLabel className="text-xs font-semibold text-slate-800">
+                    4× Radial
+                  </FieldLabel>
+                  <FieldDescription className="text-[11px] text-slate-500">
+                    Place 4 symmetric fins or wheels at once
+                  </FieldDescription>
+                </div>
+                <Switch
+                  checked={Boolean(symmetry.radial4)}
+                  onCheckedChange={() => toggleSymmetry("radial4")}
+                >
+                  <SwitchThumb />
+                </Switch>
+              </Field>
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Sculpting &amp; Elevation
+            </h3>
+
+            <div className="space-y-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700">
+                  Drag Gesture
+                </div>
+                <SegmentedControl
+                  aria-label="Drag gesture style"
+                  value={buildDragStyle}
+                  onValueChange={(value) => {
+                    if (
+                      value === "sculpt" ||
+                      value === "brush" ||
+                      value === "box"
+                    ) {
+                      setBuildDragStyle(value);
+                    }
+                  }}
+                  className="grid grid-cols-3 rounded-full bg-slate-200/70 p-0.5"
+                >
+                  <SegmentedControlIndicator className="rounded-full bg-white shadow-sm" />
+                  <SegmentedControlItem
+                    value="sculpt"
+                    className="flex items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold text-slate-600 data-checked:text-blue-600"
+                  >
+                    <Sparkles className="h-3 w-3" aria-hidden="true" />
+                    <span>Sculpt</span>
+                  </SegmentedControlItem>
+                  <SegmentedControlItem
+                    value="brush"
+                    className="flex items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold text-slate-600 data-checked:text-blue-600"
+                  >
+                    <LayersIcon className="h-3 w-3" aria-hidden="true" />
+                    <span>2D Slice</span>
+                  </SegmentedControlItem>
+                  <SegmentedControlItem
+                    value="box"
+                    className="flex items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold text-slate-600 data-checked:text-blue-600"
+                  >
+                    <BoxSelect className="h-3 w-3" aria-hidden="true" />
+                    <span>Box</span>
+                  </SegmentedControlItem>
+                </SegmentedControl>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <div>
+                  <div className="text-xs font-semibold text-slate-800">
+                    Workplane Height (Y)
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Raise floor slice · [ / ] keys
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <NumberInput
+                    aria-label="Workplane height"
+                    value={workplaneY}
+                    min={0}
+                    max={32}
+                    step={1}
+                    onValueChange={(val) => {
+                      if (typeof val === "number" && !Number.isNaN(val)) {
+                        setWorkplaneY(val);
+                      }
+                    }}
+                  >
+                    <NumberInputGroup className="flex items-center rounded-full border border-slate-200 bg-white">
+                      <NumberInputDecrement
+                        aria-label="Lower workplane"
+                        className="h-7 w-7 border-none"
+                      >
+                        <Minus className="h-3 w-3" aria-hidden="true" />
+                      </NumberInputDecrement>
+                      <NumberInputControl className="w-10 border-none text-center text-xs font-bold tabular-nums" />
+                      <NumberInputIncrement
+                        aria-label="Raise workplane"
+                        className="h-7 w-7 border-none"
+                      >
+                        <Plus className="h-3 w-3" aria-hidden="true" />
+                      </NumberInputIncrement>
+                    </NumberInputGroup>
+                  </NumberInput>
+                  {workplaneY > 0 && (
+                    <Button
+                      aria-label="Reset workplane to ground"
+                      onClick={() => setWorkplaneY(0)}
+                      className="h-7 rounded-full border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100"
+                    >
+                      0
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Scene &amp; Camera
+            </h3>
+
+            <div className="space-y-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700">
+                  Lighting &amp; Atmosphere
+                </div>
+                <SegmentedControl
+                  aria-label="Scene lighting"
+                  value={environment}
+                  onValueChange={(value) => {
+                    if (
+                      value === "studio" ||
+                      value === "toybox" ||
+                      value === "night"
+                    ) {
+                      setEnvironment(value);
+                    }
+                  }}
+                  className="grid grid-cols-3 rounded-full bg-slate-200/70 p-0.5"
+                >
+                  <SegmentedControlIndicator className="rounded-full bg-white shadow-sm" />
+                  {ENVIRONMENT_LIST.map((env) => {
+                    const Icon = ENV_ICONS[env.id] ?? Sun;
+                    return (
+                      <SegmentedControlItem
+                        key={env.id}
+                        value={env.id}
+                        className="flex items-center justify-center gap-1 rounded-full py-1.5 text-xs font-semibold text-slate-600 data-checked:text-blue-600"
+                      >
+                        <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{env.label}</span>
+                      </SegmentedControlItem>
+                    );
+                  })}
+                </SegmentedControl>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-xs font-semibold text-slate-700">
+                  Canvas Size
+                </div>
+                <SegmentedControl
+                  aria-label="Canvas bounds"
+                  value={activePresetId}
+                  onValueChange={(value) => {
+                    const preset = WORLD_PRESET_LIST.find((p) => p.id === value);
+                    if (preset) setWorldBounds(preset.bounds);
+                  }}
+                  className="grid grid-cols-3 rounded-full bg-slate-200/70 p-0.5"
+                >
+                  <SegmentedControlIndicator className="rounded-full bg-white shadow-sm" />
+                  {WORLD_PRESET_LIST.map((preset) => (
+                    <SegmentedControlItem
+                      key={preset.id}
+                      value={preset.id}
+                      className="rounded-full py-1.5 text-[11px] font-semibold text-slate-600 data-checked:text-blue-600"
+                    >
+                      {preset.label.split(" ")[0]}
+                    </SegmentedControlItem>
+                  ))}
+                </SegmentedControl>
+              </div>
+
+              <Field className="flex flex-row items-center justify-between gap-3 pt-1">
+                <div>
+                  <FieldLabel className="text-xs font-semibold text-slate-800">
+                    Horizon Lock
+                  </FieldLabel>
+                  <FieldDescription className="text-[11px] text-slate-500">
+                    Keep camera upright like a turntable
+                  </FieldDescription>
+                </div>
+                <Switch
+                  checked={turntableMode}
+                  onCheckedChange={setTurntableMode}
+                >
+                  <SwitchThumb />
+                </Switch>
+              </Field>
+
+              <Field className="flex flex-row items-center justify-between gap-3">
+                <div>
+                  <FieldLabel className="text-xs font-semibold text-slate-800">
+                    Toybox Sounds
+                  </FieldLabel>
+                  <FieldDescription className="text-[11px] text-slate-500">
+                    Tactile pop &amp; snap foley
+                  </FieldDescription>
+                </div>
+                <Switch
+                  checked={soundEnabled}
+                  onCheckedChange={toggleSound}
+                >
+                  <SwitchThumb />
+                </Switch>
+              </Field>
+
+              <Button
+                onClick={() => {
+                  recenterCamera();
+                  toast("Camera recentered");
+                }}
+                className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Recenter Camera</span>
+              </Button>
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Precision Tools
+            </h3>
+            <div className="grid grid-cols-2 gap-1.5">
+              {ADVANCED_TOOLS.map((tool) => {
+                const Icon = tool.icon;
+                const active = mode === tool.id;
+                return (
+                  <Button
+                    key={tool.id}
+                    onClick={() => {
+                      setMode(tool.id);
+                      onOpenChange(false);
+                    }}
+                    className={cn(
+                      "flex h-10 items-center justify-between rounded-xl border px-3 text-xs font-semibold",
+                      active
+                        ? "border-blue-600 bg-blue-600 text-white hover:bg-blue-700"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    )}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{tool.label}</span>
+                    </span>
+                    <kbd className="rounded bg-black/10 px-1.5 py-0.5 text-[10px]">
+                      {tool.shortcut}
+                    </kbd>
+                  </Button>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="space-y-2">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Layers
+            </h3>
+            <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-1">
+              <Layers />
+            </div>
+          </section>
+
+          <section className="space-y-3 pb-4">
+            <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              Labs
+            </h3>
+
+            <div className="space-y-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
+              <Field className="flex flex-row items-center justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <FlaskConical
+                    className="mt-0.5 h-4 w-4 shrink-0 text-amber-500"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <FieldLabel className="text-xs font-semibold text-slate-800">
+                      Experimental Tools
+                    </FieldLabel>
+                    <FieldDescription className="text-[11px] text-slate-500">
+                      Sphere fill, flood fill &amp; perf telemetry
+                    </FieldDescription>
+                  </div>
+                </div>
+                <Switch
+                  checked={showExperimentalTools}
+                  onCheckedChange={handleToggleLabs}
+                >
+                  <SwitchThumb />
+                </Switch>
+              </Field>
+
+              {showExperimentalTools && (
+                <div className="space-y-2 border-t border-slate-200/70 pt-2.5">
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {EXPERIMENTAL_TOOLS.map((tool) => {
+                      const Icon = tool.icon;
+                      const active = mode === tool.id;
+                      return (
+                        <Button
+                          key={tool.id}
+                          onClick={() => {
+                            setMode(tool.id);
+                            onOpenChange(false);
+                          }}
+                          className={cn(
+                            "flex h-9 items-center justify-between rounded-xl border px-2.5 text-xs font-semibold",
+                            active
+                              ? "border-amber-500 bg-amber-500 text-white"
+                              : "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                          )}
+                        >
+                          <span className="flex items-center gap-1.5">
+                            <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>{tool.label}</span>
+                          </span>
+                          <kbd className="rounded bg-black/10 px-1 py-0.5 text-[10px]">
+                            {tool.shortcut}
+                          </kbd>
+                        </Button>
+                      );
+                    })}
+                  </div>
+
+                  <Field className="flex flex-row items-center justify-between gap-3 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <Compass className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                      <FieldLabel className="text-xs font-semibold text-slate-700">
+                        Perf HUD
+                      </FieldLabel>
+                    </div>
+                    <Switch
+                      checked={showPerfHud}
+                      onCheckedChange={togglePerfHud}
+                    >
+                      <SwitchThumb />
+                    </Switch>
+                  </Field>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </DrawerContent>
+    </Drawer>
+  );
+};

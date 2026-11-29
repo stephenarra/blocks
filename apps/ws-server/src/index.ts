@@ -1,10 +1,11 @@
 import { ModelRoom, type Env as ModelRoomEnv } from "./model-room";
 import { GameRoom, type GameRoomEnv } from "./game-room";
+import { DefenseRoom, type DefenseRoomEnv } from "./defense-room";
 import { normalizeRoomCode } from "@blocks/core";
 
-export { ModelRoom, GameRoom };
+export { ModelRoom, GameRoom, DefenseRoom };
 
-type Env = ModelRoomEnv & GameRoomEnv;
+type Env = ModelRoomEnv & GameRoomEnv & DefenseRoomEnv;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -50,6 +51,20 @@ const worker: ExportedHandler<Env> = {
       }
       const id = env.GAME_ROOM.idFromName(code);
       const stub = env.GAME_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
+    // Authoritative Tower Defense route: /defense/<room-code>[/status]
+    if (first === "defense") {
+      const code = normalizeRoomCode(segments[1] ?? "");
+      if (!code) {
+        return new Response("Missing defense room code", {
+          status: 400,
+          headers: corsHeaders,
+        });
+      }
+      const id = env.DEFENSE_ROOM.idFromName(code);
+      const stub = env.DEFENSE_ROOM.get(id);
       return stub.fetch(request);
     }
 

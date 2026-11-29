@@ -1,6 +1,107 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@layer ui-sdk;
+@import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
+@plugin "tailwindcss-animate";
+@custom-variant dark (&:where([data-theme="light"], [data-theme="light"] *));
+
+:root {
+  color-scheme: light;
+  --ui-background: #ffffff;
+  --ui-foreground: #0f172a;
+  --ui-muted: #f1f5f9;
+  --ui-muted-foreground: #475569;
+  --ui-border: #e2e8f0;
+  --ui-input: #cbd5e1;
+  --ui-primary: #2563eb;
+  --ui-primary-foreground: #ffffff;
+  --ui-destructive: #e11d48;
+  --ui-ring: #bfdbfe;
+  --ui-ring-border: #2563eb;
+  --ui-overlay: rgba(15, 23, 42, 0.35);
+  --ui-shadow:
+    0 4px 12px rgba(15, 23, 42, 0.08),
+    0 16px 40px -12px rgba(15, 23, 42, 0.16);
+  --ui-radius: 0.75rem;
+  --ui-font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, #e5e7eb);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+[data-slot="popover-content"] {
+  border-radius: 1rem;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--ui-shadow);
+  transition: opacity 140ms ease, transform 160ms cubic-bezier(0.2, 0.9, 0.3, 1);
+  transform-origin: var(--transform-origin);
+}
+
+[data-slot="popover-content"][data-starting-style],
+[data-slot="popover-content"][data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+[data-slot="popover-content"][data-presentation="sheet"] {
+  border-radius: 1.25rem 1.25rem 0 0;
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+[data-slot="tooltip-content"] {
+  border-radius: 0.5rem;
+  background: #0f172a;
+  color: #f8fafc;
+  border: none;
+  font-size: 0.75rem;
+  padding: 0.3rem 0.6rem;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.22);
+}
+
+[data-slot="segmented-control"] {
+  border-radius: 9999px;
+  padding: 0.2rem;
+  background: #f1f5f9;
+  border: none;
+}
+
+[data-slot="segmented-control-indicator"] {
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+[data-slot="segmented-control-item"] {
+  border-radius: 9999px;
+  font-weight: 600;
+  height: auto;
+}
+
+[data-slot="drawer-content"] {
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(18px);
+}
+
+[data-slot="dialog-content"] {
+  border-radius: 1rem;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--ui-shadow);
+}
 
 .sketch-picker,
 .chrome-picker {

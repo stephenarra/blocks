@@ -8,6 +8,175 @@ const HALF_PI = Math.PI / 2;
 const createCubeGeometry = (): THREE.BufferGeometry =>
   new THREE.BoxGeometry(1, 1, 1);
 
+const createSphereGeometry = (): THREE.BufferGeometry =>
+  new THREE.SphereGeometry(0.5, 24, 18);
+
+const createCapsuleGeometry = (): THREE.BufferGeometry =>
+  new THREE.CapsuleGeometry(0.32, 0.36, 8, 16);
+
+const createChuteGeometry = (): THREE.BufferGeometry => {
+  // U-shaped marble track channel running along X (walls on -Z and +Z, low floor at -Y)
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, -0.5);
+  shape.lineTo(0.5, -0.5);
+  shape.lineTo(0.5, 0.12);
+  shape.lineTo(0.34, 0.12);
+  shape.lineTo(0.34, -0.26);
+  shape.lineTo(-0.34, -0.26);
+  shape.lineTo(-0.34, 0.12);
+  shape.lineTo(-0.5, 0.12);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 1,
+    bevelEnabled: false,
+    steps: 1,
+  });
+  geo.translate(0, 0, -0.5);
+  // Extrude depth is along Z; rotate 90° around Y so the channel runs along X
+  geo.rotateY(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createBumperGeometry = (): THREE.BufferGeometry => {
+  // Flared pinball bumper cap with narrow base & cushioned ring
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.28, -0.5),
+    new THREE.Vector2(0.24, -0.15),
+    new THREE.Vector2(0.48, -0.05),
+    new THREE.Vector2(0.5, 0.18),
+    new THREE.Vector2(0.42, 0.42),
+    new THREE.Vector2(0.22, 0.5),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 20);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createPatrolBotGeometry = (): THREE.BufferGeometry => {
+  // Friendly droid / autonomous rover silhouette: rounded base + dome head + visor crest
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.36, -0.5),
+    new THREE.Vector2(0.44, -0.32),
+    new THREE.Vector2(0.38, -0.05),
+    new THREE.Vector2(0.26, 0.02),
+    new THREE.Vector2(0.38, 0.14),
+    new THREE.Vector2(0.36, 0.34),
+    new THREE.Vector2(0.2, 0.48),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 18);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createTurretGeometry = (): THREE.BufferGeometry => {
+  // Pedestal defense turret with octagonal base & raised emitter head
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.48, -0.5),
+    new THREE.Vector2(0.44, -0.25),
+    new THREE.Vector2(0.24, -0.15),
+    new THREE.Vector2(0.28, 0.08),
+    new THREE.Vector2(0.46, 0.16),
+    new THREE.Vector2(0.46, 0.38),
+    new THREE.Vector2(0.3, 0.5),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 8);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createPressurePlateGeometry = (): THREE.BufferGeometry => {
+  // Tactile octagonal sensor pad with recessed rim and raised trigger disc
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.49, -0.5),
+    new THREE.Vector2(0.46, -0.34),
+    new THREE.Vector2(0.36, -0.34),
+    new THREE.Vector2(0.36, -0.22),
+    new THREE.Vector2(0.3, -0.18),
+    new THREE.Vector2(0.01, -0.18),
+  ];
+  const geo = new THREE.LatheGeometry(points, 8);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createSwitchGeometry = (): THREE.BufferGeometry => {
+  // Chunky arcade console plinth with dome push-button cap
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.46, -0.5),
+    new THREE.Vector2(0.42, -0.1),
+    new THREE.Vector2(0.32, -0.02),
+    new THREE.Vector2(0.28, 0.24),
+    new THREE.Vector2(0.18, 0.42),
+    new THREE.Vector2(0.01, 0.46),
+  ];
+  const geo = new THREE.LatheGeometry(points, 12);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createLampGeometry = (): THREE.BufferGeometry => {
+  // Industrial beacon lantern with ribbed collar and faceted dome
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.38, -0.5),
+    new THREE.Vector2(0.34, -0.32),
+    new THREE.Vector2(0.24, -0.24),
+    new THREE.Vector2(0.36, -0.12),
+    new THREE.Vector2(0.44, 0.08),
+    new THREE.Vector2(0.4, 0.32),
+    new THREE.Vector2(0.22, 0.48),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 12);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createLauncherGeometry = (): THREE.BufferGeometry => {
+  // Spring-loaded catapult pad with coiled pedestal and flared launch deck
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.46, -0.5),
+    new THREE.Vector2(0.42, -0.36),
+    new THREE.Vector2(0.22, -0.28),
+    new THREE.Vector2(0.3, -0.16),
+    new THREE.Vector2(0.2, -0.06),
+    new THREE.Vector2(0.48, 0.06),
+    new THREE.Vector2(0.48, 0.2),
+    new THREE.Vector2(0.36, 0.24),
+    new THREE.Vector2(0.01, 0.24),
+  ];
+  const geo = new THREE.LatheGeometry(points, 8);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createSpawnerGeometry = (): THREE.BufferGeometry => {
+  // Tapered hopper dispenser with flared top rim and drop nozzle
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.22, -0.5),
+    new THREE.Vector2(0.24, -0.25),
+    new THREE.Vector2(0.44, 0.18),
+    new THREE.Vector2(0.48, 0.42),
+    new THREE.Vector2(0.38, 0.5),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 14);
+  geo.computeVertexNormals();
+  return geo;
+};
+
 const createWedgeGeometry = (): THREE.BufferGeometry => {
   const shape = new THREE.Shape();
   shape.moveTo(-0.5, -0.5);
@@ -265,9 +434,12 @@ const createShieldGeometry = (): THREE.BufferGeometry => {
 
 const geometryFactories = new Map<string, GeometryFactory>([
   ["cube", createCubeGeometry],
+  ["sphere", createSphereGeometry],
+  ["capsule", createCapsuleGeometry],
   ["wedge", createWedgeGeometry],
   ["corner_wedge", createCornerWedgeGeometry],
   ["cylinder", createCylinderGeometry],
+  ["chute", createChuteGeometry],
   ["arch", createArchGeometry],
   ["dome", createDomeGeometry],
   ["plate", createPlateGeometry],
@@ -279,6 +451,14 @@ const geometryFactories = new Map<string, GeometryFactory>([
   ["gyro", createGyroGeometry],
   ["blaster", createBlasterGeometry],
   ["shield", createShieldGeometry],
+  ["bumper", createBumperGeometry],
+  ["patrol_bot", createPatrolBotGeometry],
+  ["turret", createTurretGeometry],
+  ["pressure_plate", createPressurePlateGeometry],
+  ["switch", createSwitchGeometry],
+  ["lamp", createLampGeometry],
+  ["launcher", createLauncherGeometry],
+  ["spawner", createSpawnerGeometry],
 ]);
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();

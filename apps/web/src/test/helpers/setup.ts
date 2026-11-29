@@ -34,15 +34,8 @@ vi.mock("y-websocket", () => {
 });
 
 beforeAll(() => {
-  // https://github.com/radix-ui/primitives/issues/420#issuecomment-771615182
   global.ResizeObserver = class ResizeObserver {
-    cb: (d: unknown) => void;
-    constructor(cb: (d: unknown) => void) {
-      this.cb = cb;
-    }
-    observe() {
-      this.cb([{ borderBoxSize: { inlineSize: 0, blockSize: 0 } }]);
-    }
+    observe() {}
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
@@ -61,6 +54,32 @@ beforeAll(() => {
 
   // @ts-expect-error react act flag
   global.IS_REACT_ACT_ENVIRONMENT = true;
+
+  if (typeof HTMLElement !== "undefined") {
+    HTMLElement.prototype.showPopover = function () {};
+    HTMLElement.prototype.hidePopover = function () {};
+  }
+  if (typeof Element !== "undefined") {
+    Element.prototype.getAnimations = () => [];
+    Element.prototype.scrollIntoView = function () {};
+    Element.prototype.checkVisibility = () => true;
+    Element.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  }
+  if (typeof globalThis.CSS === "undefined" || !globalThis.CSS.supports) {
+    globalThis.CSS = {
+      ...(globalThis.CSS ?? {}),
+      supports: () => false,
+    } as unknown as typeof CSS;
+  }
+  if (typeof document !== "undefined") {
+    document.elementFromPoint = () => null;
+    document.elementsFromPoint = () => [];
+    document.head.append(
+      Object.assign(document.createElement("style"), {
+        textContent: "[popover] { display: block !important }",
+      })
+    );
+  }
 });
 
 afterAll(() => {

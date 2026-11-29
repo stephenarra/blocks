@@ -9,7 +9,7 @@ export interface EditorProfileDefinition {
   id: EditorUiMode;
   label: string;
   description: string;
-  chrome: "party" | "toybox" | "studio";
+  chrome: "toybox" | "studio";
   defaultSymmetry: Partial<SymmetryAxes>;
   defaultDetailScale: DetailScale;
   allowSubGrid: boolean;
@@ -21,21 +21,6 @@ export interface EditorProfileDefinition {
 }
 
 export const BUILTIN_EDITOR_PROFILES: readonly EditorProfileDefinition[] = [
-  {
-    id: "party",
-    label: "Party",
-    description:
-      "Fast 60-second creative sprint with Mirror X, Starter Chassis, and zero clutter.",
-    chrome: "party",
-    defaultSymmetry: { x: true, z: false, y: false, radial4: false },
-    defaultDetailScale: 1,
-    allowSubGrid: false,
-    allowLayers: false,
-    allowAdvancedTools: false,
-    allowExperimentalTools: false,
-    showPromptTimer: true,
-    showChassisQuickStart: true,
-  },
   {
     id: "toybox",
     label: "Toybox",

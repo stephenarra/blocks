@@ -7,9 +7,16 @@ import {
   IDENTITY_TRANSFORM,
 } from "@blocks/core";
 import {
+  collectNewRemoteActions,
   createSimulationRuntime,
+  electPhysicsHost,
+  isLocalPhysicsHost,
   partitionConnectedComponents,
+  readHostSimSnapshot,
   registerPartBehavior,
+  sendRemoteSimAction,
+  SIM_STATE_FIELD,
+  type SimAwarenessLike,
 } from "../index";
 
 describe("Simulation runtime (Rapier WASM)", () => {
@@ -91,6 +98,291 @@ describe("Simulation runtime (Rapier WASM)", () => {
     } finally {
       runtime.dispose();
       unregister();
+    }
+  });
+
+  it("drives autonomous patrol_bot motion and anchors static arena parts (bumper/turret/chute)", async () => {
+    const state = createDefaultSceneState();
+    applyCommand(state, {
+      type: "add_parts",
+      positions: [[0, 0, 0]],
+      color: "#F97316",
+      layer: DEFAULT_LAYER_ID,
+      kind: "patrol_bot",
+    });
+    applyCommand(state, {
+      type: "add_parts",
+      positions: [[5, 0, 5]],
+      color: "#F43F5E",
+      layer: DEFAULT_LAYER_ID,
+      kind: "bumper",
+    });
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      const bot = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.kind === "patrol_bot")
+      )!;
+      const bumper = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.kind === "bumper")
+      )!;
+
+      expect(bot.physicsMode).toBe("dynamic");
+      expect(bumper.physicsMode).toBe("static");
+
+      const startX = bot.position[0];
+      const startZ = bot.position[2];
+
+      for (let i = 0; i < 30; i++) {
+        runtime.step(1 / 60);
+      }
+
+      const movedDist = Math.hypot(
+        bot.position[0] - startX,
+        bot.position[2] - startZ
+      );
+      expect(movedDist).toBeGreaterThan(0.5);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("propagates live wire signals from a toggled switch to spawn a rolling marble", async () => {
+    const state = createDefaultSceneState();
+    const swRes = applyCommand(state, {
+      type: "add_parts",
+      positions: [[-2, 0, 0]],
+      color: "#06B6D4",
+      layer: DEFAULT_LAYER_ID,
+      kind: "switch",
+    });
+    const spawnerRes = applyCommand(state, {
+      type: "add_parts",
+      positions: [[2, 4, 0]],
+      color: "#F59E0B",
+      layer: DEFAULT_LAYER_ID,
+      kind: "spawner",
+    });
+    const switchId = swRes.createdPartIds[0]!;
+    const spawnerId = spawnerRes.createdPartIds[0]!;
+
+    applyCommand(state, {
+      type: "add_wire",
+      fromPartId: switchId,
+      toPartId: spawnerId,
+      color: "#06B6D4",
+    });
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      const initialCount = runtime.bodies.length;
+      const switchBody = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.kind === "switch")
+      )!;
+
+      // Toggle the switch ON and step physics
+      expect(runtime.toggleBodySwitches(switchBody.id)).toBe(true);
+      runtime.step(1 / 60);
+      runtime.step(1 / 60);
+
+      // Signal propagated along the wire and spawned a new rolling sphere
+      expect(runtime.activeSignals.has(switchId)).toBe(true);
+      expect(runtime.activeSignals.has(spawnerId)).toBe(true);
+      expect(runtime.bodies.length).toBe(initialCount + 1);
+      expect(
+        runtime.bodies.some((b) => b.parts.some((p) => p.kind === "sphere"))
+      ).toBe(true);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("hot-syncs newly added and removed blueprint parts into a running simulation without resetting moving bodies", async () => {
+    const state = createDefaultSceneState();
+    const ballRes = applyCommand(state, {
+      type: "add_parts",
+      positions: [[0, 6, 0]],
+      color: "#F97316",
+      layer: DEFAULT_LAYER_ID,
+      kind: "sphere",
+    });
+    const ballId = ballRes.createdPartIds[0]!;
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      // Step so the ball falls partway
+      for (let i = 0; i < 15; i++) {
+        runtime.step(1 / 60);
+      }
+      const ballBody = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.id === ballId)
+      )!;
+      const fallenY = ballBody.position[1];
+      expect(fallenY).toBeLessThan(5.6);
+
+      // Hot-add a static bumper while simulation is live
+      const bumperRes = applyCommand(state, {
+        type: "add_parts",
+        positions: [[3, 0, 3]],
+        color: "#F43F5E",
+        layer: DEFAULT_LAYER_ID,
+        kind: "bumper",
+      });
+      const bumperId = bumperRes.createdPartIds[0]!;
+      runtime.syncBlueprint(state);
+
+      // Ball kept its fallen position; bumper is now live in Rapier
+      expect(ballBody.position[1]).toBeCloseTo(fallenY, 2);
+      expect(
+        runtime.bodies.some((b) => b.parts.some((p) => p.id === bumperId))
+      ).toBe(true);
+
+      // Hot-remove the bumper
+      applyCommand(state, { type: "remove_parts", ids: [bumperId] });
+      runtime.syncBlueprint(state);
+      expect(
+        runtime.bodies.some((b) => b.parts.some((p) => p.id === bumperId))
+      ).toBe(false);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("keeps thrusters idle until powered by a wired switch", async () => {
+    const state = createDefaultSceneState();
+    const swRes = applyCommand(state, {
+      type: "add_parts",
+      positions: [[-3, 0, 0]],
+      color: "#06B6D4",
+      layer: DEFAULT_LAYER_ID,
+      kind: "switch",
+    });
+    const thrRes = applyCommand(state, {
+      type: "add_parts",
+      positions: [[0, 0, 0]],
+      color: "#EF4444",
+      layer: DEFAULT_LAYER_ID,
+      kind: "thruster",
+      props: { thrustForce: 40 },
+    });
+    const switchId = swRes.createdPartIds[0]!;
+    const thrusterId = thrRes.createdPartIds[0]!;
+
+    applyCommand(state, {
+      type: "add_wire",
+      fromPartId: switchId,
+      toPartId: thrusterId,
+      color: "#06B6D4",
+    });
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      const switchBody = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.id === switchId)
+      )!;
+      const thrusterBody = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.id === thrusterId)
+      )!;
+
+      // Unpowered thruster stays grounded
+      for (let i = 0; i < 20; i++) runtime.step(1 / 60);
+      expect(thrusterBody.position[1]).toBeLessThan(0.5);
+
+      // Flip the switch ON -> thruster ignites and launches upward!
+      runtime.toggleBodySwitches(switchBody.id);
+      for (let i = 0; i < 30; i++) runtime.step(1 / 60);
+      expect(thrusterBody.position[1]).toBeGreaterThan(1.0);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("syncs host physics snapshots to peers, elects lowest clientID, and captures live checkpoints", async () => {
+    const state = createDefaultSceneState();
+    const ballRes = applyCommand(state, {
+      type: "add_parts",
+      positions: [[0, 6, 0]],
+      color: "#F97316",
+      layer: DEFAULT_LAYER_ID,
+      kind: "sphere",
+    });
+    const ballId = ballRes.createdPartIds[0]!;
+
+    const hostRuntime = await createSimulationRuntime(state);
+    const peerRuntime = await createSimulationRuntime(state);
+
+    // Mock two connected Awareness clients (Host = 10, Peer = 42)
+    const sharedStates = new Map<number, Record<string, unknown>>([
+      [10, {}],
+      [42, {}],
+    ]);
+    const makeAwareness = (clientID: number): SimAwarenessLike => ({
+      clientID,
+      getStates: () => sharedStates,
+      setLocalStateField: (field, value) => {
+        const cur = sharedStates.get(clientID) ?? {};
+        sharedStates.set(clientID, { ...cur, [field]: value });
+      },
+      on: () => {},
+      off: () => {},
+    });
+
+    const hostAwareness = makeAwareness(10);
+    const peerAwareness = makeAwareness(42);
+
+    try {
+      expect(electPhysicsHost(hostAwareness)).toBe(10);
+      expect(isLocalPhysicsHost(hostAwareness)).toBe(true);
+      expect(isLocalPhysicsHost(peerAwareness)).toBe(false);
+
+      // Step ONLY the host; ball falls under gravity
+      for (let i = 0; i < 25; i++) hostRuntime.step(1 / 60);
+      const hostBall = hostRuntime.bodies.find((b) =>
+        b.parts.some((p) => p.id === ballId)
+      )!;
+      const peerBall = peerRuntime.bodies.find((b) =>
+        b.parts.some((p) => p.id === ballId)
+      )!;
+      expect(hostBall.position[1]).toBeLessThan(5.0);
+      expect(peerBall.position[1]).toBe(6);
+
+      // Host broadcasts snapshot -> Peer applies it
+      hostAwareness.setLocalStateField(SIM_STATE_FIELD, {
+        hostId: 10,
+        seq: 1,
+        snapshot: hostRuntime.exportSnapshot(),
+      });
+      const remote = readHostSimSnapshot(peerAwareness);
+      expect(remote).not.toBeNull();
+      peerRuntime.applyRemoteSnapshot(remote!.snapshot);
+      expect(peerBall.position[1]).toBeCloseTo(hostBall.position[1], 2);
+
+      // Peer sends remote control activation -> Host collects & deduplicates it
+      sendRemoteSimAction(peerAwareness, {
+        type: "activate_control",
+        bodyId: hostBall.id,
+      });
+      const seen = new Map<number, number>();
+      const firstBatch = collectNewRemoteActions(hostAwareness, seen);
+      expect(firstBatch).toHaveLength(1);
+      expect(firstBatch[0]?.type).toBe("activate_control");
+      expect(collectNewRemoteActions(hostAwareness, seen)).toHaveLength(0);
+
+      // Capture live checkpoint records the fallen ball position
+      const checkpoint = hostRuntime.captureLiveSceneState(state);
+      expect(checkpoint.parts[ballId]!.position[1]).toBeLessThan(5.0);
+
+      // Live Arena nudge moves a dynamic body immediately
+      applyCommand(state, {
+        type: "update_parts",
+        ids: [ballId],
+        patch: { position: [2, 8, 0] },
+      });
+      hostRuntime.syncBlueprint(state);
+      expect(hostBall.position).toEqual([2, 8, 0]);
+    } finally {
+      hostRuntime.dispose();
+      peerRuntime.dispose();
     }
   });
 });
