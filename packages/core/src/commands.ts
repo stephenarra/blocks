@@ -5,6 +5,7 @@ import {
   getSpherePositions,
 } from "./math";
 import { DEFAULT_PART_KIND, normalizeRotation } from "./parts";
+import { rotateStampParts } from "./stamps";
 import {
   Command,
   createDefaultSceneState,
@@ -359,6 +360,56 @@ export const applyCommand = (
         },
         options
       );
+    }
+
+    case "stamp_parts": {
+      if (!command.parts.length || !command.layer) {
+        return result;
+      }
+      if (!state.layers[command.layer]?.visible) {
+        return result;
+      }
+
+      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const rotated = rotateStampParts(command.parts, command.rotationY ?? 0);
+
+      for (const part of rotated) {
+        const pos: Position = [
+          command.origin[0] + part.offset[0],
+          command.origin[1] + part.offset[1],
+          command.origin[2] + part.offset[2],
+        ];
+        if (hasCubeAtLayer(index, state.cubes, pos, command.layer)) {
+          continue;
+        }
+        const id = genId();
+        const kind =
+          part.kind && part.kind !== DEFAULT_PART_KIND ? part.kind : undefined;
+        const rotation = normalizeRotation(part.rotation);
+        const color = part.useActiveColor
+          ? command.color
+          : part.color ?? command.color;
+        const material = part.material ?? command.material;
+
+        state.cubes[id] = {
+          position: pos,
+          color,
+          layer: command.layer,
+          ...(material ? { material } : {}),
+          ...(kind ? { kind } : {}),
+          ...(rotation ? { rotation: [...rotation] } : {}),
+        };
+        const key = coordKey(pos);
+        const bucket = index.get(key);
+        if (bucket) {
+          bucket.push(id);
+        } else {
+          index.set(key, [id]);
+        }
+        result.createdCubeIds.push(id);
+        result.changed = true;
+      }
+      return result;
     }
 
     case "add_layer": {

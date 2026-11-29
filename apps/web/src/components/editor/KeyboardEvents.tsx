@@ -8,6 +8,7 @@ import {
   EXTRUDE_MODE,
   SELECT_MODE,
   SPHERE_MODE,
+  STAMP_MODE,
 } from "@/stores/editor/store";
 
 export default function KeyboardEvents() {
@@ -22,6 +23,7 @@ export default function KeyboardEvents() {
 
   useHotkeys("v", () => setMode(SELECT_MODE), { preventDefault: true });
   useHotkeys("d", () => setMode(DRAW_MODE), { preventDefault: true });
+  useHotkeys("s", () => setMode(STAMP_MODE), { preventDefault: true });
   useHotkeys("e", () => setMode(ERASE_MODE), { preventDefault: true });
   useHotkeys("c", () => setMode(COLOR_MODE), { preventDefault: true });
   useHotkeys("b", () => setMode(BUCKET_MODE), { preventDefault: true });

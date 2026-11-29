@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MaterialIdSchema } from "./materials";
 import { QuarterTurnSchema } from "./parts";
+import { StampPartSchema } from "./stamps";
 
 export const DEFAULT_GRID_SIZE = 21;
 export const BLOCK_SIZE = 1;
@@ -15,6 +16,7 @@ export const COLOR_MODE = "color" as const;
 export const BUCKET_MODE = "bucket" as const;
 export const EXTRUDE_MODE = "extrude" as const;
 export const SPHERE_MODE = "sphere" as const;
+export const STAMP_MODE = "stamp" as const;
 
 export const TOOL_MODES = [
   DRAW_MODE,
@@ -24,6 +26,7 @@ export const TOOL_MODES = [
   BUCKET_MODE,
   EXTRUDE_MODE,
   SPHERE_MODE,
+  STAMP_MODE,
 ] as const;
 
 export const ToolModeSchema = z.enum(TOOL_MODES);
@@ -146,6 +149,15 @@ export const CommandSchema = z.discriminatedUnion("type", [
     start: PositionSchema,
     direction: PositionSchema,
     maxCount: z.number().int().positive().max(2000).optional(),
+  }),
+  z.object({
+    type: z.literal("stamp_parts"),
+    origin: PositionSchema,
+    parts: z.array(StampPartSchema),
+    color: z.string(),
+    layer: z.string(),
+    material: MaterialIdSchema.optional(),
+    rotationY: z.number().int().min(0).max(3).optional(),
   }),
   z.object({
     type: z.literal("add_layer"),

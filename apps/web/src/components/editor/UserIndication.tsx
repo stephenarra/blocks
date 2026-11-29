@@ -1,7 +1,9 @@
+import { getStampDefinition, rotateStampParts } from "@blocks/core";
 import {
   type AwarenessProps,
   COLOR_MODE,
   DRAW_MODE,
+  STAMP_MODE,
 } from "@/stores/editor/store";
 import { useStore, useUsers } from "@/stores/editor/useStore";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
@@ -21,6 +23,38 @@ export default function UserIndication() {
       {Array.from(users.entries())
         .filter(([, data]) => data.position)
         .map(([id, data]) => {
+          const opacity = id === clientId ? 0.5 : 0.3;
+
+          if (data.mode === STAMP_MODE) {
+            const stamp = getStampDefinition(data.activeStampId);
+            const rotatedParts = rotateStampParts(
+              stamp.parts,
+              data.partRotation?.[1] ?? 0
+            );
+            return (
+              <group key={id} position={data.position}>
+                {rotatedParts.map((part, idx) => (
+                  <mesh
+                    key={idx}
+                    position={part.offset}
+                    rotation={quarterTurnToRadians(part.rotation)}
+                    geometry={getPartGeometry(part.kind)}
+                  >
+                    <meshBasicMaterial
+                      color={
+                        part.useActiveColor
+                          ? data.color
+                          : part.color ?? data.color
+                      }
+                      opacity={opacity}
+                      transparent={true}
+                    />
+                  </mesh>
+                ))}
+              </group>
+            );
+          }
+
           const isDraw = data.mode === DRAW_MODE;
           const geometry = getPartGeometry(isDraw ? data.partKind : "cube");
           const rotation = isDraw
@@ -36,7 +70,7 @@ export default function UserIndication() {
             >
               <meshBasicMaterial
                 color={getColor(data)}
-                opacity={id === clientId ? 0.5 : 0.3}
+                opacity={opacity}
                 transparent={true}
               />
             </mesh>

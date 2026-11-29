@@ -6,12 +6,18 @@ import {
   Pencil,
   Redo2,
   RotateCw,
+  Stamp,
   Undo2,
 } from "lucide-react";
-import { listPartDefinitions } from "@blocks/core";
+import { listPartDefinitions, listStampDefinitions } from "@blocks/core";
 import { Popover, PopoverContent, PopoverTrigger } from "@/lib/ui/popover";
 import { cn } from "@/lib/utils";
-import { COLOR_MODE, DRAW_MODE, ERASE_MODE } from "@/stores/editor/store";
+import {
+  COLOR_MODE,
+  DRAW_MODE,
+  ERASE_MODE,
+  STAMP_MODE,
+} from "@/stores/editor/store";
 import {
   useActions,
   useLocalState,
@@ -20,16 +26,22 @@ import {
 import { ToyboxPalettePicker } from "./ColorPicker";
 
 const SHAPE_PARTS = listPartDefinitions("shape");
+const STAMPS = listStampDefinitions();
 
 export const ToyboxDock = () => {
-  const { setMode, setPartKind, rotatePart, undo, redo } = useActions();
-  const { mode, color, partKind, partRotation } = useLocalState();
+  const { setMode, setPartKind, setStampId, rotatePart, undo, redo } =
+    useActions();
+  const { mode, color, partKind, partRotation, activeStampId } =
+    useLocalState();
   const { undoStack, redoStack } = useUndoStack();
   const [shapesOpen, setShapesOpen] = useState(false);
+  const [stampsOpen, setStampsOpen] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
 
   const activePartLabel =
     SHAPE_PARTS.find((p) => p.kind === partKind)?.label ?? "Block";
+  const activeStampLabel =
+    STAMPS.find((s) => s.id === activeStampId)?.label ?? "Stamps";
   const yDegrees = (partRotation[1] ?? 0) * 90;
 
   return (
@@ -85,6 +97,52 @@ export const ToyboxDock = () => {
                 )}
               >
                 {part.label}
+              </button>
+            ))}
+          </div>
+        </PopoverContent>
+      </Popover>
+
+      {/* Stamps Popover */}
+      <Popover open={stampsOpen} onOpenChange={setStampsOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "flex h-12 min-w-[58px] flex-col items-center justify-center rounded-xl px-2 text-[11px] font-semibold transition-all active:scale-95",
+              mode === STAMP_MODE
+                ? "bg-purple-500 text-white shadow-sm"
+                : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+            )}
+          >
+            <Stamp className="h-4 w-4" />
+            <span className="max-w-[56px] truncate">
+              {mode === STAMP_MODE ? activeStampLabel : "Stamps"}
+            </span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" className="w-64 p-3">
+          <div className="mb-2 text-xs font-semibold text-gray-700">
+            Kitbash Stamps
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {STAMPS.map((stamp) => (
+              <button
+                key={stamp.id}
+                type="button"
+                onClick={() => {
+                  setStampId(stamp.id);
+                  setMode(STAMP_MODE);
+                  setStampsOpen(false);
+                }}
+                className={cn(
+                  "rounded-lg border px-2 py-2 text-xs font-semibold transition-colors active:scale-95",
+                  mode === STAMP_MODE && activeStampId === stamp.id
+                    ? "border-purple-500 bg-purple-500 text-white"
+                    : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
+                )}
+              >
+                {stamp.label}
               </button>
             ))}
           </div>

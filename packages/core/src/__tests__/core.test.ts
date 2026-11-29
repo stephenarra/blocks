@@ -21,14 +21,17 @@ import {
   getPartDefinition,
   getPositionsFromBounds,
   getSpherePositions,
+  getStampDefinition,
   getVisibleCubes,
   hasCubeAtLayer,
   listPartDefinitions,
+  listStampDefinitions,
   normalizeRotation,
   parseCoordKey,
   readSceneStateFromYDoc,
   registerPart,
   rotateQuarterTurn,
+  rotateStampParts,
   snapPosition,
   YJS_ROOT_MAP,
 } from "../index";
@@ -397,6 +400,53 @@ describe("@blocks/core Yjs codec", () => {
     expect(afterReset.cubes[wedgeId]?.rotation).toBeUndefined();
     expect(afterReset.cubes[wedgeId]?.kind).toBeUndefined();
 
+    ydoc.destroy();
+  });
+
+  it("supports Kitbash Stamp registry, Y-rotation, and atomic stamp_parts undo", () => {
+    const stamps = listStampDefinitions();
+    expect(stamps.map((s) => s.id)).toContain("tree");
+    expect(stamps.map((s) => s.id)).toContain("rocket");
+
+    const rotated = rotateStampParts(
+      [{ offset: [1, 0, 0], kind: "wedge", rotation: [0, 0, 0] }],
+      1
+    );
+    expect(rotated[0]?.offset).toEqual([0, 0, -1]);
+    expect(rotated[0]?.rotation).toEqual([0, 1, 0]);
+
+    const ydoc = createEmptyYDoc();
+    const ymap = ydoc.getMap(YJS_ROOT_MAP);
+    const undoManager = new Y.UndoManager(ymap, {
+      captureTimeout: Infinity,
+      trackedOrigins: new Set(["local"]),
+    });
+
+    const rocket = getStampDefinition("rocket");
+    const res = applyCommandToYDoc(
+      ydoc,
+      {
+        type: "stamp_parts",
+        origin: [5, 0, 5],
+        parts: [...rocket.parts],
+        color: "#3B82F6",
+        layer: DEFAULT_LAYER_ID,
+        rotationY: 1,
+      },
+      { origin: "local" }
+    );
+    undoManager.stopCapturing();
+
+    expect(res.createdCubeIds.length).toBe(rocket.parts.length);
+    expect(Object.keys(readSceneStateFromYDoc(ydoc).cubes)).toHaveLength(
+      rocket.parts.length
+    );
+
+    // Single undo removes the entire stamp atomically
+    undoManager.undo();
+    expect(Object.keys(readSceneStateFromYDoc(ydoc).cubes)).toHaveLength(0);
+
+    undoManager.destroy();
     ydoc.destroy();
   });
 });

@@ -17,15 +17,18 @@ import {
   DEFAULT_MATERIAL_ID,
   DEFAULT_PART_KIND,
   DEFAULT_ROTATION,
+  DEFAULT_STAMP_ID,
   DRAW_MODE,
   ERASE_MODE,
   expandSymmetryPositions,
   EXTRUDE_MODE,
   getCubeIdsInBounds,
+  getStampDefinition,
   readSceneStateFromYDoc,
   rotateQuarterTurn,
   SELECT_MODE,
   SPHERE_MODE,
+  STAMP_MODE,
   YJS_ROOT_MAP,
   type Bounds3,
   type Command,
@@ -42,6 +45,15 @@ import {
 } from "@blocks/core";
 
 import { env } from "@/env.mjs";
+import {
+  playEraseSound,
+  playPaintSound,
+  playPlaceSound,
+  playRotateSound,
+  playStampSound,
+  playUndoSound,
+  setSoundEnabled,
+} from "@/lib/sound";
 
 export {
   DRAW_MODE,
@@ -51,6 +63,7 @@ export {
   BUCKET_MODE,
   EXTRUDE_MODE,
   SPHERE_MODE,
+  STAMP_MODE,
   type Position,
   type Layer,
   type Cube,
@@ -77,6 +90,8 @@ export interface LocalState {
   material: MaterialId;
   partKind: string;
   partRotation: QuarterTurn;
+  activeStampId: string;
+  soundEnabled: boolean;
   symmetry: SymmetryAxes;
   position: Position | null;
   activeLayer: string;
@@ -94,6 +109,7 @@ export interface AwarenessProps {
   position: Position;
   partKind?: string;
   partRotation?: QuarterTurn;
+  activeStampId?: string;
 }
 
 export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
@@ -103,6 +119,8 @@ const DEFAULT_LOCAL_STATE: LocalState = {
   material: DEFAULT_MATERIAL_ID,
   partKind: DEFAULT_PART_KIND,
   partRotation: [...DEFAULT_ROTATION],
+  activeStampId: DEFAULT_STAMP_ID,
+  soundEnabled: true,
   symmetry: { x: false, y: false, z: false },
   position: null,
   activeLayer: DEFAULT_LAYER_ID,
@@ -119,6 +137,7 @@ const AWARENESS_PROPS = [
   "mode",
   "partKind",
   "partRotation",
+  "activeStampId",
 ] as const;
 const LOCAL_ORIGIN = "local";
 const wsServerUrl = env.NEXT_PUBLIC_WS_SERVER || "ws://localhost:4444";
@@ -272,7 +291,7 @@ export const createStore = (model: Model) => {
       const expanded = hasSymmetry(localState.symmetry)
         ? expandSymmetryPositions(positions, localState.symmetry)
         : positions;
-      actions.dispatch({
+      const res = actions.dispatch({
         type: "add_cubes",
         positions: expanded,
         color: localState.color,
@@ -281,10 +300,32 @@ export const createStore = (model: Model) => {
         rotation: [...localState.partRotation],
         layer: localState.activeLayer,
       });
+      if (res.changed) {
+        playPlaceSound(Math.min(6, res.createdCubeIds.length - 1));
+      }
+    },
+
+    placeStamp: (origin: Position, stampId?: string) => {
+      const stamp = getStampDefinition(stampId ?? localState.activeStampId);
+      const res = actions.dispatch({
+        type: "stamp_parts",
+        origin,
+        parts: [...stamp.parts],
+        color: localState.color,
+        material: localState.material,
+        layer: localState.activeLayer,
+        rotationY: localState.partRotation[1] ?? 0,
+      });
+      if (res.changed) {
+        playStampSound();
+      }
     },
 
     removeCubes: (ids: string[]) => {
-      actions.dispatch({ type: "remove_cubes", ids });
+      const res = actions.dispatch({ type: "remove_cubes", ids });
+      if (res.changed) {
+        playEraseSound();
+      }
     },
 
     updateCubes: (ids: string[], data: Partial<Cube>) => {
@@ -296,6 +337,9 @@ export const createStore = (model: Model) => {
         color: localState.color,
         material: localState.material,
       });
+      if (ids.length) {
+        playPaintSound();
+      }
     },
 
     floodFill: (start: Position) => {
@@ -360,9 +404,20 @@ export const createStore = (model: Model) => {
       const next = rotateQuarterTurn(localState.partRotation, axis, delta);
       localState.partRotation = next;
       provider.awareness.setLocalStateField("partRotation", [...next]);
+      playRotateSound();
       if (localState.selected.length) {
         actions.updateCubes([...localState.selected], { rotation: [...next] });
       }
+    },
+
+    setStampId: (stampId: string) => {
+      localState.activeStampId = stampId;
+      provider.awareness.setLocalStateField("activeStampId", stampId);
+    },
+
+    toggleSound: () => {
+      localState.soundEnabled = !localState.soundEnabled;
+      setSoundEnabled(localState.soundEnabled);
     },
 
     resetPartRotation: () => {
@@ -480,8 +535,18 @@ export const createStore = (model: Model) => {
       localState.selected = append ? xor(localState.selected, ids) : ids;
     },
 
-    undo: () => undoManager.undo(),
-    redo: () => undoManager.redo(),
+    undo: () => {
+      if (undoManager.undoStack.length) {
+        undoManager.undo();
+        playUndoSound();
+      }
+    },
+    redo: () => {
+      if (undoManager.redoStack.length) {
+        undoManager.redo();
+        playPlaceSound(2);
+      }
+    },
   };
 
   return {

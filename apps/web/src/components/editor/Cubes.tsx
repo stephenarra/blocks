@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
+import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
   DEFAULT_MATERIAL_ID,
@@ -21,6 +22,14 @@ export interface CubeRenderItem {
 
 const dummy = new THREE.Object3D();
 const tempColor = new THREE.Color();
+const POP_DURATION_MS = 180;
+
+/** Snappy overshoot spring curve: 0.2 -> ~1.08 -> 1.0 */
+const easeOutBack = (t: number): number => {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+};
 
 const PartMaterialInstancedGroup = ({
   kind,
@@ -32,6 +41,8 @@ const PartMaterialInstancedGroup = ({
   cubes: CubeRenderItem[];
 }) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
+  const seenIdsRef = useRef<Set<string> | null>(null);
+  const spawnTimesRef = useRef<Map<string, number>>(new Map());
   const mat = MATERIALS[materialId] ?? MATERIALS[DEFAULT_MATERIAL_ID];
   const geometry = useMemo(() => getPartGeometry(kind), [kind]);
 
@@ -39,22 +50,81 @@ const PartMaterialInstancedGroup = ({
     const mesh = meshRef.current;
     if (!mesh) return;
 
+    const now = typeof performance !== "undefined" ? performance.now() : 0;
+    const isInitialMount = seenIdsRef.current === null;
+    const prevSeen = seenIdsRef.current ?? new Set<string>();
+    const nextSeen = new Set<string>();
+
     for (let i = 0; i < cubes.length; i++) {
       const cube = cubes[i]!;
+      nextSeen.add(cube.id);
+
+      let scale = 1;
+      if (!isInitialMount && !prevSeen.has(cube.id)) {
+        spawnTimesRef.current.set(cube.id, now);
+        scale = 0.25;
+      } else {
+        const startedAt = spawnTimesRef.current.get(cube.id);
+        if (startedAt !== undefined) {
+          const t = Math.min(1, (now - startedAt) / POP_DURATION_MS);
+          if (t >= 1) {
+            spawnTimesRef.current.delete(cube.id);
+            scale = 1;
+          } else {
+            scale = 0.25 + 0.75 * easeOutBack(t);
+          }
+        }
+      }
+
       dummy.position.set(cube.position[0], cube.position[1], cube.position[2]);
       const [rx, ry, rz] = quarterTurnToRadians(cube.rotation);
       dummy.rotation.set(rx, ry, rz, "XYZ");
+      dummy.scale.setScalar(scale);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       tempColor.set(cube.color);
       mesh.setColorAt(i, tempColor);
     }
 
+    seenIdsRef.current = nextSeen;
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) {
       mesh.instanceColor.needsUpdate = true;
     }
   }, [cubes]);
+
+  useFrame(() => {
+    if (spawnTimesRef.current.size === 0) return;
+    const mesh = meshRef.current;
+    if (!mesh) return;
+
+    const now = typeof performance !== "undefined" ? performance.now() : 0;
+    let updated = false;
+
+    for (let i = 0; i < cubes.length; i++) {
+      const cube = cubes[i]!;
+      const startedAt = spawnTimesRef.current.get(cube.id);
+      if (startedAt === undefined) continue;
+
+      const t = Math.min(1, (now - startedAt) / POP_DURATION_MS);
+      const scale = t >= 1 ? 1 : 0.25 + 0.75 * easeOutBack(t);
+      if (t >= 1) {
+        spawnTimesRef.current.delete(cube.id);
+      }
+
+      dummy.position.set(cube.position[0], cube.position[1], cube.position[2]);
+      const [rx, ry, rz] = quarterTurnToRadians(cube.rotation);
+      dummy.rotation.set(rx, ry, rz, "XYZ");
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      updated = true;
+    }
+
+    if (updated) {
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  });
 
   if (cubes.length === 0) return null;
 

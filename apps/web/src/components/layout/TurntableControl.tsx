@@ -1,11 +1,19 @@
 import { useRef } from "react";
-import { Compass, Lock, RotateCcw, Unlock } from "lucide-react";
+import {
+  Compass,
+  Lock,
+  RotateCcw,
+  Unlock,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
 
 export const TurntableControl = () => {
-  const { orbitCameraYaw, recenterCamera, setTurntableMode } = useActions();
-  const { turntableMode } = useLocalState();
+  const { orbitCameraYaw, recenterCamera, setTurntableMode, toggleSound } =
+    useActions();
+  const { turntableMode, soundEnabled } = useLocalState();
   const lastX = useRef<number | null>(null);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -87,6 +95,25 @@ export const TurntableControl = () => {
           <Lock className="h-3.5 w-3.5" />
         ) : (
           <Unlock className="h-3.5 w-3.5" />
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={toggleSound}
+        title={soundEnabled ? "Mute toybox sounds" : "Enable toybox sounds"}
+        aria-label={soundEnabled ? "Mute sounds" : "Unmute sounds"}
+        className={cn(
+          "flex h-7 w-7 items-center justify-center rounded-full transition-colors active:scale-95",
+          soundEnabled
+            ? "text-gray-600 hover:bg-gray-100"
+            : "bg-gray-100 text-gray-400 hover:bg-gray-200"
+        )}
+      >
+        {soundEnabled ? (
+          <Volume2 className="h-3.5 w-3.5" />
+        ) : (
+          <VolumeX className="h-3.5 w-3.5" />
         )}
       </button>
     </div>

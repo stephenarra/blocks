@@ -16,6 +16,7 @@ import Controls from "@/components/layout/UndoControls";
 import { ColorPicker } from "@/components/layout/ColorPicker";
 import { MaterialPicker } from "@/components/layout/MaterialPicker";
 import { PartPicker } from "@/components/layout/PartPicker";
+import { StampPicker } from "@/components/layout/StampPicker";
 import { ToyboxDock } from "@/components/layout/ToyboxDock";
 import { TurntableControl } from "@/components/layout/TurntableControl";
 import Layers from "@/components/layout/Layers";
@@ -182,6 +183,7 @@ const Editor = () => {
               <div className="flex flex-col gap-2 p-2">
                 <ColorPicker />
                 <PartPicker />
+                <StampPicker />
                 <MaterialPicker />
                 <Layers />
               </div>
@@ -194,6 +196,7 @@ const Editor = () => {
               <div className="flex flex-col gap-2 p-2">
                 <ColorPicker />
                 <PartPicker />
+                <StampPicker />
                 <MaterialPicker />
                 <Layers />
               </div>

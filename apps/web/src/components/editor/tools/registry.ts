@@ -6,6 +6,7 @@ import {
   PaintBucket,
   Paintbrush,
   Pencil,
+  Stamp,
 } from "lucide-react";
 import {
   BUCKET_MODE,
@@ -15,6 +16,7 @@ import {
   EXTRUDE_MODE,
   SELECT_MODE,
   SPHERE_MODE,
+  STAMP_MODE,
   type ToolMode,
 } from "@blocks/core";
 import type { ToolDefinition } from "./types";
@@ -124,11 +126,23 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
       actions.fillSphere(drag.start, radius, drag.shiftKey);
     },
   },
+  [STAMP_MODE]: {
+    id: STAMP_MODE,
+    label: "Stamp",
+    shortcut: "S",
+    icon: Stamp,
+    hoverOut: true,
+    supportsDrag: false,
+    onClick: (actions, hit) => {
+      actions.placeStamp(hit.position);
+    },
+  },
 };
 
 export const TOOL_LIST: readonly ToolDefinition[] = [
   TOOLS[SELECT_MODE],
   TOOLS[DRAW_MODE],
+  TOOLS[STAMP_MODE],
   TOOLS[ERASE_MODE],
   TOOLS[COLOR_MODE],
   TOOLS[BUCKET_MODE],

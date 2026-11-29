@@ -105,6 +105,20 @@ describe("Cubes", () => {
     expect(store.localState.cameraAction?.deltaYaw).toBe(0.5);
   });
 
+  it("places a multi-part Kitbash Stamp atomically and toggles sound", () => {
+    const { store } = renderWithProviders(<Scene />);
+    store.actions.setStampId("tree");
+    store.actions.placeStamp([5, 0, 5]);
+    expect(Object.keys(store.sharedState.cubes).length).toBeGreaterThan(5);
+
+    store.actions.undo();
+    expect(Object.keys(store.sharedState.cubes).length).toBe(0);
+
+    expect(store.localState.soundEnabled).toBe(true);
+    store.actions.toggleSound();
+    expect(store.localState.soundEnabled).toBe(false);
+  });
+
   it("supports undo and redo via direct Yjs transactions", () => {
     const { store } = renderWithProviders(<Scene />);
     store.actions.addCubes([[0, 0, 0]]);
