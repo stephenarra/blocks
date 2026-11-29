@@ -31,18 +31,18 @@ blocks/
 
 All scene data and mutations flow through `packages/core`:
 
-- **Schemas & Materials (`src/schema.ts`, `src/materials.ts`)**: `Position` (`[x, y, z]`), `Bounds3`, `SymmetryAxes`, `MaterialId` (`matte`, `glossy`, `emissive`, `glass`, `metallic`), `Cube` (`Block`), `Layer`, `SceneState`, `ToolMode`, and `Command` (Zod-validated discriminated union).
+- **Schemas, Registries & Materials (`src/schema.ts`, `src/registry.ts`, `src/parts.ts`, `src/stamps.ts`, `src/materials.ts`)**: `Position` (`[x, y, z]`), `Quaternion`, `Bounds3`, `SymmetryAxes`, `MaterialId` (`matte`, `glossy`, `emissive`, `glass`, `metallic`), `Part` (`position`, `color`, `layer`, `kind`, `material`, `rotation`, `props?`), `Assembly` (`id`, `name`, `parts`, `transform`, `physicsMode`), `Layer`, `SceneState` (`version: 2`, `parts`, `assemblies`, `layers`, `layerOrder`), `ToolMode`, and `Command` (Zod-validated discriminated union). All extensible catalogs use `createRegistry<T>()`.
 - **Commands (`src/commands.ts`, `src/yjs.ts`)**: `applyCommand(state, command, options)` mutates a plain `SceneState`, and `applyCommandToYDoc(ydoc, command, options)` executes any `Command` atomically inside a single `ydoc.transact(...)` (used directly by `apps/web`'s store — no `valtio-yjs`).
-  - Supported commands: `add_cubes`, `remove_cubes`, `update_cubes`, `fill_box`, `fill_sphere`, `erase_box`, `paint_box`, `flood_fill`, `extrude_face`, `add_layer`, `update_layer`, `remove_layer`, `reorder_layers`, `reset_scene`.
+  - Supported commands: `add_parts`, `remove_parts`, `update_parts`, `fill_box`, `fill_sphere`, `erase_box`, `paint_box`, `flood_fill`, `extrude_face`, `stamp_parts`, `add_assembly`, `update_assembly`, `remove_assembly`, `add_layer`, `update_layer`, `remove_layer`, `reorder_layers`, `reset_scene`.
   - **Invariants enforced by `applyCommand`**:
-    1. Cubes cannot be added to a missing or hidden layer.
-    2. Duplicate cubes at the same `(position, layer)` are ignored.
+    1. Parts cannot be added to a missing or hidden layer.
+    2. Duplicate parts at the same `(position, layer)` are ignored.
     3. The last remaining layer cannot be removed.
-    4. Removing a layer deletes all cubes in that layer.
-- **Spatial Index (`src/spatial.ts`)**: `buildSpatialIndex`, `hasCubeAtLayer`, `getCubeIdsInBounds`, `getVisibleCubes`, `getOrderedLayers`.
+    4. Removing a layer deletes all parts in that layer.
+- **Spatial Index (`src/spatial.ts`)**: `buildSpatialIndex`, `hasPartAtLayer`, `getPartIdsInBounds`, `getVisibleParts`, `getOrderedLayers`.
 - **Grid Math (`src/math.ts`)**: `coordKey`, `snapPosition`, `clampPosition`, `getAdjacentPosition`, `getBoundingBoxFromPoints`, `getPositionsFromBounds`.
 - **Yjs Codec (`src/yjs.ts`)**: `createEmptyYDoc`, `createEmptyEncodedDocument`, `encodeYDoc`, `decodeYDoc`, `readSceneStateFromYDoc`, `decodeSceneState`, `encodeSceneState`.
-  - Persisted models in Postgres (`Model.data`) are base64-encoded Yjs updates whose root map is `YJS_ROOT_MAP` (`"cubes"`).
+  - Persisted models in Postgres (`Model.data`) are base64-encoded Yjs updates whose root map is `YJS_ROOT_MAP` (`"scene"`, schema `version: 2`).
 
 ## Verification Commands
 

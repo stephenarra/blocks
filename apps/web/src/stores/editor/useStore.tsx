@@ -147,35 +147,42 @@ export const useSharedState = () => {
   return useSnapshot(sharedState);
 };
 
-export const useVisibleCubes = () => {
-  const { cubes, layers } = useSharedState();
+export const useVisibleParts = () => {
+  const { parts, layers } = useSharedState();
   return useMemo(() => {
-    return Object.keys(cubes)
+    return Object.keys(parts)
       .filter((id) => {
-        const cube = cubes[id];
-        return Boolean(cube && layers[cube.layer]?.visible);
+        const part = parts[id];
+        return Boolean(part && layers[part.layer]?.visible);
       })
-      .map((id) => ({ id, ...cubes[id]! }));
-  }, [cubes, layers]);
+      .map((id) => ({ id, ...parts[id]! }));
+  }, [parts, layers]);
+};
+
+export const useVisibleCubes = useVisibleParts;
+
+export const useAssemblies = () => {
+  const { assemblies } = useSharedState();
+  return useMemo(() => Object.values(assemblies), [assemblies]);
 };
 
 export const useSelectedCubes = () => {
-  const { cubes } = useSharedState();
+  const { parts } = useSharedState();
   const { selected } = useLocalState();
   return useMemo(
     () =>
       selected
-        .filter((id) => Boolean(cubes[id]))
-        .map((id) => ({ id, ...cubes[id]! })),
-    [cubes, selected]
+        .filter((id) => Boolean(parts[id]))
+        .map((id) => ({ id, ...parts[id]! })),
+    [parts, selected]
   );
 };
 
 export const useUsedColors = () => {
-  const { cubes } = useSharedState();
+  const { parts } = useSharedState();
   return useMemo(
-    () => uniq(Object.values(cubes).map((d) => d.color)),
-    [cubes]
+    () => uniq(Object.values(parts).map((d) => d.color)),
+    [parts]
   );
 };
 

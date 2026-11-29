@@ -154,19 +154,19 @@ async function checkTwoClientSync() {
     ]);
 
     core.applyCommandToYDoc(doc1, {
-      type: "add_cubes",
+      type: "add_parts",
       positions: [[0, 0, 0]],
       color: "#3b82f6",
       layer: "layer_1",
     });
 
     await new Promise((r) => setTimeout(r, 700));
-    const c1 = Object.keys(core.readSceneStateFromYDoc(doc1).cubes).length;
-    const c2 = Object.keys(core.readSceneStateFromYDoc(doc2).cubes).length;
-    if (c1 === 1 && c2 === 1) {
-      pass("Live two-client Yjs sync", `room=${room}, cubes synced 1 -> 1`);
+    const p1Count = Object.keys(core.readSceneStateFromYDoc(doc1).parts).length;
+    const p2Count = Object.keys(core.readSceneStateFromYDoc(doc2).parts).length;
+    if (p1Count === 1 && p2Count === 1) {
+      pass("Live two-client Yjs sync", `room=${room}, parts synced 1 -> 1`);
     } else {
-      fail("Live two-client Yjs sync", `doc1=${c1} cubes, doc2=${c2} cubes`);
+      fail("Live two-client Yjs sync", `doc1=${p1Count} parts, doc2=${p2Count} parts`);
     }
 
     // Check /status endpoint on the throwaway room
@@ -205,10 +205,10 @@ async function checkModel(id) {
       fail(`Model ${id} (Postgres)`, "not found");
     } else {
       const state = core.decodeSceneState(model.data);
-      pgCubes = Object.keys(state.cubes).length;
+      pgCubes = Object.keys(state.parts).length;
       pass(
         `Model ${id} (Postgres)`,
-        `cubes=${pgCubes}, layers=${Object.keys(state.layers).length}, payload=${model.data.length}B, updatedAt=${model.updatedAt}`
+        `parts=${pgCubes}, assemblies=${Object.keys(state.assemblies).length}, layers=${Object.keys(state.layers).length}, payload=${model.data.length}B, updatedAt=${model.updatedAt}`
       );
     }
   } catch (err) {
@@ -265,14 +265,14 @@ async function checkModel(id) {
     });
 
     const doState = core.readSceneStateFromYDoc(doc);
-    const doCubes = Object.keys(doState.cubes).length;
-    if (pgCubes !== null && pgCubes !== doCubes) {
+    const doParts = Object.keys(doState.parts).length;
+    if (pgCubes !== null && pgCubes !== doParts) {
       warn(
         `Model ${id} (DO vs Postgres)`,
-        `DO has ${doCubes} cubes, Postgres has ${pgCubes} cubes (flush may be pending)`
+        `DO has ${doParts} parts, Postgres has ${pgCubes} parts (flush may be pending)`
       );
     } else {
-      pass(`Model ${id} (DO state)`, `cubes=${doCubes} (matches Postgres)`);
+      pass(`Model ${id} (DO state)`, `parts=${doParts} (matches Postgres)`);
     }
     doc.destroy();
   } catch (err) {

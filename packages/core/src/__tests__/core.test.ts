@@ -6,6 +6,7 @@ import {
   buildSpatialIndex,
   CommandSchema,
   coordKey,
+  createDefaultPart,
   createDefaultSceneState,
   createEmptyEncodedDocument,
   createEmptyYDoc,
@@ -15,15 +16,16 @@ import {
   expandSymmetryPositions,
   getAdjacentPosition,
   getBoundingBoxFromPoints,
-  getCubeIdsInBounds,
   getNextLayerId,
   getOrderedLayers,
   getPartDefinition,
+  getPartIdsInBounds,
   getPositionsFromBounds,
   getSpherePositions,
   getStampDefinition,
-  getVisibleCubes,
-  hasCubeAtLayer,
+  getVisibleParts,
+  hasPartAtLayer,
+  IDENTITY_TRANSFORM,
   listPartDefinitions,
   listStampDefinitions,
   normalizeRotation,
@@ -32,19 +34,21 @@ import {
   registerPart,
   rotateQuarterTurn,
   rotateStampParts,
+  SCENE_SCHEMA_VERSION,
   snapPosition,
   YJS_ROOT_MAP,
 } from "../index";
 
 describe("@blocks/core math", () => {
   it("encodes and decodes coordinate keys", () => {
-    expect(coordKey([1, 2, 3])).toBe("1,2,3");
-    expect(parseCoordKey("1,2,3")).toEqual([1, 2, 3]);
+    const key = coordKey([3, 7, 11]);
+    expect(key).toBe("3,7,11");
+    expect(parseCoordKey(key)).toEqual([3, 7, 11]);
     expect(() => parseCoordKey("bad")).toThrow();
   });
 
   it("snaps and clamps positions to grid bounds", () => {
-    expect(snapPosition([1.4, -2, 25.2], 21)).toEqual([1, 0, 21]);
+    expect(snapPosition([1.4, -5, 25.8])).toEqual([1, 0, 21]);
   });
 
   it("computes adjacent position including faceIndex 0 (+X)", () => {
@@ -52,67 +56,91 @@ describe("@blocks/core math", () => {
     expect(getAdjacentPosition([5, 5, 5], 1)).toEqual([6, 5, 5]);
     expect(getAdjacentPosition([5, 5, 5], 2)).toEqual([4, 5, 5]);
     expect(getAdjacentPosition([5, 5, 5], 4)).toEqual([5, 6, 5]);
+    expect(getAdjacentPosition([5, 5, 5], 6)).toEqual([5, 4, 5]);
+    expect(getAdjacentPosition([5, 5, 5], 8)).toEqual([5, 5, 6]);
     expect(getAdjacentPosition([5, 5, 5], 10)).toEqual([5, 5, 4]);
     expect(getAdjacentPosition([5, 5, 5], 99)).toBeNull();
   });
 
   it("computes bounding box and grid positions from two points", () => {
-    const bounds = getBoundingBoxFromPoints([0, 0, 0], [1, 0, 1]);
+    const bounds = getBoundingBoxFromPoints([0, 0, 0], [1, 1, 0]);
     expect(bounds).toEqual({
       min: [-0.5, -0.5, -0.5],
-      max: [1.5, 0.5, 1.5],
+      max: [1.5, 1.5, 0.5],
     });
-    const positions = getPositionsFromBounds(bounds);
-    expect(positions).toEqual([
+    expect(getPositionsFromBounds(bounds)).toEqual([
       [0, 0, 0],
-      [0, 0, 1],
+      [0, 1, 0],
       [1, 0, 0],
-      [1, 0, 1],
+      [1, 1, 0],
     ]);
   });
 });
 
 describe("@blocks/core commands & invariants", () => {
-  it("adds, updates, and removes cubes without duplicates on the same layer", () => {
+  it("adds, updates, and removes parts without duplicates on the same layer", () => {
     const state = createDefaultSceneState();
+    let seq = 0;
+    const genId = () => `p_${++seq}`;
 
-    const r1 = applyCommand(state, {
-      type: "add_cubes",
-      positions: [
-        [0, 0, 0],
-        [0, 0, 0],
-        [1, 1, 1],
-      ],
-      color: "#ff0000",
-      layer: DEFAULT_LAYER_ID,
-    });
-
-    expect(r1.changed).toBe(true);
-    expect(r1.createdCubeIds).toHaveLength(2);
-    expect(Object.keys(state.cubes)).toHaveLength(2);
-
-    const index = buildSpatialIndex(state.cubes);
-    expect(hasCubeAtLayer(index, state.cubes, [0, 0, 0], DEFAULT_LAYER_ID)).toBe(
-      true
+    const addRes = applyCommand(
+      state,
+      {
+        type: "add_parts",
+        positions: [
+          [0, 0, 0],
+          [0, 0, 0],
+          [1, 0, 0],
+        ],
+        color: "#ff0000",
+        layer: DEFAULT_LAYER_ID,
+      },
+      { generateId: genId }
     );
 
-    const r2 = applyCommand(state, {
-      type: "update_cubes",
-      ids: [r1.createdCubeIds[0]!],
-      patch: { color: "#00ff00" },
+    expect(addRes.changed).toBe(true);
+    expect(addRes.createdPartIds).toEqual(["p_1", "p_2"]);
+    expect(Object.keys(state.parts)).toHaveLength(2);
+    expect(state.parts["p_1"]).toEqual({
+      position: [0, 0, 0],
+      color: "#ff0000",
+      layer: DEFAULT_LAYER_ID,
+      kind: "cube",
+      material: "matte",
+      rotation: [0, 0, 0],
     });
-    expect(r2.changed).toBe(true);
-    expect(state.cubes[r1.createdCubeIds[0]!]?.color).toBe("#00ff00");
 
-    const r3 = applyCommand(state, {
-      type: "remove_cubes",
-      ids: [r1.createdCubeIds[0]!],
+    const dupRes = applyCommand(
+      state,
+      {
+        type: "add_parts",
+        positions: [[0, 0, 0]],
+        color: "#00ff00",
+        layer: DEFAULT_LAYER_ID,
+      },
+      { generateId: genId }
+    );
+    expect(dupRes.changed).toBe(false);
+
+    const updRes = applyCommand(state, {
+      type: "update_parts",
+      ids: ["p_1"],
+      patch: { color: "#0000ff", kind: "wedge", rotation: [0, 1, 0] },
     });
-    expect(r3.changed).toBe(true);
-    expect(Object.keys(state.cubes)).toHaveLength(1);
+    expect(updRes.changed).toBe(true);
+    expect(state.parts["p_1"]?.color).toBe("#0000ff");
+    expect(state.parts["p_1"]?.kind).toBe("wedge");
+    expect(state.parts["p_1"]?.rotation).toEqual([0, 1, 0]);
+
+    const remRes = applyCommand(state, {
+      type: "remove_parts",
+      ids: ["p_2"],
+    });
+    expect(remRes.removedPartIds).toEqual(["p_2"]);
+    expect(Object.keys(state.parts)).toEqual(["p_1"]);
   });
 
-  it("refuses to add cubes to a hidden layer", () => {
+  it("refuses to add parts to a hidden layer", () => {
     const state = createDefaultSceneState();
     applyCommand(state, {
       type: "update_layer",
@@ -120,125 +148,155 @@ describe("@blocks/core commands & invariants", () => {
       patch: { visible: false },
     });
 
-    const r = applyCommand(state, {
-      type: "add_cubes",
-      positions: [[1, 1, 1]],
-      color: "#ff0000",
+    const res = applyCommand(state, {
+      type: "add_parts",
+      positions: [[0, 0, 0]],
+      color: "#fff",
       layer: DEFAULT_LAYER_ID,
     });
-    expect(r.changed).toBe(false);
-    expect(Object.keys(state.cubes)).toHaveLength(0);
+    expect(res.changed).toBe(false);
+    expect(Object.keys(state.parts)).toHaveLength(0);
   });
 
   it("manages layers without double-underscore IDs and protects the last layer", () => {
-    expect(getNextLayerId(["layer_1"], "layer_")).toBe("layer_2");
+    expect(getNextLayerId(["layer_1"])).toBe("layer_2");
+    expect(getNextLayerId(["layer_1", "layer_2"], "layer_")).toBe("layer_3");
 
     const state = createDefaultSceneState();
-    const added = applyCommand(state, { type: "add_layer" });
-    expect(added.createdLayerId).toBe("layer_2");
-    expect(state.layerOrder).toEqual(["layer_1", "layer_2"]);
+    expect(
+      applyCommand(state, { type: "remove_layer", id: DEFAULT_LAYER_ID }).changed
+    ).toBe(false);
+
+    const addLayerRes = applyCommand(state, { type: "add_layer" });
+    expect(addLayerRes.createdLayerId).toBe("layer_2");
+    expect(getOrderedLayers(state).map((l) => l.id)).toEqual([
+      "layer_1",
+      "layer_2",
+    ]);
 
     applyCommand(state, {
-      type: "add_cubes",
-      positions: [[0, 0, 0]],
-      color: "#111",
-      layer: "layer_1",
-    });
-    applyCommand(state, {
-      type: "add_cubes",
-      positions: [[1, 1, 1]],
-      color: "#222",
+      type: "add_parts",
+      positions: [[2, 2, 2]],
+      color: "#123456",
       layer: "layer_2",
     });
+    expect(getVisibleParts(state)).toHaveLength(1);
 
-    const removed = applyCommand(state, {
-      type: "remove_layer",
-      id: "layer_1",
-    });
-    expect(removed.changed).toBe(true);
-    expect(removed.removedCubeIds).toHaveLength(1);
-    expect(state.layerOrder).toEqual(["layer_2"]);
-    expect(Object.keys(state.cubes)).toHaveLength(1);
-
-    // Cannot remove the last remaining layer
-    const blocked = applyCommand(state, {
+    const removeLayerRes = applyCommand(state, {
       type: "remove_layer",
       id: "layer_2",
     });
-    expect(blocked.changed).toBe(false);
-    expect(state.layerOrder).toEqual(["layer_2"]);
+    expect(removeLayerRes.changed).toBe(true);
+    expect(removeLayerRes.removedPartIds).toHaveLength(1);
+    expect(Object.keys(state.parts)).toHaveLength(0);
+    expect(state.layerOrder).toEqual(["layer_1"]);
   });
 
   it("supports box fill, paint, erase, and spatial queries", () => {
     const state = createDefaultSceneState();
-    const bounds = getBoundingBoxFromPoints([0, 0, 0], [1, 0, 0]);
+    const bounds = getBoundingBoxFromPoints([0, 0, 0], [1, 0, 1]);
 
     applyCommand(state, {
       type: "fill_box",
       bounds,
-      color: "#ff0000",
+      color: "#111111",
       layer: DEFAULT_LAYER_ID,
     });
-    expect(getVisibleCubes(state)).toHaveLength(2);
-    expect(getCubeIdsInBounds(state, bounds)).toHaveLength(2);
+    expect(Object.keys(state.parts)).toHaveLength(4);
+
+    const index = buildSpatialIndex(state.parts);
+    expect(hasPartAtLayer(index, state.parts, [1, 0, 1], DEFAULT_LAYER_ID)).toBe(
+      true
+    );
+    expect(getPartIdsInBounds(state, bounds)).toHaveLength(4);
 
     applyCommand(state, {
       type: "paint_box",
       bounds,
-      color: "#0000ff",
+      color: "#222222",
     });
-    expect(getVisibleCubes(state).every((c) => c.color === "#0000ff")).toBe(
-      true
-    );
+    expect(
+      Object.values(state.parts).every((p) => p.color === "#222222")
+    ).toBe(true);
 
     applyCommand(state, { type: "erase_box", bounds });
-    expect(getVisibleCubes(state)).toHaveLength(0);
+    expect(Object.keys(state.parts)).toHaveLength(0);
   });
 
   it("validates commands with Zod schema", () => {
-    const parsed = CommandSchema.parse({
-      type: "add_cubes",
-      positions: [[1, 2, 3]],
-      color: "#abcdef",
-      layer: "layer_1",
-    });
-    expect(parsed.type).toBe("add_cubes");
+    expect(
+      CommandSchema.safeParse({
+        type: "add_parts",
+        positions: [[0, 1, 2]],
+        color: "#ffffff",
+        layer: "layer_1",
+      }).success
+    ).toBe(true);
+
+    expect(
+      CommandSchema.safeParse({
+        type: "add_parts",
+        positions: [[0, 1]],
+        color: "#ffffff",
+        layer: "layer_1",
+      }).success
+    ).toBe(false);
   });
 });
 
 describe("@blocks/core Yjs codec", () => {
-  it("creates and decodes an empty document", () => {
+  it("creates and decodes an empty v2 scene document", () => {
     const encoded = createEmptyEncodedDocument();
     const state = decodeSceneState(encoded);
-    expect(state.layerOrder).toEqual(["layer_1"]);
-    expect(getOrderedLayers(state)).toEqual([
-      { id: "layer_1", name: "Layer 1", visible: true },
-    ]);
-    expect(state.cubes).toEqual({});
+    expect(state).toEqual(createDefaultSceneState());
+    expect(state.version).toBe(SCENE_SCHEMA_VERSION);
+    expect(YJS_ROOT_MAP).toBe("scene");
   });
 
-  it("round-trips a populated SceneState through Yjs base64 encoding", () => {
+  it("round-trips parts and assemblies through Yjs base64 encoding", () => {
     const state = createDefaultSceneState();
     applyCommand(state, {
-      type: "add_cubes",
+      type: "add_parts",
       positions: [
-        [1, 2, 3],
+        [0, 0, 0],
         [4, 5, 6],
       ],
-      color: "#3C82F6",
+      color: "#abcdef",
       layer: DEFAULT_LAYER_ID,
+      kind: "wedge",
+      rotation: [0, 2, 0],
     });
-    applyCommand(state, { type: "add_layer", name: "Roof" });
+    const assemblyRes = applyCommand(state, {
+      type: "add_assembly",
+      assembly: {
+        id: "bot_1",
+        name: "Battle Bot",
+        parts: {
+          local_1: createDefaultPart({
+            position: [0, 0, 0],
+            color: "#ef4444",
+            layer: DEFAULT_LAYER_ID,
+            kind: "cube",
+            material: "metallic",
+          }),
+        },
+        transform: { ...IDENTITY_TRANSFORM, position: [10, 0, 10] },
+        physicsMode: "dynamic",
+        ownerId: "player_1",
+        tags: ["vehicle"],
+      },
+    });
+    expect(assemblyRes.createdAssemblyId).toBe("bot_1");
 
     const encoded = encodeSceneState(state);
     const decoded = decodeSceneState(encoded);
-
-    expect(decoded.layerOrder).toEqual(state.layerOrder);
+    expect(decoded.parts).toEqual(state.parts);
+    expect(decoded.assemblies).toEqual(state.assemblies);
     expect(decoded.layers).toEqual(state.layers);
-    expect(decoded.cubes).toEqual(state.cubes);
+    expect(decoded.layerOrder).toEqual(state.layerOrder);
   });
 
-  it("supports symmetry, sphere, flood fill, extrude, and atomic Yjs undo/redo", () => {
+  it("supports symmetry, sphere, flood fill, extrude, assemblies, and atomic Yjs undo/redo", () => {
     const mirrored = expandSymmetryPositions([[2, 0, 3]], { x: true, z: true }, 21);
     expect(mirrored).toEqual([
       [2, 0, 3],
@@ -248,7 +306,7 @@ describe("@blocks/core Yjs codec", () => {
     ]);
 
     const sphere = getSpherePositions([5, 5, 5], 1);
-    expect(sphere).toHaveLength(7); // center + 6 axial neighbors
+    expect(sphere).toHaveLength(7);
 
     const ydoc = createEmptyYDoc();
     const ymap = ydoc.getMap(YJS_ROOT_MAP);
@@ -257,11 +315,10 @@ describe("@blocks/core Yjs codec", () => {
       trackedOrigins: new Set(["local"]),
     });
 
-    // Place a 2x1 red platform with emissive material
     applyCommandToYDoc(
       ydoc,
       {
-        type: "add_cubes",
+        type: "add_parts",
         positions: [
           [0, 0, 0],
           [1, 0, 0],
@@ -274,7 +331,6 @@ describe("@blocks/core Yjs codec", () => {
     );
     undoManager.stopCapturing();
 
-    // Extrude upward (+Y) -> should add 2 cubes above
     applyCommandToYDoc(
       ydoc,
       {
@@ -287,12 +343,11 @@ describe("@blocks/core Yjs codec", () => {
     undoManager.stopCapturing();
 
     let snap = readSceneStateFromYDoc(ydoc);
-    expect(Object.keys(snap.cubes)).toHaveLength(4);
-    expect(Object.values(snap.cubes).every((c) => c.material === "emissive")).toBe(
+    expect(Object.keys(snap.parts)).toHaveLength(4);
+    expect(Object.values(snap.parts).every((p) => p.material === "emissive")).toBe(
       true
     );
 
-    // Flood fill all 4 connected red emissive cubes to blue glass
     applyCommandToYDoc(
       ydoc,
       {
@@ -306,38 +361,70 @@ describe("@blocks/core Yjs codec", () => {
     undoManager.stopCapturing();
 
     snap = readSceneStateFromYDoc(ydoc);
-    expect(Object.values(snap.cubes).every((c) => c.color === "#0000ff")).toBe(
+    expect(Object.values(snap.parts).every((p) => p.color === "#0000ff")).toBe(
       true
     );
-    expect(Object.values(snap.cubes).every((c) => c.material === "glass")).toBe(
-      true
-    );
-
-    // Undo restores red emissive
-    undoManager.undo();
-    snap = readSceneStateFromYDoc(ydoc);
-    expect(Object.values(snap.cubes).every((c) => c.color === "#ff0000")).toBe(
+    expect(Object.values(snap.parts).every((p) => p.material === "glass")).toBe(
       true
     );
 
-    // Undo again removes the extruded cubes
     undoManager.undo();
     snap = readSceneStateFromYDoc(ydoc);
-    expect(Object.keys(snap.cubes)).toHaveLength(2);
+    expect(Object.values(snap.parts).every((p) => p.color === "#ff0000")).toBe(
+      true
+    );
+
+    undoManager.undo();
+    snap = readSceneStateFromYDoc(ydoc);
+    expect(Object.keys(snap.parts)).toHaveLength(2);
+
+    // Assembly lifecycle via Yjs commands
+    const aRes = applyCommandToYDoc(
+      ydoc,
+      {
+        type: "add_assembly",
+        assembly: {
+          name: "Ramp",
+          parts: {},
+          transform: IDENTITY_TRANSFORM,
+          physicsMode: "static",
+        },
+      },
+      { origin: "local" }
+    );
+    const aid = aRes.createdAssemblyId!;
+    expect(readSceneStateFromYDoc(ydoc).assemblies[aid]?.name).toBe("Ramp");
+
+    applyCommandToYDoc(
+      ydoc,
+      {
+        type: "update_assembly",
+        id: aid,
+        patch: { name: "Mega Ramp", physicsMode: "kinematic" },
+      },
+      { origin: "local" }
+    );
+    expect(readSceneStateFromYDoc(ydoc).assemblies[aid]?.physicsMode).toBe(
+      "kinematic"
+    );
+
+    applyCommandToYDoc(
+      ydoc,
+      { type: "remove_assembly", id: aid },
+      { origin: "local" }
+    );
+    expect(readSceneStateFromYDoc(ydoc).assemblies[aid]).toBeUndefined();
 
     undoManager.destroy();
     ydoc.destroy();
   });
 
-  it("supports shaped Part registry, quarter-turn rotations, props, and legacy compatibility", () => {
-    // Built-in shaped parts are registered
+  it("supports shaped Part registry, disposer, quarter-turn rotations, and Kitbash Stamps", () => {
     const shapes = listPartDefinitions("shape");
     expect(shapes.map((p) => p.kind)).toContain("wedge");
-    expect(shapes.map((p) => p.kind)).toContain("arch");
     expect(getPartDefinition("unknown_kind").kind).toBe("cube");
 
-    // Custom part registration works modularly
-    registerPart({
+    const unregister = registerPart({
       kind: "test_thruster",
       label: "Test Thruster",
       category: "functional",
@@ -346,64 +433,14 @@ describe("@blocks/core Yjs codec", () => {
       budgetCost: 3,
     });
     expect(getPartDefinition("test_thruster").budgetCost).toBe(3);
+    unregister();
+    expect(getPartDefinition("test_thruster").kind).toBe("cube");
 
-    // Rotation math wraps mod 4 and normalizes [0,0,0] -> undefined
     expect(rotateQuarterTurn(undefined, "y", 1)).toEqual([0, 1, 0]);
     expect(rotateQuarterTurn([0, 3, 0], "y", 1)).toEqual([0, 0, 0]);
     expect(normalizeRotation([0, 0, 0])).toBeUndefined();
     expect(normalizeRotation([4, 5, -1])).toEqual([0, 1, 3]);
 
-    // Round-trip legacy cube + shaped rotated part with props through Yjs
-    const ydoc = createEmptyYDoc();
-    applyCommandToYDoc(ydoc, {
-      type: "add_cubes",
-      positions: [[0, 0, 0]],
-      color: "#111111",
-      layer: DEFAULT_LAYER_ID,
-    });
-    const wedgeRes = applyCommandToYDoc(ydoc, {
-      type: "add_cubes",
-      positions: [[1, 0, 0]],
-      color: "#ff5500",
-      layer: DEFAULT_LAYER_ID,
-      kind: "wedge",
-      rotation: [0, 2, 0],
-      props: { power: 5 },
-    });
-
-    const wedgeId = wedgeRes.createdCubeIds[0]!;
-    const encoded = encodeSceneState(readSceneStateFromYDoc(ydoc));
-    const decoded = decodeSceneState(encoded);
-
-    const legacyCube = Object.values(decoded.cubes).find(
-      (c) => c.position[0] === 0
-    );
-    expect(legacyCube?.kind).toBeUndefined();
-    expect(legacyCube?.rotation).toBeUndefined();
-
-    expect(decoded.cubes[wedgeId]).toEqual({
-      position: [1, 0, 0],
-      color: "#ff5500",
-      layer: DEFAULT_LAYER_ID,
-      kind: "wedge",
-      rotation: [0, 2, 0],
-      props: { power: 5 },
-    });
-
-    // Updating rotation back to [0,0,0] removes the optional rotation field
-    applyCommandToYDoc(ydoc, {
-      type: "update_cubes",
-      ids: [wedgeId],
-      patch: { rotation: [0, 0, 0], kind: "cube" },
-    });
-    const afterReset = readSceneStateFromYDoc(ydoc);
-    expect(afterReset.cubes[wedgeId]?.rotation).toBeUndefined();
-    expect(afterReset.cubes[wedgeId]?.kind).toBeUndefined();
-
-    ydoc.destroy();
-  });
-
-  it("supports Kitbash Stamp registry, Y-rotation, and atomic stamp_parts undo", () => {
     const stamps = listStampDefinitions();
     expect(stamps.map((s) => s.id)).toContain("tree");
     expect(stamps.map((s) => s.id)).toContain("rocket");
@@ -437,14 +474,13 @@ describe("@blocks/core Yjs codec", () => {
     );
     undoManager.stopCapturing();
 
-    expect(res.createdCubeIds.length).toBe(rocket.parts.length);
-    expect(Object.keys(readSceneStateFromYDoc(ydoc).cubes)).toHaveLength(
+    expect(res.createdPartIds.length).toBe(rocket.parts.length);
+    expect(Object.keys(readSceneStateFromYDoc(ydoc).parts)).toHaveLength(
       rocket.parts.length
     );
 
-    // Single undo removes the entire stamp atomically
     undoManager.undo();
-    expect(Object.keys(readSceneStateFromYDoc(ydoc).cubes)).toHaveLength(0);
+    expect(Object.keys(readSceneStateFromYDoc(ydoc).parts)).toHaveLength(0);
 
     undoManager.destroy();
     ydoc.destroy();

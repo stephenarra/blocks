@@ -8,7 +8,7 @@ import {
   type MaterialId,
   type QuarterTurn,
 } from "@blocks/core";
-import { useVisibleCubes } from "@/stores/editor/useStore";
+import { useAssemblies, useVisibleParts } from "@/stores/editor/useStore";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 
 export interface CubeRenderItem {
@@ -197,8 +197,30 @@ export const CubesRenderer = ({ data }: { data: CubeRenderItem[] }) => {
 };
 
 const Cubes = () => {
-  const data = useVisibleCubes();
-  return <CubesRenderer data={data} />;
+  const data = useVisibleParts();
+  const assemblies = useAssemblies();
+
+  return (
+    <>
+      <CubesRenderer data={data} />
+      {assemblies.map((assembly) => {
+        const assemblyParts: CubeRenderItem[] = Object.entries(
+          assembly.parts
+        ).map(([id, part]) => ({ id, ...part }));
+        return (
+          <group
+            key={assembly.id}
+            name={`assembly:${assembly.id}`}
+            position={assembly.transform.position}
+            quaternion={assembly.transform.quaternion}
+            scale={assembly.transform.scale}
+          >
+            <CubesRenderer data={assemblyParts} />
+          </group>
+        );
+      })}
+    </>
+  );
 };
 
 export default Cubes;

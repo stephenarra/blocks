@@ -1,16 +1,19 @@
 import { useMemo } from "react";
 import { Canvas } from "@react-three/fiber";
 import { type Model } from "database";
-import { decodeSceneState, getVisibleCubes } from "@blocks/core";
+import { decodeSceneState, getVisibleParts } from "@blocks/core";
 import { CubesRenderer } from "@/components/editor/Cubes";
 import { OrbitControls } from "@react-three/drei";
 
 import { SIZE } from "@/lib/utils";
 
 const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
-  const data = useMemo(() => {
+  const { parts, assemblies } = useMemo(() => {
     const state = decodeSceneState(model.data);
-    return getVisibleCubes(state);
+    return {
+      parts: getVisibleParts(state),
+      assemblies: Object.values(state.assemblies),
+    };
   }, [model.data]);
 
   return (
@@ -26,7 +29,22 @@ const ModelCard = ({ model, orbit }: { model: Model; orbit?: boolean }) => {
         intensity={Math.PI * 0.8}
         position={[200, 200, 0]}
       />
-      <CubesRenderer data={data} />
+      <CubesRenderer data={parts} />
+      {assemblies.map((assembly) => (
+        <group
+          key={assembly.id}
+          position={assembly.transform.position}
+          quaternion={assembly.transform.quaternion}
+          scale={assembly.transform.scale}
+        >
+          <CubesRenderer
+            data={Object.entries(assembly.parts).map(([id, part]) => ({
+              id,
+              ...part,
+            }))}
+          />
+        </group>
+      ))}
       {!!orbit && (
         <OrbitControls
           makeDefault

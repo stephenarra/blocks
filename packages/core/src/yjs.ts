@@ -6,36 +6,34 @@ import {
   type CommandResult,
 } from "./commands";
 import {
+  type Assembly,
   type Command,
+  createDefaultPart,
   createDefaultSceneState,
-  type Cube,
   DEFAULT_LAYER_ID,
   DEFAULT_LAYER_NAME,
   type Layer,
+  type Part,
+  SCENE_SCHEMA_VERSION,
   type SceneState,
 } from "./schema";
 
-export const YJS_ROOT_MAP = "cubes";
+export const YJS_ROOT_MAP = "scene";
 
-const syncYTuple3 = (
+const syncYNumberArray = (
   map: Y.Map<unknown>,
   key: string,
-  values?: readonly [number, number, number]
+  values: readonly number[]
 ) => {
   const attached = map.doc !== null;
-  if (!values) {
-    if (attached) map.delete(key);
-    return;
-  }
   if (attached) {
     const existing = map.get(key);
     if (existing instanceof Y.Array) {
       const cur = existing.toArray() as number[];
-      if (
-        cur[0] !== values[0] ||
-        cur[1] !== values[1] ||
-        cur[2] !== values[2]
-      ) {
+      const same =
+        cur.length === values.length &&
+        cur.every((v, idx) => v === values[idx]);
+      if (!same) {
         existing.delete(0, existing.length);
         existing.insert(0, [...values]);
       }
@@ -47,32 +45,48 @@ const syncYTuple3 = (
   map.set(key, arr);
 };
 
-const syncYCube = (cubeMap: Y.Map<unknown>, cube: Cube): Y.Map<unknown> => {
-  const attached = cubeMap.doc !== null;
-  syncYTuple3(cubeMap, "position", cube.position);
-  cubeMap.set("color", cube.color);
-  cubeMap.set("layer", cube.layer);
-  if (cube.material) {
-    cubeMap.set("material", cube.material);
+const syncYPart = (partMap: Y.Map<unknown>, part: Part): Y.Map<unknown> => {
+  const attached = partMap.doc !== null;
+  syncYNumberArray(partMap, "position", part.position);
+  partMap.set("color", part.color);
+  partMap.set("layer", part.layer);
+  partMap.set("kind", part.kind);
+  partMap.set("material", part.material);
+  syncYNumberArray(partMap, "rotation", part.rotation);
+  if (part.props && Object.keys(part.props).length > 0) {
+    partMap.set("props", { ...part.props });
   } else if (attached) {
-    cubeMap.delete("material");
+    partMap.delete("props");
   }
-  if (cube.kind && cube.kind !== "cube") {
-    cubeMap.set("kind", cube.kind);
-  } else if (attached) {
-    cubeMap.delete("kind");
-  }
-  syncYTuple3(cubeMap, "rotation", cube.rotation);
-  if (cube.props && Object.keys(cube.props).length > 0) {
-    cubeMap.set("props", { ...cube.props });
-  } else if (attached) {
-    cubeMap.delete("props");
-  }
-  return cubeMap;
+  return partMap;
 };
 
-const createYCube = (cube: Cube): Y.Map<unknown> =>
-  syncYCube(new Y.Map<unknown>(), cube);
+const createYPart = (part: Part): Y.Map<unknown> =>
+  syncYPart(new Y.Map<unknown>(), part);
+
+const createYAssembly = (assembly: Assembly): Y.Map<unknown> => {
+  const map = new Y.Map<unknown>();
+  map.set("id", assembly.id);
+  map.set("name", assembly.name);
+  map.set("physicsMode", assembly.physicsMode);
+  map.set("transform", {
+    position: [...assembly.transform.position],
+    quaternion: [...assembly.transform.quaternion],
+    scale: assembly.transform.scale,
+  });
+  if (assembly.ownerId) {
+    map.set("ownerId", assembly.ownerId);
+  }
+  if (assembly.tags && assembly.tags.length > 0) {
+    map.set("tags", [...assembly.tags]);
+  }
+  const partsMap = new Y.Map<unknown>();
+  for (const [partId, part] of Object.entries(assembly.parts)) {
+    partsMap.set(partId, createYPart(part));
+  }
+  map.set("parts", partsMap);
+  return map;
+};
 
 const createYLayer = (layer: Layer): Y.Map<unknown> => {
   const layerMap = new Y.Map<unknown>();
@@ -82,15 +96,25 @@ const createYLayer = (layer: Layer): Y.Map<unknown> => {
 };
 
 /**
- * Ensures the Y.Doc root map has initialized `cubes`, `layers`, and `layerOrder` structures.
+ * Ensures the Y.Doc root map has initialized v2 `version`, `parts`, `assemblies`, `layers`, and `layerOrder`.
  */
 const ensureYDocInitialized = (ydoc: Y.Doc) => {
   const root = ydoc.getMap<unknown>(YJS_ROOT_MAP);
 
-  let cubesMap = root.get("cubes") as Y.Map<unknown> | undefined;
-  if (!(cubesMap instanceof Y.Map)) {
-    cubesMap = new Y.Map<unknown>();
-    root.set("cubes", cubesMap);
+  if (root.get("version") !== SCENE_SCHEMA_VERSION) {
+    root.set("version", SCENE_SCHEMA_VERSION);
+  }
+
+  let partsMap = root.get("parts") as Y.Map<unknown> | undefined;
+  if (!(partsMap instanceof Y.Map)) {
+    partsMap = new Y.Map<unknown>();
+    root.set("parts", partsMap);
+  }
+
+  let assembliesMap = root.get("assemblies") as Y.Map<unknown> | undefined;
+  if (!(assembliesMap instanceof Y.Map)) {
+    assembliesMap = new Y.Map<unknown>();
+    root.set("assemblies", assembliesMap);
   }
 
   let layersMap = root.get("layers") as Y.Map<unknown> | undefined;
@@ -110,27 +134,18 @@ const ensureYDocInitialized = (ydoc: Y.Doc) => {
     root.set("layerOrder", layerOrder);
   }
 
-  return { root, cubesMap, layersMap, layerOrder };
+  return { root, partsMap, assembliesMap, layersMap, layerOrder };
 };
 
-/**
- * Creates a fresh Y.Doc initialized with the canonical Blocks document structure.
- */
 export const createEmptyYDoc = (): Y.Doc => {
   const ydoc = new Y.Doc();
   ensureYDocInitialized(ydoc);
   return ydoc;
 };
 
-/**
- * Encodes a Y.Doc into the base64 update format persisted in Postgres.
- */
 export const encodeYDoc = (ydoc: Y.Doc): string =>
   fromUint8Array(Y.encodeStateAsUpdate(ydoc));
 
-/**
- * Creates a fresh empty base64-encoded Blocks document.
- */
 export const createEmptyEncodedDocument = (): string => {
   const ydoc = createEmptyYDoc();
   const encoded = encodeYDoc(ydoc);
@@ -138,9 +153,6 @@ export const createEmptyEncodedDocument = (): string => {
   return encoded;
 };
 
-/**
- * Decodes a base64 Yjs update string into a Y.Doc.
- */
 export const decodeYDoc = (base64: string): Y.Doc => {
   if (!base64) {
     return createEmptyYDoc();
@@ -150,8 +162,30 @@ export const decodeYDoc = (base64: string): Y.Doc => {
   return ydoc;
 };
 
+const normalizePartsRecord = (
+  rawParts: Record<string, Partial<Part>> | undefined
+): Record<string, Part> => {
+  if (!rawParts) return {};
+  const result: Record<string, Part> = {};
+  for (const [id, part] of Object.entries(rawParts)) {
+    if (!part || !Array.isArray(part.position) || !part.color || !part.layer) {
+      continue;
+    }
+    result[id] = createDefaultPart({
+      position: part.position,
+      color: part.color,
+      layer: part.layer,
+      kind: part.kind,
+      material: part.material,
+      rotation: part.rotation,
+      props: part.props,
+    });
+  }
+  return result;
+};
+
 /**
- * Extracts a normalized plain SceneState snapshot from a Y.Doc.
+ * Extracts a normalized plain v2 SceneState snapshot from a Y.Doc.
  */
 export const readSceneStateFromYDoc = (ydoc: Y.Doc): SceneState => {
   const raw = ydoc.getMap(YJS_ROOT_MAP).toJSON() as Partial<SceneState>;
@@ -165,18 +199,16 @@ export const readSceneStateFromYDoc = (ydoc: Y.Doc): SceneState => {
     Array.isArray(raw.layerOrder) && raw.layerOrder.length > 0
       ? raw.layerOrder
       : Object.keys(layers);
-  const cubes = raw.cubes ?? {};
 
   return {
-    cubes,
+    version: SCENE_SCHEMA_VERSION,
+    parts: normalizePartsRecord(raw.parts),
+    assemblies: raw.assemblies ?? {},
     layers,
     layerOrder,
   };
 };
 
-/**
- * Decodes a base64 persisted model string directly into a plain SceneState.
- */
 export const decodeSceneState = (base64: string): SceneState => {
   const ydoc = decodeYDoc(base64);
   const state = readSceneStateFromYDoc(ydoc);
@@ -184,16 +216,20 @@ export const decodeSceneState = (base64: string): SceneState => {
   return state;
 };
 
-/**
- * Encodes a plain SceneState into a base64 Yjs document update.
- */
 export const encodeSceneState = (state: SceneState): string => {
   const ydoc = new Y.Doc();
   const root = ydoc.getMap<unknown>(YJS_ROOT_MAP);
 
-  const cubesMap = new Y.Map<unknown>();
-  for (const [id, cube] of Object.entries(state.cubes)) {
-    cubesMap.set(id, createYCube(cube));
+  root.set("version", SCENE_SCHEMA_VERSION);
+
+  const partsMap = new Y.Map<unknown>();
+  for (const [id, part] of Object.entries(state.parts)) {
+    partsMap.set(id, createYPart(part));
+  }
+
+  const assembliesMap = new Y.Map<unknown>();
+  for (const [id, assembly] of Object.entries(state.assemblies)) {
+    assembliesMap.set(id, createYAssembly(assembly));
   }
 
   const layersMap = new Y.Map<unknown>();
@@ -204,7 +240,8 @@ export const encodeSceneState = (state: SceneState): string => {
   const layerOrder = new Y.Array<string>();
   layerOrder.insert(0, [...state.layerOrder]);
 
-  root.set("cubes", cubesMap);
+  root.set("parts", partsMap);
+  root.set("assemblies", assembliesMap);
   root.set("layers", layersMap);
   root.set("layerOrder", layerOrder);
 
@@ -215,7 +252,6 @@ export const encodeSceneState = (state: SceneState): string => {
 
 /**
  * Applies any @blocks/core Command directly to a Y.Doc inside a single atomic transaction.
- * Works identically in browsers, Node, Cloudflare Durable Objects, and AI agents.
  */
 export const applyCommandToYDoc = (
   ydoc: Y.Doc,
@@ -229,11 +265,15 @@ export const applyCommandToYDoc = (
   }
 
   ydoc.transact(() => {
-    const { cubesMap, layersMap, layerOrder } = ensureYDocInitialized(ydoc);
+    const { partsMap, assembliesMap, layersMap, layerOrder } =
+      ensureYDocInitialized(ydoc);
 
     if (command.type === "reset_scene") {
-      for (const key of Array.from(cubesMap.keys())) {
-        cubesMap.delete(key);
+      for (const key of Array.from(partsMap.keys())) {
+        partsMap.delete(key);
+      }
+      for (const key of Array.from(assembliesMap.keys())) {
+        assembliesMap.delete(key);
       }
       for (const key of Array.from(layersMap.keys())) {
         layersMap.delete(key);
@@ -248,26 +288,44 @@ export const applyCommandToYDoc = (
       return;
     }
 
-    for (const id of result.createdCubeIds) {
-      const cube = state.cubes[id];
-      if (cube) {
-        cubesMap.set(id, createYCube(cube));
+    for (const id of result.createdPartIds) {
+      const part = state.parts[id];
+      if (part) {
+        partsMap.set(id, createYPart(part));
       }
     }
 
-    for (const id of result.updatedCubeIds) {
-      const cube = state.cubes[id];
-      if (!cube) continue;
-      const existing = cubesMap.get(id);
+    for (const id of result.updatedPartIds) {
+      const part = state.parts[id];
+      if (!part) continue;
+      const existing = partsMap.get(id);
       if (existing instanceof Y.Map) {
-        syncYCube(existing, cube);
+        syncYPart(existing, part);
       } else {
-        cubesMap.set(id, createYCube(cube));
+        partsMap.set(id, createYPart(part));
       }
     }
 
-    for (const id of result.removedCubeIds) {
-      cubesMap.delete(id);
+    for (const id of result.removedPartIds) {
+      partsMap.delete(id);
+    }
+
+    if (result.createdAssemblyId) {
+      const assembly = state.assemblies[result.createdAssemblyId];
+      if (assembly) {
+        assembliesMap.set(result.createdAssemblyId, createYAssembly(assembly));
+      }
+    }
+
+    if (result.updatedAssemblyId) {
+      const assembly = state.assemblies[result.updatedAssemblyId];
+      if (assembly) {
+        assembliesMap.set(result.updatedAssemblyId, createYAssembly(assembly));
+      }
+    }
+
+    if (result.removedAssemblyId) {
+      assembliesMap.delete(result.removedAssemblyId);
     }
 
     if (result.createdLayerId) {

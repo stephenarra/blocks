@@ -4,28 +4,37 @@ import {
   getPositionsFromBounds,
   getSpherePositions,
 } from "./math";
-import { DEFAULT_PART_KIND, normalizeRotation } from "./parts";
+import { DEFAULT_MATERIAL_ID } from "./materials";
+import { DEFAULT_PART_KIND, DEFAULT_ROTATION, normalizeRotation } from "./parts";
 import { rotateStampParts } from "./stamps";
 import {
   Command,
+  createDefaultPart,
   createDefaultSceneState,
+  Part,
   Position,
   SceneState,
 } from "./schema";
 import {
   buildSpatialIndex,
-  getCubeIdsAt,
-  getCubeIdsInBounds,
-  hasCubeAtLayer,
+  getPartIdsAt,
+  getPartIdsInBounds,
+  hasPartAtLayer,
   SpatialIndex,
 } from "./spatial";
 
 let idCounter = 0;
 
-export const generateCubeId = (): string => {
+export const generatePartId = (): string => {
   idCounter += 1;
   const rand = Math.random().toString(16).slice(2, 10);
-  return `c_${rand}_${idCounter}`;
+  return `p_${rand}_${idCounter}`;
+};
+
+export const generateAssemblyId = (): string => {
+  idCounter += 1;
+  const rand = Math.random().toString(16).slice(2, 10);
+  return `a_${rand}_${idCounter}`;
 };
 
 export const getNextLayerId = (existing: string[], prefix = "layer"): string => {
@@ -47,32 +56,35 @@ export interface ApplyCommandOptions {
 
 export interface CommandResult {
   changed: boolean;
-  createdCubeIds: string[];
-  removedCubeIds: string[];
-  updatedCubeIds: string[];
+  createdPartIds: string[];
+  removedPartIds: string[];
+  updatedPartIds: string[];
+  createdAssemblyId?: string;
+  updatedAssemblyId?: string;
+  removedAssemblyId?: string;
   createdLayerId?: string;
   removedLayerId?: string;
 }
 
 const emptyResult = (): CommandResult => ({
   changed: false,
-  createdCubeIds: [],
-  removedCubeIds: [],
-  updatedCubeIds: [],
+  createdPartIds: [],
+  removedPartIds: [],
+  updatedPartIds: [],
 });
 
 interface PartPlacement {
   position: Position;
   color: string;
   layer: string;
-  material?: SceneState["cubes"][string]["material"];
+  material?: Part["material"];
   kind?: string;
-  rotation?: SceneState["cubes"][string]["rotation"];
+  rotation?: Part["rotation"];
   props?: Record<string, unknown>;
 }
 
 /**
- * Single canonical insertion path enforcing spatial uniqueness and minimal optional fields.
+ * Single canonical insertion path enforcing spatial uniqueness and explicit Part defaults.
  */
 const insertPart = (
   state: SceneState,
@@ -80,31 +92,22 @@ const insertPart = (
   genId: () => string,
   placement: PartPlacement
 ): string | null => {
-  if (hasCubeAtLayer(index, state.cubes, placement.position, placement.layer)) {
+  if (hasPartAtLayer(index, state.parts, placement.position, placement.layer)) {
     return null;
   }
   const id = genId();
-  const kind =
-    placement.kind && placement.kind !== DEFAULT_PART_KIND
-      ? placement.kind
-      : undefined;
-  const rotation = normalizeRotation(placement.rotation);
-  const hasProps =
-    placement.props && Object.keys(placement.props).length > 0;
-
-  state.cubes[id] = {
-    position: [
-      placement.position[0],
-      placement.position[1],
-      placement.position[2],
-    ],
+  const normalizedRot = normalizeRotation(placement.rotation) ?? [
+    ...DEFAULT_ROTATION,
+  ];
+  state.parts[id] = createDefaultPart({
+    position: placement.position,
     color: placement.color,
     layer: placement.layer,
-    ...(placement.material ? { material: placement.material } : {}),
-    ...(kind ? { kind } : {}),
-    ...(rotation ? { rotation: [...rotation] } : {}),
-    ...(hasProps ? { props: { ...placement.props } } : {}),
-  };
+    material: placement.material ?? DEFAULT_MATERIAL_ID,
+    kind: placement.kind ?? DEFAULT_PART_KIND,
+    rotation: normalizedRot,
+    props: placement.props,
+  });
 
   const key = coordKey(placement.position);
   const bucket = index.get(key);
@@ -124,11 +127,11 @@ export const applyCommand = (
   command: Command,
   options: ApplyCommandOptions = {}
 ): CommandResult => {
-  const genId = options.generateId ?? generateCubeId;
+  const genId = options.generateId ?? generatePartId;
   const result = emptyResult();
 
   switch (command.type) {
-    case "add_cubes": {
+    case "add_parts": {
       if (!command.positions.length || !command.color || !command.layer) {
         return result;
       }
@@ -136,7 +139,7 @@ export const applyCommand = (
         return result;
       }
 
-      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const index = options.spatialIndex ?? buildSpatialIndex(state.parts);
       for (const pos of command.positions) {
         const id = insertPart(state, index, genId, {
           position: pos,
@@ -148,42 +151,39 @@ export const applyCommand = (
           props: command.props,
         });
         if (id) {
-          result.createdCubeIds.push(id);
+          result.createdPartIds.push(id);
           result.changed = true;
         }
       }
       return result;
     }
 
-    case "remove_cubes": {
+    case "remove_parts": {
       for (const id of command.ids) {
-        if (state.cubes[id]) {
-          delete state.cubes[id];
-          result.removedCubeIds.push(id);
+        if (state.parts[id]) {
+          delete state.parts[id];
+          result.removedPartIds.push(id);
           result.changed = true;
         }
       }
       return result;
     }
 
-    case "update_cubes": {
+    case "update_parts": {
       for (const id of command.ids) {
-        const existing = state.cubes[id];
+        const existing = state.parts[id];
         if (!existing) continue;
-        const next = { ...existing, ...command.patch };
-        if (next.kind === DEFAULT_PART_KIND) {
-          delete next.kind;
-        }
-        if ("rotation" in command.patch) {
-          const normalized = normalizeRotation(command.patch.rotation);
-          if (normalized) {
-            next.rotation = normalized;
-          } else {
-            delete next.rotation;
-          }
-        }
-        state.cubes[id] = next;
-        result.updatedCubeIds.push(id);
+        const next: Part = {
+          ...existing,
+          ...command.patch,
+          kind: command.patch.kind ?? existing.kind,
+          material: command.patch.material ?? existing.material,
+          rotation: command.patch.rotation
+            ? normalizeRotation(command.patch.rotation) ?? [...DEFAULT_ROTATION]
+            : existing.rotation,
+        };
+        state.parts[id] = next;
+        result.updatedPartIds.push(id);
         result.changed = true;
       }
       return result;
@@ -194,7 +194,7 @@ export const applyCommand = (
       return applyCommand(
         state,
         {
-          type: "add_cubes",
+          type: "add_parts",
           positions,
           color: command.color,
           layer: command.layer,
@@ -214,7 +214,7 @@ export const applyCommand = (
       return applyCommand(
         state,
         {
-          type: "add_cubes",
+          type: "add_parts",
           positions,
           color: command.color,
           layer: command.layer,
@@ -228,20 +228,20 @@ export const applyCommand = (
     }
 
     case "erase_box": {
-      const ids = getCubeIdsInBounds(state, command.bounds, {
+      const ids = getPartIdsInBounds(state, command.bounds, {
         visibleOnly: true,
       });
-      return applyCommand(state, { type: "remove_cubes", ids }, options);
+      return applyCommand(state, { type: "remove_parts", ids }, options);
     }
 
     case "paint_box": {
-      const ids = getCubeIdsInBounds(state, command.bounds, {
+      const ids = getPartIdsInBounds(state, command.bounds, {
         visibleOnly: true,
       });
       return applyCommand(
         state,
         {
-          type: "update_cubes",
+          type: "update_parts",
           ids,
           patch: {
             color: command.color,
@@ -253,20 +253,20 @@ export const applyCommand = (
     }
 
     case "flood_fill": {
-      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
-      const startIds = getCubeIdsAt(index, command.start).filter((id) => {
-        const c = state.cubes[id];
-        if (!c || !state.layers[c.layer]?.visible) return false;
-        if (command.layer && c.layer !== command.layer) return false;
+      const index = options.spatialIndex ?? buildSpatialIndex(state.parts);
+      const startIds = getPartIdsAt(index, command.start).filter((id) => {
+        const p = state.parts[id];
+        if (!p || !state.layers[p.layer]?.visible) return false;
+        if (command.layer && p.layer !== command.layer) return false;
         return true;
       });
       const seedId = startIds[0];
       if (!seedId) return result;
 
-      const seedCube = state.cubes[seedId]!;
-      const targetColor = seedCube.color;
-      const targetLayer = seedCube.layer;
-      const targetMaterial = seedCube.material;
+      const seedPart = state.parts[seedId]!;
+      const targetColor = seedPart.color;
+      const targetLayer = seedPart.layer;
+      const targetMaterial = seedPart.material;
 
       if (
         targetColor === command.color &&
@@ -276,20 +276,20 @@ export const applyCommand = (
       }
 
       const maxCount = command.maxCount ?? 2000;
-      const visited = new Set<string>([coordKey(seedCube.position)]);
-      const queue: Position[] = [seedCube.position];
+      const visited = new Set<string>([coordKey(seedPart.position)]);
+      const queue: Position[] = [seedPart.position];
       const matchedIds: string[] = [];
 
       while (queue.length > 0 && matchedIds.length < maxCount) {
         const pos = queue.shift()!;
-        const idsAtPos = getCubeIdsAt(index, pos);
+        const idsAtPos = getPartIdsAt(index, pos);
         const matchId = idsAtPos.find((id) => {
-          const c = state.cubes[id];
+          const p = state.parts[id];
           return (
-            c &&
-            c.layer === targetLayer &&
-            c.color === targetColor &&
-            c.material === targetMaterial
+            p &&
+            p.layer === targetLayer &&
+            p.color === targetColor &&
+            p.material === targetMaterial
           );
         });
         if (!matchId) continue;
@@ -313,7 +313,7 @@ export const applyCommand = (
       return applyCommand(
         state,
         {
-          type: "update_cubes",
+          type: "update_parts",
           ids: matchedIds,
           patch: {
             color: command.color,
@@ -325,49 +325,47 @@ export const applyCommand = (
     }
 
     case "extrude_face": {
-      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const index = options.spatialIndex ?? buildSpatialIndex(state.parts);
       const [dx, dy, dz] = command.direction;
       if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) !== 1) {
         return result;
       }
 
-      const startId = getCubeIdsAt(index, command.start).find((id) => {
-        const c = state.cubes[id];
-        return Boolean(c && state.layers[c.layer]?.visible);
+      const startId = getPartIdsAt(index, command.start).find((id) => {
+        const p = state.parts[id];
+        return Boolean(p && state.layers[p.layer]?.visible);
       });
       if (!startId) return result;
 
-      const seedCube = state.cubes[startId]!;
-      const targetColor = seedCube.color;
-      const targetLayer = seedCube.layer;
-      const targetMaterial = seedCube.material;
+      const seedPart = state.parts[startId]!;
+      const targetColor = seedPart.color;
+      const targetLayer = seedPart.layer;
+      const targetMaterial = seedPart.material;
 
-      // Neighbor directions coplanar with the extruded face (perpendicular to direction)
       const planeDirs = FACE_DIRECTIONS.filter(
         ([fx, fy, fz]) => fx * dx + fy * dy + fz * dz === 0
       );
 
       const maxCount = command.maxCount ?? 500;
-      const visited = new Set<string>([coordKey(seedCube.position)]);
-      const queue: Position[] = [seedCube.position];
+      const visited = new Set<string>([coordKey(seedPart.position)]);
+      const queue: Position[] = [seedPart.position];
       const extrudePositions: Position[] = [];
 
       while (queue.length > 0 && extrudePositions.length < maxCount) {
         const pos = queue.shift()!;
-        const hasMatch = getCubeIdsAt(index, pos).some((id) => {
-          const c = state.cubes[id];
+        const hasMatch = getPartIdsAt(index, pos).some((id) => {
+          const p = state.parts[id];
           return (
-            c &&
-            c.layer === targetLayer &&
-            c.color === targetColor &&
-            c.material === targetMaterial
+            p &&
+            p.layer === targetLayer &&
+            p.color === targetColor &&
+            p.material === targetMaterial
           );
         });
         if (!hasMatch) continue;
 
         const targetPos: Position = [pos[0] + dx, pos[1] + dy, pos[2] + dz];
-        // Only extrude exposed faces (no existing cube directly in front on same layer)
-        if (hasCubeAtLayer(index, state.cubes, targetPos, targetLayer)) {
+        if (hasPartAtLayer(index, state.parts, targetPos, targetLayer)) {
           continue;
         }
 
@@ -390,14 +388,14 @@ export const applyCommand = (
       return applyCommand(
         state,
         {
-          type: "add_cubes",
+          type: "add_parts",
           positions: extrudePositions,
           color: targetColor,
           layer: targetLayer,
           material: targetMaterial,
-          kind: seedCube.kind,
-          rotation: seedCube.rotation,
-          props: seedCube.props,
+          kind: seedPart.kind,
+          rotation: seedPart.rotation,
+          props: seedPart.props,
         },
         options
       );
@@ -411,7 +409,7 @@ export const applyCommand = (
         return result;
       }
 
-      const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const index = options.spatialIndex ?? buildSpatialIndex(state.parts);
       const rotated = rotateStampParts(command.parts, command.rotationY ?? 0);
 
       for (const part of rotated) {
@@ -431,10 +429,51 @@ export const applyCommand = (
           rotation: part.rotation,
         });
         if (id) {
-          result.createdCubeIds.push(id);
+          result.createdPartIds.push(id);
           result.changed = true;
         }
       }
+      return result;
+    }
+
+    case "add_assembly": {
+      const id = command.assembly.id ?? generateAssemblyId();
+      if (state.assemblies[id]) {
+        return result;
+      }
+      state.assemblies[id] = {
+        ...command.assembly,
+        id,
+        parts: { ...command.assembly.parts },
+        transform: {
+          position: [...command.assembly.transform.position],
+          quaternion: [...command.assembly.transform.quaternion],
+          scale: command.assembly.transform.scale,
+        },
+      };
+      result.createdAssemblyId = id;
+      result.changed = true;
+      return result;
+    }
+
+    case "update_assembly": {
+      const existing = state.assemblies[command.id];
+      if (!existing) return result;
+      state.assemblies[command.id] = {
+        ...existing,
+        ...command.patch,
+        id: existing.id,
+      };
+      result.updatedAssemblyId = command.id;
+      result.changed = true;
+      return result;
+    }
+
+    case "remove_assembly": {
+      if (!state.assemblies[command.id]) return result;
+      delete state.assemblies[command.id];
+      result.removedAssemblyId = command.id;
+      result.changed = true;
       return result;
     }
 
@@ -469,10 +508,10 @@ export const applyCommand = (
       );
       delete state.layers[command.id];
 
-      for (const [cubeId, cube] of Object.entries(state.cubes)) {
-        if (cube?.layer === command.id) {
-          delete state.cubes[cubeId];
-          result.removedCubeIds.push(cubeId);
+      for (const [partId, part] of Object.entries(state.parts)) {
+        if (part?.layer === command.id) {
+          delete state.parts[partId];
+          result.removedPartIds.push(partId);
         }
       }
 
@@ -500,7 +539,9 @@ export const applyCommand = (
 
     case "reset_scene": {
       const defaults = createDefaultSceneState();
-      state.cubes = defaults.cubes;
+      state.version = defaults.version;
+      state.parts = defaults.parts;
+      state.assemblies = defaults.assemblies;
       state.layers = defaults.layers;
       state.layerOrder = defaults.layerOrder;
       result.changed = true;

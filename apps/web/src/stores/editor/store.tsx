@@ -15,19 +15,20 @@ import {
   ERASE_MODE,
   expandSymmetryPositions,
   EXTRUDE_MODE,
-  getCubeIdsInBounds,
+  getPartIdsInBounds,
   getStampDefinition,
   readSceneStateFromYDoc,
   rotateQuarterTurn,
   SELECT_MODE,
   SPHERE_MODE,
   STAMP_MODE,
+  type Assembly,
   type Bounds3,
   type Command,
   type CommandResult,
-  type Cube,
   type Layer,
   type MaterialId,
+  type Part,
   type Position,
   type QuarterTurn,
   type SharedState,
@@ -68,7 +69,8 @@ export {
   getBaseDocument,
   type Position,
   type Layer,
-  type Cube,
+  type Part,
+  type Assembly,
   type SharedState,
   type Command,
   type CommandResult,
@@ -96,20 +98,22 @@ const hasSymmetry = (axes: SymmetryAxes) =>
 const playFeedbackForCommand = (command: Command, result: CommandResult) => {
   if (!result.changed) return;
   switch (command.type) {
-    case "add_cubes":
+    case "add_parts":
     case "fill_box":
     case "fill_sphere":
     case "extrude_face":
-      playPlaceSound(Math.min(6, Math.max(0, result.createdCubeIds.length - 1)));
+      playPlaceSound(Math.min(6, Math.max(0, result.createdPartIds.length - 1)));
       break;
     case "stamp_parts":
+    case "add_assembly":
       playStampSound();
       break;
-    case "remove_cubes":
+    case "remove_parts":
+    case "remove_assembly":
     case "erase_box":
       playEraseSound();
       break;
-    case "update_cubes":
+    case "update_parts":
     case "paint_box":
     case "flood_fill":
       playPaintSound();
@@ -122,11 +126,11 @@ const playFeedbackForCommand = (command: Command, result: CommandResult) => {
 export const createStore = (model: Model) => {
   const sharedState = proxy<SharedState>(createDefaultSceneState());
   const localState = proxy<LocalState>(cloneDeep(DEFAULT_LOCAL_STATE));
-  let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.cubes);
+  let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.parts);
 
-  const pruneSelectedCubes = () => {
+  const pruneSelected = () => {
     localState.selected = localState.selected.filter((id) => {
-      const layer = sharedState.cubes[id]?.layer;
+      const layer = sharedState.parts[id]?.layer;
       return Boolean(layer && sharedState.layers[layer]?.visible);
     });
   };
@@ -136,11 +140,13 @@ export const createStore = (model: Model) => {
   const syncFromYDoc = () => {
     if (!sync) return;
     const next = readSceneStateFromYDoc(sync.ydoc);
-    sharedState.cubes = next.cubes;
+    sharedState.version = next.version;
+    sharedState.parts = next.parts;
+    sharedState.assemblies = next.assemblies;
     sharedState.layers = next.layers;
     sharedState.layerOrder = next.layerOrder;
-    spatialIndex = buildSpatialIndex(next.cubes);
-    pruneSelectedCubes();
+    spatialIndex = buildSpatialIndex(next.parts);
+    pruneSelected();
   };
 
   sync = createRoomSync(model, syncFromYDoc);
@@ -189,7 +195,7 @@ export const createStore = (model: Model) => {
         ? expandSymmetryPositions(positions, localState.symmetry)
         : positions;
       actions.dispatch({
-        type: "add_cubes",
+        type: "add_parts",
         positions: expanded,
         color: localState.color,
         material: localState.material,
@@ -212,12 +218,24 @@ export const createStore = (model: Model) => {
       });
     },
 
-    removeCubes: (ids: string[]) => {
-      actions.dispatch({ type: "remove_cubes", ids });
+    addAssembly: (assembly: Omit<Assembly, "id"> & { id?: string }) => {
+      return actions.dispatch({ type: "add_assembly", assembly });
     },
 
-    updateCubes: (ids: string[], data: Partial<Cube>) => {
-      actions.dispatch({ type: "update_cubes", ids, patch: data });
+    updateAssembly: (id: string, patch: Partial<Omit<Assembly, "id">>) => {
+      return actions.dispatch({ type: "update_assembly", id, patch });
+    },
+
+    removeAssembly: (id: string) => {
+      return actions.dispatch({ type: "remove_assembly", id });
+    },
+
+    removeCubes: (ids: string[]) => {
+      actions.dispatch({ type: "remove_parts", ids });
+    },
+
+    updateCubes: (ids: string[], data: Partial<Part>) => {
+      actions.dispatch({ type: "update_parts", ids, patch: data });
     },
 
     updateCubesColor: (ids: string[]) => {
@@ -388,7 +406,7 @@ export const createStore = (model: Model) => {
           layer: localState.activeLayer,
         });
       } else if (mode === SELECT_MODE) {
-        const ids = getCubeIdsInBounds(sharedState, bounds, {
+        const ids = getPartIdsInBounds(sharedState, bounds, {
           visibleOnly: true,
         });
         actions.selectCubes(ids, append);

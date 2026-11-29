@@ -5,7 +5,7 @@ import {
   BLOCK_SIZE,
   clampPosition,
   DEFAULT_GRID_SIZE,
-  generateCubeId,
+  generatePartId,
   getNextLayerId,
   snapPosition,
 } from "@blocks/core";
@@ -25,7 +25,7 @@ export const inBounds = (pos: THREE.Vector3): THREE.Vector3 => {
   return pos;
 };
 
-export const generateId = generateCubeId;
+export const generateId = generatePartId;
 
 export const getNextId = (prefix: string, existing: string[]) =>
   getNextLayerId(existing, prefix);

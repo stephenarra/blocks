@@ -1,8 +1,13 @@
 import { z } from "zod";
-import { MaterialIdSchema } from "./materials";
-import { QuarterTurnSchema } from "./parts";
+import { DEFAULT_MATERIAL_ID, MaterialIdSchema } from "./materials";
+import {
+  DEFAULT_PART_KIND,
+  DEFAULT_ROTATION,
+  QuarterTurnSchema,
+} from "./parts";
 import { StampPartSchema } from "./stamps";
 
+export const SCENE_SCHEMA_VERSION = 2 as const;
 export const DEFAULT_GRID_SIZE = 21;
 export const BLOCK_SIZE = 1;
 export const DEFAULT_LAYER_ID = "layer_1";
@@ -35,6 +40,14 @@ export type ToolMode = z.infer<typeof ToolModeSchema>;
 export const PositionSchema = z.tuple([z.number(), z.number(), z.number()]);
 export type Position = [x: number, y: number, z: number];
 
+export const QuaternionSchema = z.tuple([
+  z.number(),
+  z.number(),
+  z.number(),
+  z.number(),
+]);
+export type Quaternion = [x: number, y: number, z: number, w: number];
+
 export const Bounds3Schema = z.object({
   min: PositionSchema,
   max: PositionSchema,
@@ -54,30 +67,75 @@ export const LayerSchema = z.object({
 });
 export type Layer = z.infer<typeof LayerSchema>;
 
-export const CubeSchema = z.object({
+export const PartSchema = z.object({
   position: PositionSchema,
   color: z.string(),
   layer: z.string(),
-  material: MaterialIdSchema.optional(),
-  kind: z.string().optional(),
-  rotation: QuarterTurnSchema.optional(),
+  kind: z.string(),
+  material: MaterialIdSchema,
+  rotation: QuarterTurnSchema,
   props: z.record(z.string(), z.unknown()).optional(),
 });
-export const PartSchema = CubeSchema;
-export type Cube = z.infer<typeof CubeSchema>;
-export type Block = Cube;
-export type Part = Cube;
+export type Part = z.infer<typeof PartSchema>;
+
+export const PhysicsModeSchema = z.enum(["static", "dynamic", "kinematic"]);
+export type PhysicsMode = z.infer<typeof PhysicsModeSchema>;
+
+export const TransformSchema = z.object({
+  position: PositionSchema,
+  quaternion: QuaternionSchema,
+  scale: z.number().positive(),
+});
+export type Transform = z.infer<typeof TransformSchema>;
+
+export const IDENTITY_TRANSFORM: Transform = {
+  position: [0, 0, 0],
+  quaternion: [0, 0, 0, 1],
+  scale: 1,
+};
+
+export const AssemblySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  parts: z.record(z.string(), PartSchema),
+  transform: TransformSchema,
+  physicsMode: PhysicsModeSchema,
+  ownerId: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+});
+export type Assembly = z.infer<typeof AssemblySchema>;
 
 export const SceneStateSchema = z.object({
-  cubes: z.record(z.string(), CubeSchema),
+  version: z.literal(SCENE_SCHEMA_VERSION),
+  parts: z.record(z.string(), PartSchema),
+  assemblies: z.record(z.string(), AssemblySchema),
   layers: z.record(z.string(), LayerSchema),
   layerOrder: z.array(z.string()),
 });
 export type SceneState = z.infer<typeof SceneStateSchema>;
 export type SharedState = SceneState;
 
+export const createDefaultPart = (
+  partial: Pick<Part, "position" | "color" | "layer"> &
+    Partial<Omit<Part, "position" | "color" | "layer">>
+): Part => ({
+  position: [partial.position[0], partial.position[1], partial.position[2]],
+  color: partial.color,
+  layer: partial.layer,
+  kind: partial.kind ?? DEFAULT_PART_KIND,
+  material: partial.material ?? DEFAULT_MATERIAL_ID,
+  rotation: partial.rotation
+    ? [partial.rotation[0], partial.rotation[1], partial.rotation[2]]
+    : [...DEFAULT_ROTATION],
+  ...(partial.props && Object.keys(partial.props).length > 0
+    ? { props: { ...partial.props } }
+    : {}),
+});
+
 export const createDefaultSceneState = (): SceneState => ({
-  cubes: {},
+  version: SCENE_SCHEMA_VERSION,
+  parts: {},
+  assemblies: {},
   layers: {
     [DEFAULT_LAYER_ID]: { name: DEFAULT_LAYER_NAME, visible: true },
   },
@@ -86,7 +144,7 @@ export const createDefaultSceneState = (): SceneState => ({
 
 export const CommandSchema = z.discriminatedUnion("type", [
   z.object({
-    type: z.literal("add_cubes"),
+    type: z.literal("add_parts"),
     positions: z.array(PositionSchema),
     color: z.string(),
     layer: z.string(),
@@ -96,13 +154,13 @@ export const CommandSchema = z.discriminatedUnion("type", [
     props: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
-    type: z.literal("remove_cubes"),
+    type: z.literal("remove_parts"),
     ids: z.array(z.string()),
   }),
   z.object({
-    type: z.literal("update_cubes"),
+    type: z.literal("update_parts"),
     ids: z.array(z.string()),
-    patch: CubeSchema.partial(),
+    patch: PartSchema.partial(),
   }),
   z.object({
     type: z.literal("fill_box"),
@@ -158,6 +216,21 @@ export const CommandSchema = z.discriminatedUnion("type", [
     layer: z.string(),
     material: MaterialIdSchema.optional(),
     rotationY: z.number().int().min(0).max(3).optional(),
+  }),
+  z.object({
+    type: z.literal("add_assembly"),
+    assembly: AssemblySchema.omit({ id: true }).extend({
+      id: z.string().optional(),
+    }),
+  }),
+  z.object({
+    type: z.literal("update_assembly"),
+    id: z.string(),
+    patch: AssemblySchema.omit({ id: true }).partial(),
+  }),
+  z.object({
+    type: z.literal("remove_assembly"),
+    id: z.string(),
   }),
   z.object({
     type: z.literal("add_layer"),

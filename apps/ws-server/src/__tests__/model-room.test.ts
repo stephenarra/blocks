@@ -3,9 +3,11 @@ import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
 import * as encoding from "lib0/encoding";
 import {
+  applyCommandToYDoc,
   createEmptyEncodedDocument,
   decodeSceneState,
   decodeYDoc,
+  DEFAULT_LAYER_ID,
 } from "@blocks/core";
 
 import { ModelRoom, type Env } from "../model-room";
@@ -115,17 +117,15 @@ describe("ModelRoom Durable Object", () => {
     ws.serializeAttachment({ roomId: "model-1", clientIds: [] });
     mock.sockets.push(ws);
 
-    // Client starts from initial doc and sends a Yjs sync update adding a cube
+    // Client starts from initial doc and sends a Yjs sync update adding a part
     const clientDoc = decodeYDoc(initialBase64);
-    const root = clientDoc.getMap("cubes");
-    const cubes = root.get("cubes") as Y.Map<unknown>;
-    const cube = new Y.Map();
-    cube.set("color", "#ff0000");
-    cube.set("layer", "layer_1");
-    const pos = new Y.Array<number>();
-    pos.insert(0, [1, 2, 3]);
-    cube.set("position", pos);
-    cubes.set("cube-1", cube);
+    const added = applyCommandToYDoc(clientDoc, {
+      type: "add_parts",
+      positions: [[1, 2, 3]],
+      color: "#ff0000",
+      layer: DEFAULT_LAYER_ID,
+    });
+    const partId = added.createdPartIds[0]!;
 
     const update = Y.encodeStateAsUpdate(clientDoc);
     const enc = encoding.createEncoder();
@@ -162,8 +162,8 @@ describe("ModelRoom Durable Object", () => {
     );
     const body = JSON.parse(putCall[1].body as string) as { data: string };
     const decoded = decodeSceneState(body.data);
-    expect(decoded.cubes["cube-1"]?.color).toBe("#ff0000");
-    expect(decoded.cubes["cube-1"]?.position).toEqual([1, 2, 3]);
+    expect(decoded.parts[partId]?.color).toBe("#ff0000");
+    expect(decoded.parts[partId]?.position).toEqual([1, 2, 3]);
     expect(mock.getStoredMeta().dirty).toBe(false);
   });
 
@@ -193,15 +193,13 @@ describe("ModelRoom Durable Object", () => {
     mock.sockets.push(ws);
 
     const clientDoc = decodeYDoc(initialBase64);
-    const root = clientDoc.getMap("cubes");
-    const cubes = root.get("cubes") as Y.Map<unknown>;
-    const cube = new Y.Map();
-    cube.set("color", "#00ff00");
-    cube.set("layer", "layer_1");
-    const pos = new Y.Array<number>();
-    pos.insert(0, [2, 0, 2]);
-    cube.set("position", pos);
-    cubes.set("cube-hib", cube);
+    const added = applyCommandToYDoc(clientDoc, {
+      type: "add_parts",
+      positions: [[2, 0, 2]],
+      color: "#00ff00",
+      layer: DEFAULT_LAYER_ID,
+    });
+    const partId = added.createdPartIds[0]!;
 
     const enc = encoding.createEncoder();
     encoding.writeVarUint(enc, 0);
@@ -231,7 +229,7 @@ describe("ModelRoom Durable Object", () => {
     );
     const body = JSON.parse(putCall[1].body as string) as { data: string };
     const decoded = decodeSceneState(body.data);
-    expect(decoded.cubes["cube-hib"]?.color).toBe("#00ff00");
+    expect(decoded.parts[partId]?.color).toBe("#00ff00");
     expect(mock.getStoredMeta().dirty).toBe(false);
   });
 
@@ -265,16 +263,17 @@ describe("ModelRoom Durable Object", () => {
     ws.serializeAttachment({ roomId: "model-race", clientIds: [] });
     mock.sockets.push(ws);
 
-    const sendCube = async (clientDoc: Y.Doc, id: string, color: string) => {
-      const root = clientDoc.getMap("cubes");
-      const cubes = root.get("cubes") as Y.Map<unknown>;
-      const cube = new Y.Map();
-      cube.set("color", color);
-      cube.set("layer", "layer_1");
-      const pos = new Y.Array<number>();
-      pos.insert(0, [1, 0, 0]);
-      cube.set("position", pos);
-      cubes.set(id, cube);
+    const sendPart = async (
+      clientDoc: Y.Doc,
+      pos: [number, number, number],
+      color: string
+    ) => {
+      const added = applyCommandToYDoc(clientDoc, {
+        type: "add_parts",
+        positions: [pos],
+        color,
+        layer: DEFAULT_LAYER_ID,
+      });
 
       const enc = encoding.createEncoder();
       encoding.writeVarUint(enc, 0);
@@ -287,17 +286,18 @@ describe("ModelRoom Durable Object", () => {
           msg.byteOffset + msg.byteLength
         ) as ArrayBuffer
       );
+      return added.createdPartIds[0]!;
     };
 
     const clientDoc = decodeYDoc(initialBase64);
-    await sendCube(clientDoc, "cube-a", "#111111");
+    const idA = await sendPart(clientDoc, [1, 0, 0], "#111111");
 
     // Start alarm flush (first PUT is now in flight)
     const alarmPromise = room.alarm();
     await Promise.resolve();
 
     // Second edit arrives while first PUT is still in flight
-    await sendCube(clientDoc, "cube-b", "#222222");
+    const idB = await sendPart(clientDoc, [2, 0, 0], "#222222");
 
     // Complete first PUT; flushLoop should detect version changed and send a second PUT
     resolveFirstPut(new Response(JSON.stringify({ ok: true }), { status: 200 }));
@@ -307,8 +307,8 @@ describe("ModelRoom Durable Object", () => {
     const finalPut = fetchMock.mock.calls[2]!;
     const body = JSON.parse(finalPut[1].body as string) as { data: string };
     const decoded = decodeSceneState(body.data);
-    expect(decoded.cubes["cube-a"]?.color).toBe("#111111");
-    expect(decoded.cubes["cube-b"]?.color).toBe("#222222");
+    expect(decoded.parts[idA]?.color).toBe("#111111");
+    expect(decoded.parts[idB]?.color).toBe("#222222");
     expect(mock.getStoredMeta().dirty).toBe(false);
 
     // Verify GET /<roomId>/status reports clean diagnostic state
