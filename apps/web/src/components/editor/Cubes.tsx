@@ -18,6 +18,7 @@ export interface CubeRenderItem {
   material?: MaterialId;
   kind?: string;
   rotation?: readonly [number, number, number] | QuarterTurn;
+  scale?: readonly [number, number, number];
 }
 
 const dummy = new THREE.Object3D();
@@ -89,7 +90,8 @@ const PartMaterialInstancedGroup = ({
       dummy.position.set(cube.position[0], cube.position[1], cube.position[2]);
       const [rx, ry, rz] = quarterTurnToRadians(cube.rotation);
       dummy.rotation.set(rx, ry, rz, "XYZ");
-      dummy.scale.setScalar(scale);
+      const [sx, sy, sz] = cube.scale ?? [1, 1, 1];
+      dummy.scale.set(sx * scale, sy * scale, sz * scale);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       tempColor.set(cube.color);
@@ -125,7 +127,8 @@ const PartMaterialInstancedGroup = ({
       dummy.position.set(cube.position[0], cube.position[1], cube.position[2]);
       const [rx, ry, rz] = quarterTurnToRadians(cube.rotation);
       dummy.rotation.set(rx, ry, rz, "XYZ");
-      dummy.scale.setScalar(scale);
+      const [sx, sy, sz] = cube.scale ?? [1, 1, 1];
+      dummy.scale.set(sx * scale, sy * scale, sz * scale);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       updated = true;

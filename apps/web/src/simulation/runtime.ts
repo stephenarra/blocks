@@ -37,28 +37,32 @@ const loadRapier = async (): Promise<RapierModule> => {
 const createColliderDesc = (
   RAPIER: RapierModule,
   part: SimulatedPart,
-  scale: number
+  assemblyScale: number
 ) => {
   const def = getPartDefinition(part.kind);
-  const half = 0.5 * scale;
+  const [psx, psy, psz] = part.scale ?? [1, 1, 1];
+  const hx = 0.5 * assemblyScale * psx;
+  const hy = 0.5 * assemblyScale * psy;
+  const hz = 0.5 * assemblyScale * psz;
   let desc;
 
   if (def.physics.collider === "sphere") {
-    desc = RAPIER.ColliderDesc.ball(half);
+    desc = RAPIER.ColliderDesc.ball(Math.max(hx, hy, hz));
   } else if (def.physics.collider === "cylinder") {
-    desc = RAPIER.ColliderDesc.cylinder(half, half);
+    desc = RAPIER.ColliderDesc.cylinder(hy, Math.max(hx, hz));
   } else {
-    const halfY = part.kind === "plate" ? half * 0.5 : half;
-    desc = RAPIER.ColliderDesc.cuboid(half, halfY, half);
+    const halfY = part.kind === "plate" ? hy * 0.5 : hy;
+    desc = RAPIER.ColliderDesc.cuboid(hx, halfY, hz);
   }
 
-  const offsetY = part.kind === "plate" ? -0.25 * scale : 0;
+  const offsetY = part.kind === "plate" ? -0.25 * assemblyScale * psy : 0;
   desc.setTranslation(
-    part.localPosition[0] * scale,
-    part.localPosition[1] * scale + offsetY,
-    part.localPosition[2] * scale
+    part.localPosition[0] * assemblyScale,
+    part.localPosition[1] * assemblyScale + offsetY,
+    part.localPosition[2] * assemblyScale
   );
-  desc.setMass(def.physics.mass);
+  const volumeScale = psx * psy * psz;
+  desc.setMass(Math.max(0.05, def.physics.mass * volumeScale));
   desc.setFriction(def.physics.friction);
   desc.setRestitution(def.physics.restitution);
   return desc;

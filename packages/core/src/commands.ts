@@ -80,6 +80,7 @@ interface PartPlacement {
   material?: Part["material"];
   kind?: string;
   rotation?: Part["rotation"];
+  scale?: Part["scale"];
   props?: Record<string, unknown>;
 }
 
@@ -106,6 +107,7 @@ const insertPart = (
     material: placement.material ?? DEFAULT_MATERIAL_ID,
     kind: placement.kind ?? DEFAULT_PART_KIND,
     rotation: normalizedRot,
+    scale: placement.scale,
     props: placement.props,
   });
 
@@ -148,6 +150,7 @@ export const applyCommand = (
           material: command.material,
           kind: command.kind,
           rotation: command.rotation,
+          scale: command.scale,
           props: command.props,
         });
         if (id) {

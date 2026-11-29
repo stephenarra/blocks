@@ -6,6 +6,7 @@ import {
   DEFAULT_ROTATION,
   DEFAULT_STAMP_ID,
   DRAW_MODE,
+  type DetailScale,
   type MaterialId,
   type Position,
   type QuarterTurn,
@@ -29,6 +30,9 @@ export interface LocalState {
   material: MaterialId;
   partKind: string;
   partRotation: QuarterTurn;
+  hoverRotation: QuarterTurn | null;
+  detailScale: DetailScale;
+  autoOrient: boolean;
   activeStampId: string;
   soundEnabled: boolean;
   symmetry: SymmetryAxes;
@@ -50,6 +54,7 @@ export interface AwarenessProps {
   position: Position;
   partKind?: string;
   partRotation?: QuarterTurn;
+  detailScale?: DetailScale;
   activeStampId?: string;
 }
 
@@ -58,9 +63,12 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   material: DEFAULT_MATERIAL_ID,
   partKind: DEFAULT_PART_KIND,
   partRotation: [...DEFAULT_ROTATION],
+  hoverRotation: null,
+  detailScale: 1,
+  autoOrient: true,
   activeStampId: DEFAULT_STAMP_ID,
   soundEnabled: true,
-  symmetry: { x: false, y: false, z: false },
+  symmetry: { x: false, y: false, z: false, radial4: false },
   position: null,
   activeLayer: DEFAULT_LAYER_ID,
   selected: [],
@@ -78,5 +86,6 @@ export const AWARENESS_PROPS = [
   "mode",
   "partKind",
   "partRotation",
+  "detailScale",
   "activeStampId",
 ] as const;

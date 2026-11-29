@@ -25,7 +25,7 @@ const getColor = (data: AwarenessProps) => {
 
 export default function UserIndication() {
   const { clientId } = useStore();
-  const { symmetry } = useLocalState();
+  const { symmetry, detailScale, autoOrient, hoverRotation } = useLocalState();
   const { bounds } = useSharedState();
   const users = useUsers();
 
@@ -69,16 +69,26 @@ export default function UserIndication() {
 
           const isDraw = data.mode === DRAW_MODE;
           const geometry = getPartGeometry(isDraw ? data.partKind : "cube");
+          const activeRot =
+            isSelf && isDraw && autoOrient && hoverRotation
+              ? hoverRotation
+              : data.partRotation;
           const rotation = isDraw
-            ? quarterTurnToRadians(data.partRotation)
+            ? quarterTurnToRadians(activeRot)
             : ([0, 0, 0] as [number, number, number]);
+          const ghostScale = isDraw
+            ? (isSelf ? detailScale : data.detailScale ?? 1)
+            : 1;
 
           const positions =
-            isSelf && isDraw && (symmetry.x || symmetry.y || symmetry.z)
+            isSelf &&
+            isDraw &&
+            (symmetry.x || symmetry.y || symmetry.z || symmetry.radial4)
               ? expandSymmetryPositions(
                   [data.position],
                   symmetry,
-                  bounds as never
+                  bounds as never,
+                  detailScale
                 )
               : [data.position];
 
@@ -89,6 +99,7 @@ export default function UserIndication() {
                   key={idx}
                   position={pos}
                   rotation={rotation}
+                  scale={[ghostScale, ghostScale, ghostScale]}
                   geometry={geometry}
                 >
                   <meshBasicMaterial

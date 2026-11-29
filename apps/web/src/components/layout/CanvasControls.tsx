@@ -1,4 +1,4 @@
-import { FlipHorizontal2, FlipVertical2 } from "lucide-react";
+import { FlipHorizontal2, FlipVertical2, Orbit } from "lucide-react";
 import { TOOL_LIST } from "@/components/editor/tools/registry";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
 import Control from "../shared/Control";
@@ -37,6 +37,13 @@ const CanvasControls = () => {
         Icon={FlipVertical2}
         label="Mirror Z"
         shortcut="Sym Z"
+      />
+      <Control
+        className={symmetry.radial4 && SELECTED_CLASSES}
+        onClick={() => toggleSymmetry("radial4")}
+        Icon={Orbit}
+        label="Radial 4× Symmetry"
+        shortcut="4×"
       />
     </div>
   );

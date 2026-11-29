@@ -1,6 +1,6 @@
 import type * as THREE from "three";
 import type { LucideIcon } from "lucide-react";
-import type { Position, ToolMode } from "@blocks/core";
+import type { Position, QuarterTurn, ToolMode } from "@blocks/core";
 import type { EditorActions } from "@/stores/editor/store";
 
 export interface ToolHit {
@@ -12,6 +12,8 @@ export interface ToolHit {
   cubePosition?: Position;
   /** Outward face normal direction if the raycast hit a cube face */
   faceDirection?: Position | null;
+  /** Optional magnetic auto-oriented rotation computed from the hit surface normal */
+  autoRotation?: QuarterTurn;
   shiftKey: boolean;
 }
 

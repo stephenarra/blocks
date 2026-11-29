@@ -40,6 +40,17 @@ export type ToolMode = z.infer<typeof ToolModeSchema>;
 export const PositionSchema = z.tuple([z.number(), z.number(), z.number()]);
 export type Position = [x: number, y: number, z: number];
 
+export const Scale3Schema = z.tuple([
+  z.number().positive(),
+  z.number().positive(),
+  z.number().positive(),
+]);
+export type Scale3 = [sx: number, sy: number, sz: number];
+export const DEFAULT_SCALE: Scale3 = [1, 1, 1];
+
+export const DETAIL_SCALES = [1, 0.5, 0.25] as const;
+export type DetailScale = (typeof DETAIL_SCALES)[number];
+
 export const QuaternionSchema = z.tuple([
   z.number(),
   z.number(),
@@ -96,6 +107,8 @@ export const SymmetryAxesSchema = z.object({
   x: z.boolean().optional(),
   y: z.boolean().optional(),
   z: z.boolean().optional(),
+  /** 4-way 90° rotational symmetry around (0, y, 0) */
+  radial4: z.boolean().optional(),
 });
 export type SymmetryAxes = z.infer<typeof SymmetryAxesSchema>;
 
@@ -112,6 +125,8 @@ export const PartSchema = z.object({
   kind: z.string(),
   material: MaterialIdSchema,
   rotation: QuarterTurnSchema,
+  /** Optional scale [sx, sy, sz]; omitted when [1, 1, 1] */
+  scale: Scale3Schema.optional(),
   props: z.record(z.string(), z.unknown()).optional(),
 });
 export type Part = z.infer<typeof PartSchema>;
@@ -154,6 +169,9 @@ export const SceneStateSchema = z.object({
 export type SceneState = z.infer<typeof SceneStateSchema>;
 export type SharedState = SceneState;
 
+export const isUnitScale = (scale?: readonly [number, number, number] | null) =>
+  !scale || (scale[0] === 1 && scale[1] === 1 && scale[2] === 1);
+
 export const createDefaultPart = (
   partial: Pick<Part, "position" | "color" | "layer"> &
     Partial<Omit<Part, "position" | "color" | "layer">>
@@ -166,6 +184,9 @@ export const createDefaultPart = (
   rotation: partial.rotation
     ? [partial.rotation[0], partial.rotation[1], partial.rotation[2]]
     : [...DEFAULT_ROTATION],
+  ...(!isUnitScale(partial.scale) && partial.scale
+    ? { scale: [partial.scale[0], partial.scale[1], partial.scale[2]] }
+    : {}),
   ...(partial.props && Object.keys(partial.props).length > 0
     ? { props: { ...partial.props } }
     : {}),
@@ -195,6 +216,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     material: MaterialIdSchema.optional(),
     kind: z.string().optional(),
     rotation: QuarterTurnSchema.optional(),
+    scale: Scale3Schema.optional(),
     props: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({

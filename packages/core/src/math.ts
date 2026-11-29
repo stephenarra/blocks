@@ -15,8 +15,13 @@ export const FACE_DIRECTIONS: readonly Position[] = [
   [0, 0, -1],
 ] as const;
 
+const roundCoord = (v: number): number => {
+  const rounded = Math.round(v * 10000) / 10000;
+  return Object.is(rounded, -0) ? 0 : rounded;
+};
+
 export const coordKey = (pos: readonly [number, number, number]): string =>
-  `${pos[0]},${pos[1]},${pos[2]}`;
+  `${roundCoord(pos[0])},${roundCoord(pos[1])},${roundCoord(pos[2])}`;
 
 export const parseCoordKey = (key: string): Position => {
   const parts = key.split(",").map(Number);
@@ -32,26 +37,47 @@ export const parseCoordKey = (key: string): Position => {
  */
 export const clampPosition = (
   pos: readonly [number, number, number],
-  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS,
+  step = 1
 ): Position => {
+  const minY = (step - 1) / 2;
   if (!bounds) {
-    return [pos[0], Math.max(0, pos[1]), pos[2]];
+    return [
+      roundCoord(pos[0]),
+      roundCoord(Math.max(minY, pos[1])),
+      roundCoord(pos[2]),
+    ];
   }
+  const pad = (1 - step) / 2;
   return [
-    Math.max(bounds.min[0], Math.min(bounds.max[0], pos[0])),
-    Math.max(bounds.min[1], Math.min(bounds.max[1], pos[1])),
-    Math.max(bounds.min[2], Math.min(bounds.max[2], pos[2])),
+    roundCoord(Math.max(bounds.min[0] - pad, Math.min(bounds.max[0] + pad, pos[0]))),
+    roundCoord(Math.max(bounds.min[1] + minY, Math.min(bounds.max[1] + pad, pos[1]))),
+    roundCoord(Math.max(bounds.min[2] - pad, Math.min(bounds.max[2] + pad, pos[2]))),
   ];
 };
 
 export const snapPosition = (
   pos: readonly [number, number, number],
-  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
-): Position =>
-  clampPosition(
-    [Math.round(pos[0]), Math.round(pos[1]), Math.round(pos[2])],
-    bounds
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS,
+  step = 1
+): Position => {
+  if (step === 1) {
+    return clampPosition(
+      [Math.round(pos[0]), Math.round(pos[1]), Math.round(pos[2])],
+      bounds,
+      1
+    );
+  }
+  // Sub-grid cells sit flush inside unit cells: centers are offset by (step - 1) / 2
+  const offset = (step - 1) / 2;
+  const snapAxis = (v: number) =>
+    roundCoord(Math.round((v - offset) / step) * step + offset);
+  return clampPosition(
+    [snapAxis(pos[0]), snapAxis(pos[1]), snapAxis(pos[2])],
+    bounds,
+    step
   );
+};
 
 export const getFaceDirection = (faceIndex: number): Position | null => {
   const directionIndex = Math.floor(faceIndex / 2);
@@ -113,9 +139,23 @@ export const getPositionsFromBounds = (bounds: Bounds3): Position[] => {
 export const expandSymmetryPositions = (
   positions: readonly Position[],
   axes: SymmetryAxes,
-  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS,
+  step = 1
 ): Position[] => {
   let current: Position[] = positions.map((p) => [p[0], p[1], p[2]]);
+
+  if (axes.radial4) {
+    const radial: Position[] = [];
+    for (const [x, y, z] of current) {
+      radial.push(
+        [x, y, z],
+        [-z, y, x],
+        [-x, y, -z],
+        [z, y, -x]
+      );
+    }
+    current = radial;
+  }
 
   if (axes.x) {
     current = [
@@ -140,7 +180,7 @@ export const expandSymmetryPositions = (
   const seen = new Set<string>();
   const unique: Position[] = [];
   for (const p of current) {
-    const clamped = clampPosition(p, bounds);
+    const clamped = clampPosition(p, bounds, step);
     const key = coordKey(clamped);
     if (!seen.has(key)) {
       seen.add(key);

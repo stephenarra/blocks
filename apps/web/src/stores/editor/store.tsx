@@ -26,11 +26,13 @@ import {
   type Bounds3,
   type Command,
   type CommandResult,
+  type DetailScale,
   type Layer,
   type MaterialId,
   type Part,
   type Position,
   type QuarterTurn,
+  type Scale3,
   type SharedState,
   type SpatialIndex,
   type SymmetryAxes,
@@ -95,7 +97,7 @@ const box3ToBounds3 = (box: THREE.Box3): Bounds3 => ({
 });
 
 const hasSymmetry = (axes: SymmetryAxes) =>
-  Boolean(axes.x || axes.y || axes.z);
+  Boolean(axes.x || axes.y || axes.z || axes.radial4);
 
 const playFeedbackForCommand = (command: Command, result: CommandResult) => {
   if (!result.changed) return;
@@ -193,17 +195,28 @@ export const createStore = (model: Model) => {
       actions.dispatch({ type: "reset_scene" });
     },
 
-    addCubes: (positions: Position[]) => {
+    addCubes: (positions: Position[], rotationOverride?: QuarterTurn) => {
+      const step = localState.detailScale;
       const expanded = hasSymmetry(localState.symmetry)
-        ? expandSymmetryPositions(positions, localState.symmetry, sharedState.bounds)
+        ? expandSymmetryPositions(
+            positions,
+            localState.symmetry,
+            sharedState.bounds,
+            step
+          )
         : positions;
+      const scale: Scale3 | undefined =
+        step !== 1 ? [step, step, step] : undefined;
       actions.dispatch({
         type: "add_parts",
         positions: expanded,
         color: localState.color,
         material: localState.material,
         kind: localState.partKind,
-        rotation: [...localState.partRotation],
+        rotation: rotationOverride
+          ? [...rotationOverride]
+          : [...localState.partRotation],
+        scale,
         layer: localState.activeLayer,
       });
     },
@@ -314,6 +327,22 @@ export const createStore = (model: Model) => {
       if (localState.selected.length) {
         actions.updateCubes([...localState.selected], { rotation: [...next] });
       }
+    },
+
+    setDetailScale: (detailScale: DetailScale) => {
+      localState.detailScale = detailScale;
+      sync.provider.awareness.setLocalStateField("detailScale", detailScale);
+    },
+
+    toggleAutoOrient: () => {
+      localState.autoOrient = !localState.autoOrient;
+      if (!localState.autoOrient) {
+        localState.hoverRotation = null;
+      }
+    },
+
+    setHoverRotation: (rotation: QuarterTurn | null) => {
+      localState.hoverRotation = rotation;
     },
 
     setStampId: (stampId: string) => {

@@ -160,3 +160,36 @@ export const rotateQuarterTurn = (
   if (axis === "z") return [rx, ry, wrap(rz + delta)];
   return [rx, wrap(ry + delta), rz];
 };
+
+/**
+ * Magnetic Auto-Orient: computes an intuitive 90° QuarterTurn so directional parts
+ * automatically flare/point outward along the hovered surface normal.
+ */
+export const getAutoRotationForNormal = (
+  kind: string,
+  normal?: readonly [number, number, number] | null
+): QuarterTurn => {
+  if (!normal || kind === DEFAULT_PART_KIND) {
+    return [...DEFAULT_ROTATION];
+  }
+  const [nx, ny, nz] = normal;
+
+  // Wedges flare outward like rocket fins / car spoilers on side faces
+  if (kind === "wedge") {
+    if (nx > 0.5) return [0, 0, 0];
+    if (nx < -0.5) return [0, 2, 0];
+    if (nz > 0.5) return [0, 3, 0];
+    if (nz < -0.5) return [0, 1, 0];
+    if (ny < -0.5) return [2, 0, 0];
+    return [0, 0, 0];
+  }
+
+  // Align local +Y axis with the hit face normal (domes, cylinders, plates, arches, etc.)
+  if (ny > 0.5) return [0, 0, 0];
+  if (ny < -0.5) return [2, 0, 0];
+  if (nx > 0.5) return [0, 0, 3];
+  if (nx < -0.5) return [0, 0, 1];
+  if (nz > 0.5) return [1, 0, 0];
+  if (nz < -0.5) return [3, 0, 0];
+  return [...DEFAULT_ROTATION];
+};

@@ -44,7 +44,7 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     hoverOut: true,
     supportsDrag: true,
     onClick: (actions, hit) => {
-      actions.addCubes([hit.position]);
+      actions.addCubes([hit.position], hit.autoRotation);
     },
     onDragEnd: (actions, drag) => {
       actions.onBoxSelect(drag.box, drag.shiftKey);

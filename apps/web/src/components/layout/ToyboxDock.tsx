@@ -11,7 +11,12 @@ import {
   Stamp,
   Undo2,
 } from "lucide-react";
-import { listPartDefinitions, listStampDefinitions } from "@blocks/core";
+import {
+  DETAIL_SCALES,
+  listPartDefinitions,
+  listStampDefinitions,
+  type DetailScale,
+} from "@blocks/core";
 import { Popover, PopoverContent, PopoverTrigger } from "@/lib/ui/popover";
 import { cn } from "@/lib/utils";
 import {
@@ -35,17 +40,33 @@ export const ToyboxDock = () => {
     setMode,
     setPartKind,
     setStampId,
+    setDetailScale,
     rotatePart,
     undo,
     redo,
     togglePlayMode,
   } = useActions();
-  const { mode, color, partKind, partRotation, activeStampId, playMode } =
-    useLocalState();
+  const {
+    mode,
+    color,
+    partKind,
+    partRotation,
+    detailScale,
+    activeStampId,
+    playMode,
+  } = useLocalState();
   const { undoStack, redoStack } = useUndoStack();
   const [shapesOpen, setShapesOpen] = useState(false);
   const [stampsOpen, setStampsOpen] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
+
+  const cycleDetailScale = () => {
+    const idx = DETAIL_SCALES.indexOf(detailScale);
+    const next = DETAIL_SCALES[(idx + 1) % DETAIL_SCALES.length] as DetailScale;
+    setDetailScale(next);
+  };
+  const scaleLabel =
+    detailScale === 1 ? "1×" : detailScale === 0.5 ? "½×" : "¼×";
 
   const activePartLabel =
     SHAPE_PARTS.find((p) => p.kind === partKind)?.label ?? "Block";
@@ -157,6 +178,22 @@ export const ToyboxDock = () => {
           </div>
         </PopoverContent>
       </Popover>
+
+      {/* Detail Scale 1x / 1/2x / 1/4x */}
+      <button
+        type="button"
+        onClick={cycleDetailScale}
+        title="Detail scale (1× / ½× / ¼×)"
+        className={cn(
+          "flex h-12 min-w-[46px] flex-col items-center justify-center rounded-xl px-2 text-[11px] font-bold transition-all active:scale-95",
+          detailScale < 1
+            ? "bg-amber-100 text-amber-800 hover:bg-amber-200"
+            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+        )}
+      >
+        <span className="text-sm leading-none">{scaleLabel}</span>
+        <span className="mt-0.5 text-[10px] font-semibold">Size</span>
+      </button>
 
       {/* Rotate 90° */}
       <button

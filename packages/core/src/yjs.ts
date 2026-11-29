@@ -53,6 +53,11 @@ const syncYPart = (partMap: Y.Map<unknown>, part: Part): Y.Map<unknown> => {
   partMap.set("kind", part.kind);
   partMap.set("material", part.material);
   syncYNumberArray(partMap, "rotation", part.rotation);
+  if (part.scale) {
+    syncYNumberArray(partMap, "scale", part.scale);
+  } else if (attached) {
+    partMap.delete("scale");
+  }
   if (part.props && Object.keys(part.props).length > 0) {
     partMap.set("props", { ...part.props });
   } else if (attached) {
@@ -183,6 +188,7 @@ const normalizePartsRecord = (
       kind: part.kind,
       material: part.material,
       rotation: part.rotation,
+      scale: part.scale,
       props: part.props,
     });
   }

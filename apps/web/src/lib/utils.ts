@@ -15,12 +15,13 @@ import {
 export const SIZE = DEFAULT_GRID_SIZE;
 export { BLOCK_SIZE, type ClassValue };
 
-// snap x, y, z to grid within active WorldBounds (or infinite if null)
+// snap x, y, z to grid within active WorldBounds (supports 1x, 0.5x, 0.25x detail steps)
 export const snap = (
   pos: THREE.Vector3,
-  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS
+  bounds: WorldBounds = DEFAULT_WORLD_BOUNDS,
+  step = 1
 ): THREE.Vector3 => {
-  const [x, y, z] = snapPosition([pos.x, pos.y, pos.z], bounds);
+  const [x, y, z] = snapPosition([pos.x, pos.y, pos.z], bounds, step);
   return pos.clone().set(x, y, z);
 };
 

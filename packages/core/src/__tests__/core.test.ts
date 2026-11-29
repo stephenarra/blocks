@@ -15,6 +15,7 @@ import {
   encodeSceneState,
   expandSymmetryPositions,
   getAdjacentPosition,
+  getAutoRotationForNormal,
   getBoundingBoxFromPoints,
   getNextLayerId,
   getOrderedLayers,
@@ -484,6 +485,42 @@ describe("@blocks/core Yjs codec", () => {
     expect(Object.keys(readSceneStateFromYDoc(ydoc).parts)).toHaveLength(0);
 
     undoManager.destroy();
+    ydoc.destroy();
+  });
+
+  it("supports Multi-Scale (1/2x, 1/4x), Magnetic Auto-Orient, and 4x Radial Symmetry", () => {
+    // Sub-grid snapping sits flush on y = -0.5 floor
+    expect(snapPosition([0.2, -0.4, 0.2], null, 0.5)).toEqual([0.25, -0.25, 0.25]);
+    expect(snapPosition([0.1, -0.4, 0.1], null, 0.25)).toEqual([0.125, -0.375, 0.125]);
+
+    // 4x Radial symmetry around (0, y, 0)
+    const radial = expandSymmetryPositions([[2, 1, 0]], { radial4: true });
+    expect(radial).toEqual([
+      [2, 1, 0],
+      [0, 1, 2],
+      [-2, 1, 0],
+      [0, 1, -2],
+    ]);
+
+    // Magnetic Auto-Orient flares wedges outward and aligns domes/cylinders to hit face normal
+    expect(getAutoRotationForNormal("wedge", [-1, 0, 0])).toEqual([0, 2, 0]);
+    expect(getAutoRotationForNormal("wedge", [0, 0, 1])).toEqual([0, 3, 0]);
+    expect(getAutoRotationForNormal("dome", [1, 0, 0])).toEqual([0, 0, 3]);
+    expect(getAutoRotationForNormal("dome", [0, 0, 1])).toEqual([1, 0, 0]);
+
+    // Scale round-trips through Yjs
+    const ydoc = createEmptyYDoc();
+    const res = applyCommandToYDoc(ydoc, {
+      type: "add_parts",
+      positions: [[0.25, -0.25, 0.25]],
+      color: "#facc15",
+      layer: DEFAULT_LAYER_ID,
+      kind: "dome",
+      scale: [0.5, 0.5, 0.5],
+    });
+    const partId = res.createdPartIds[0]!;
+    const decoded = decodeSceneState(encodeSceneState(readSceneStateFromYDoc(ydoc)));
+    expect(decoded.parts[partId]?.scale).toEqual([0.5, 0.5, 0.5]);
     ydoc.destroy();
   });
 });

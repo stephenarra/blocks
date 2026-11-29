@@ -32,6 +32,7 @@ const SimulatedBodyMesh = ({
         material: part.material,
         kind: part.kind,
         rotation: part.rotation,
+        scale: part.scale,
       })),
     [body.parts]
   );
