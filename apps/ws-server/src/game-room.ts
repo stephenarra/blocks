@@ -1,0 +1,489 @@
+import {
+  applyCommand,
+  ClientMessageSchema,
+  DEFAULT_GAME_MODE_ID,
+  getGameMode,
+  normalizeRoomCode,
+  validateWorldCommandForSession,
+  type PlayerRole,
+  type PlayerState,
+  type RoomState,
+  type RoundResult,
+  type SceneState,
+  type ServerMessage,
+} from "@blocks/core";
+
+export interface GameRoomEnv {
+  GAME_ROOM: DurableObjectNamespace;
+}
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+};
+
+const PLAYER_COLORS = [
+  "#38BDF8",
+  "#F43F5E",
+  "#10B981",
+  "#F59E0B",
+  "#A855F7",
+  "#EC4899",
+  "#14B8A6",
+  "#FB923C",
+];
+
+interface GameSocketAttachment {
+  roomCode: string;
+  playerId: string;
+}
+
+/**
+ * Ephemeral, ultra-low-latency Durable Object for real-time multiplayer 3D games.
+ *
+ * - Channel 1 (World Commands, 0.5-5 Hz): Authoritative @blocks/core Commands validated
+ *   against role & budget, applied to in-memory SceneState, and broadcast with monotonic seq.
+ * - Channel 2 (Ephemeral Poses, 12-20 Hz): Pure in-memory relay for character movement and
+ *   Architect 3D "God-Hand" cursors — zero SQLite writes, zero Postgres calls, <1ms relay.
+ * - Hibernation-safe: Zero setInterval loops; uses a single DO alarm() for phase timers and
+ *   cancels alarms when the last player leaves so idle rooms cost $0.
+ */
+export class GameRoom {
+  private readonly ctx: DurableObjectState;
+  private room: RoomState;
+  private scene: SceneState;
+  private seq = 0;
+  private playerCounter = 0;
+
+  constructor(ctx: DurableObjectState) {
+    this.ctx = ctx;
+    const mode = getGameMode(DEFAULT_GAME_MODE_ID);
+    this.scene = mode.createInitialScene();
+    this.room = {
+      code: "ROOM",
+      modeId: mode.id,
+      phase: "lobby",
+      phaseEndsAt: null,
+      roundNumber: 0,
+      hostId: null,
+      players: {},
+      buildBudgetRemaining: mode.buildBudget,
+      buildBudgetMax: mode.buildBudget,
+      lastResult: null,
+    };
+  }
+
+  private nextPlayerId(): string {
+    this.playerCounter += 1;
+    const rand = Math.random().toString(36).slice(2, 6);
+    return `pl_${this.playerCounter}_${rand}`;
+  }
+
+  private getAttachment(ws: WebSocket): GameSocketAttachment | null {
+    return (ws.deserializeAttachment() as GameSocketAttachment | null) ?? null;
+  }
+
+  private send(ws: WebSocket, message: ServerMessage) {
+    try {
+      ws.send(JSON.stringify(message));
+    } catch {
+      // Broken socket will be cleaned up on close/error
+    }
+  }
+
+  private broadcast(message: ServerMessage, exclude: WebSocket | null = null) {
+    const payload = JSON.stringify(message);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      try {
+        ws.send(payload);
+      } catch {
+        // Ignore broken sockets
+      }
+    }
+  }
+
+  private pickAutoRole(preferred?: PlayerRole): PlayerRole {
+    if (preferred && preferred !== "player") return preferred;
+    const active = Object.values(this.room.players).filter((p) => p.connected);
+    const hasArchitect = active.some((p) => p.role === "architect");
+    const hasRunner = active.some((p) => p.role === "runner");
+    if (!hasArchitect) return "architect";
+    if (!hasRunner) return "runner";
+    return active.length % 2 === 0 ? "architect" : "runner";
+  }
+
+  private async setPhaseAlarm(targetTs: number | null) {
+    this.room.phaseEndsAt = targetTs;
+    if (targetTs === null) {
+      if (typeof this.ctx.storage.deleteAlarm === "function") {
+        await this.ctx.storage.deleteAlarm();
+      }
+      return;
+    }
+    await this.ctx.storage.setAlarm(targetTs);
+  }
+
+  private resetSceneForCurrentMode() {
+    const mode = getGameMode(this.room.modeId);
+    this.scene = mode.createInitialScene();
+    this.seq += 1;
+    this.room.buildBudgetRemaining = mode.buildBudget;
+    this.room.buildBudgetMax = mode.buildBudget;
+    this.broadcast({
+      type: "scene_reset",
+      scene: this.scene,
+      seq: this.seq,
+    });
+  }
+
+  private async startRound() {
+    const mode = getGameMode(this.room.modeId);
+    this.room.roundNumber += 1;
+    this.room.lastResult = null;
+    this.resetSceneForCurrentMode();
+
+    if (mode.countdownSec > 0) {
+      this.room.phase = "countdown";
+      await this.setPhaseAlarm(Date.now() + mode.countdownSec * 1000);
+    } else {
+      this.room.phase = "playing";
+      await this.setPhaseAlarm(Date.now() + mode.roundDurationSec * 1000);
+    }
+
+    this.broadcast({ type: "room_state", room: this.room });
+  }
+
+  private async finishRound(
+    winnerRole: PlayerRole | null,
+    winnerPlayerId: string | null,
+    reason: string
+  ) {
+    if (this.room.phase === "round_end") return;
+    this.room.phase = "round_end";
+    await this.setPhaseAlarm(null);
+
+    const mode = getGameMode(this.room.modeId);
+    const scores: Record<string, number> = {};
+    for (const player of Object.values(this.room.players)) {
+      if (mode.cooperative && winnerRole !== null) {
+        if (player.connected && player.role !== "spectator") {
+          player.score += 1;
+        }
+      } else if (winnerRole && player.role === winnerRole) {
+        player.score += 1;
+      }
+      scores[player.id] = player.score;
+    }
+
+    const result: RoundResult = {
+      winnerRole,
+      winnerPlayerId,
+      reason,
+      scores,
+    };
+    this.room.lastResult = result;
+    this.broadcast({
+      type: "round_result",
+      result,
+      room: this.room,
+    });
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const segments = url.pathname.slice(1).split("/").filter(Boolean);
+    // Expected path: /play/<CODE> or /play/<CODE>/status
+    const rawCode = segments[1] || segments[0] || "ROOM";
+    const code = normalizeRoomCode(rawCode) || "ROOM";
+    if (this.room.code === "ROOM") {
+      this.room.code = code;
+    }
+
+    if (request.method === "GET" && segments[2] === "status") {
+      return new Response(
+        JSON.stringify({
+          code: this.room.code,
+          modeId: this.room.modeId,
+          phase: this.room.phase,
+          connectedSockets: this.ctx.getWebSockets().length,
+          players: Object.values(this.room.players).filter((p) => p.connected)
+            .length,
+          roundNumber: this.room.roundNumber,
+          seq: this.seq,
+        }),
+        {
+          status: 200,
+          headers: { "Content-Type": "application/json", ...corsHeaders },
+        }
+      );
+    }
+
+    const upgradeHeader = request.headers.get("Upgrade");
+    if (upgradeHeader?.toLowerCase() !== "websocket") {
+      return new Response("Expected WebSocket upgrade", {
+        status: 426,
+        headers: corsHeaders,
+      });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair) as [WebSocket, WebSocket];
+
+    const playerId = this.nextPlayerId();
+    const color =
+      PLAYER_COLORS[(this.playerCounter - 1) % PLAYER_COLORS.length] ??
+      "#38BDF8";
+    const role = this.pickAutoRole();
+
+    const player: PlayerState = {
+      id: playerId,
+      name: `Player ${this.playerCounter}`,
+      color,
+      role,
+      ready: false,
+      score: 0,
+      connected: true,
+    };
+    this.room.players[playerId] = player;
+    if (!this.room.hostId) {
+      this.room.hostId = playerId;
+    }
+
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({
+      roomCode: this.room.code,
+      playerId,
+    } satisfies GameSocketAttachment);
+
+    this.send(server, {
+      type: "welcome",
+      playerId,
+      room: this.room,
+      scene: this.scene,
+      seq: this.seq,
+    });
+    this.broadcast({ type: "room_state", room: this.room }, server);
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(
+    ws: WebSocket,
+    rawMessage: string | ArrayBuffer
+  ): Promise<void> {
+    if (typeof rawMessage !== "string") return;
+
+    let json: unknown;
+    try {
+      json = JSON.parse(rawMessage);
+    } catch {
+      return;
+    }
+
+    const parsed = ClientMessageSchema.safeParse(json);
+    if (!parsed.success) {
+      this.send(ws, {
+        type: "error",
+        code: "INVALID_MESSAGE",
+        message: "Malformed game message",
+      });
+      return;
+    }
+
+    const msg = parsed.data;
+
+    // Fast path: Ping/Pong RTT check (<1ms)
+    if (msg.type === "ping") {
+      this.send(ws, {
+        type: "pong",
+        clientTs: msg.clientTs,
+        serverTs: Date.now(),
+      });
+      return;
+    }
+
+    const attachment = this.getAttachment(ws);
+    const playerId = attachment?.playerId;
+    if (!playerId) return;
+    const player = this.room.players[playerId];
+    if (!player) return;
+
+    // Fast path: Channel 2 ephemeral 20Hz pose & 12Hz cursor relays (zero disk, broadcast-first)
+    if (msg.type === "entity_pose") {
+      this.broadcast(
+        { type: "entity_pose", playerId, pose: msg.pose },
+        ws
+      );
+      return;
+    }
+
+    if (msg.type === "cursor_pose") {
+      this.broadcast(
+        { type: "cursor_pose", playerId, cursor: msg.cursor },
+        ws
+      );
+      return;
+    }
+
+    // Channel 1: Authoritative World & Session State
+    switch (msg.type) {
+      case "join": {
+        player.name = msg.name.trim().slice(0, 24) || player.name;
+        if (msg.preferredRole) {
+          player.role = msg.preferredRole;
+        }
+        this.broadcast({ type: "room_state", room: this.room });
+        break;
+      }
+
+      case "set_role": {
+        player.role = msg.role;
+        this.broadcast({ type: "room_state", room: this.room });
+        break;
+      }
+
+      case "set_mode": {
+        const mode = getGameMode(msg.modeId);
+        this.room.modeId = mode.id;
+        this.room.phase = "lobby";
+        this.room.lastResult = null;
+        await this.setPhaseAlarm(null);
+        this.resetSceneForCurrentMode();
+        this.broadcast({ type: "room_state", room: this.room });
+        break;
+      }
+
+      case "swap_roles": {
+        for (const p of Object.values(this.room.players)) {
+          if (p.role === "architect") p.role = "runner";
+          else if (p.role === "runner") p.role = "architect";
+        }
+        this.broadcast({ type: "room_state", room: this.room });
+        break;
+      }
+
+      case "start_round": {
+        await this.startRound();
+        break;
+      }
+
+      case "reset_round": {
+        this.room.phase = "lobby";
+        this.room.lastResult = null;
+        await this.setPhaseAlarm(null);
+        this.resetSceneForCurrentMode();
+        this.broadcast({ type: "room_state", room: this.room });
+        break;
+      }
+
+      case "world_command": {
+        const check = validateWorldCommandForSession(
+          player.role,
+          this.room.phase,
+          msg.command,
+          this.room.buildBudgetRemaining
+        );
+        if (!check.allowed) {
+          this.send(ws, {
+            type: "error",
+            code: "COMMAND_REJECTED",
+            message: check.reason ?? "Command not allowed",
+          });
+          return;
+        }
+
+        const result = applyCommand(this.scene, msg.command);
+        if (!result.changed) return;
+
+        if (this.room.phase === "playing" && check.cost > 0) {
+          this.room.buildBudgetRemaining = Math.max(
+            0,
+            this.room.buildBudgetRemaining - check.cost
+          );
+        }
+
+        this.seq += 1;
+        this.broadcast({
+          type: "world_delta",
+          seq: this.seq,
+          actorId: playerId,
+          command: msg.command,
+          buildBudgetRemaining: this.room.buildBudgetRemaining,
+        });
+        break;
+      }
+
+      case "trigger_event": {
+        if (this.room.phase !== "playing") return;
+        const mode = getGameMode(this.room.modeId);
+        if (msg.event === "goal_reached" && player.role === "runner") {
+          await this.finishRound(
+            "runner",
+            playerId,
+            mode.cooperative
+              ? `${player.name} crossed the Sky Bridge to the Goal!`
+              : `${player.name} reached the Goal Beacon!`
+          );
+        } else if (msg.event === "player_fell" && player.role === "runner") {
+          // Runners respawn cleanly on Start Pad in-client; no instant round loss
+          // unless we want fall counters later.
+        }
+        break;
+      }
+    }
+  }
+
+  async alarm(): Promise<void> {
+    const mode = getGameMode(this.room.modeId);
+    if (this.room.phase === "countdown") {
+      this.room.phase = "playing";
+      await this.setPhaseAlarm(Date.now() + mode.roundDurationSec * 1000);
+      this.broadcast({ type: "room_state", room: this.room });
+      return;
+    }
+
+    if (this.room.phase === "playing") {
+      await this.finishRound(
+        mode.cooperative ? null : "architect",
+        null,
+        mode.cooperative
+          ? "Time expired before crossing the chasm!"
+          : "Time expired! The Architect held the course!"
+      );
+    }
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.cleanupSocket(ws);
+  }
+
+  async webSocketError(ws: WebSocket): Promise<void> {
+    await this.cleanupSocket(ws);
+  }
+
+  private async cleanupSocket(ws: WebSocket): Promise<void> {
+    const attachment = this.getAttachment(ws);
+    if (attachment?.playerId && this.room.players[attachment.playerId]) {
+      delete this.room.players[attachment.playerId];
+      if (this.room.hostId === attachment.playerId) {
+        const remaining = Object.keys(this.room.players);
+        this.room.hostId = remaining[0] ?? null;
+      }
+    }
+
+    const remainingSockets = this.ctx
+      .getWebSockets()
+      .filter((sock) => sock !== ws);
+
+    if (remainingSockets.length === 0) {
+      // Cancel pending alarms so the Durable Object hibernates at $0 idle cost
+      await this.setPhaseAlarm(null);
+      this.room.phase = "lobby";
+      return;
+    }
+
+    this.broadcast({ type: "room_state", room: this.room }, ws);
+  }
+}

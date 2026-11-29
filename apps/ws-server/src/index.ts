@@ -1,6 +1,10 @@
-import { ModelRoom, type Env } from "./model-room";
+import { ModelRoom, type Env as ModelRoomEnv } from "./model-room";
+import { GameRoom, type GameRoomEnv } from "./game-room";
+import { normalizeRoomCode } from "@blocks/core";
 
-export { ModelRoom };
+export { ModelRoom, GameRoom };
+
+type Env = ModelRoomEnv & GameRoomEnv;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -26,15 +30,30 @@ const worker: ExportedHandler<Env> = {
       });
     }
 
-    const roomId = url.pathname.slice(1).split("/")[0];
-    if (!roomId) {
+    const segments = url.pathname.slice(1).split("/").filter(Boolean);
+    const first = segments[0];
+    if (!first) {
       return new Response("Missing model room id", {
         status: 400,
         headers: corsHeaders,
       });
     }
 
-    const id = env.MODEL_ROOM.idFromName(roomId);
+    // Multiplayer GameRoom route: /play/<4-letter-code>[/status]
+    if (first === "play") {
+      const code = normalizeRoomCode(segments[1] ?? "");
+      if (!code) {
+        return new Response("Missing game room code", {
+          status: 400,
+          headers: corsHeaders,
+        });
+      }
+      const id = env.GAME_ROOM.idFromName(code);
+      const stub = env.GAME_ROOM.get(id);
+      return stub.fetch(request);
+    }
+
+    const id = env.MODEL_ROOM.idFromName(first);
     const stub = env.MODEL_ROOM.get(id);
 
     return stub.fetch(request);

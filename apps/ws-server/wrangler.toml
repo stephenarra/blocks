@@ -10,9 +10,17 @@ port = 4444
 name = "MODEL_ROOM"
 class_name = "ModelRoom"
 
+[[durable_objects.bindings]]
+name = "GAME_ROOM"
+class_name = "GameRoom"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["ModelRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["GameRoom"]
 
 [vars]
 WEB_APP_URL = "https://block-art.vercel.app"

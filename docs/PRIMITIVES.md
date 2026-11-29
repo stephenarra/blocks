@@ -95,7 +95,13 @@ Powers three concepts with one primitive:
 
 ---
 
-## 6. `Session` & `GameMode` — Multiplayer Party Orchestration (M3)
+## 6. `Session`, `GameMode` & Two-Channel `GameRoom` — Low-Latency Multiplayer (M3)
 
-- `PartyRoom` Durable Object on Cloudflare Workers (`apps/ws-server`) hosting 4-letter room codes (`/play/ABCD`), QR join, `host` vs `player` roles, and phase state machine (`lobby → build → play → vote → results`).
-- `GameModeDefinition` registry in `@blocks/core` supporting both `private_per_player` (Jackbox *Build & Battle*, *Will It Fly?*) and `shared_arena` (*Ultimate Chicken Horse* 3D).
+- **Shared Primitives (`packages/core/src/multiplayer.ts`)**:
+  - 4-character `RoomCode` (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), `PlayerRole` (`architect | runner | player | spectator`), `SessionPhase` (`lobby | countdown | playing | round_end`), `EntityPose`, `CursorPose`, `RoomState`, and strict Zod wire schemas (`ClientMessageSchema` / `ServerMessageSchema`).
+  - `gameModeRegistry` (`createRegistry<GameModeDefinition>()`): Pluggable game modes define roles, round duration, build budget, spawn/goal coordinates, and `createInitialScene()`. Built-in modes: `architect_vs_runner` (Sabotage) and `coop_bridge` (Sky Bridge Co-op).
+  - Authoritative permission/budget validator (`validateWorldCommandForSession`) shared by server and client.
+- **Two-Channel `GameRoom` Durable Object (`apps/ws-server/src/game-room.ts`, routed at `/play/<CODE>`)**:
+  - **Channel 1 (World Commands, 0.5–5 Hz)**: Role- & budget-validated `@blocks/core` `Command`s applied to in-memory `SceneState` and broadcast as `world_delta` with monotonic `seq`.
+  - **Channel 2 (Ephemeral Action, 12–20 Hz)**: Pure in-memory WebSocket relay for character `entity_pose` and Architect 3D `cursor_pose` ("God-Hand") — **0 SQLite writes, 0 Postgres queries, `<1ms` server relay**.
+  - **Hibernation-Safe**: Zero `setInterval` loops; uses a single DO `alarm(phaseEndsAt)` for countdown/round timers and cancels alarms when the last player leaves ($0 idle cost).

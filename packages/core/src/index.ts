@@ -9,3 +9,4 @@ export * from "./spatial";
 export * from "./raycast";
 export * from "./commands";
 export * from "./yjs";
+export * from "./multiplayer";
