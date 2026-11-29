@@ -10,6 +10,7 @@ import {
   BUCKET_MODE,
   buildSpatialIndex,
   COLOR_MODE,
+  coordKey,
   createDefaultSceneState,
   DEFAULT_LAYER_ID,
   DEFAULT_ROTATION,
@@ -453,6 +454,40 @@ export const createStore = (model: Model) => {
       }
     },
 
+    cyclePartKind: (delta: 1 | -1 = 1) => {
+      const sculptKinds = [
+        "cube",
+        "wedge",
+        "cylinder",
+        "dome",
+        "arch",
+        "stair",
+      ];
+      const idx = sculptKinds.indexOf(localState.partKind);
+      const nextIdx =
+        idx === -1
+          ? 0
+          : (idx + delta + sculptKinds.length) % sculptKinds.length;
+      const nextKind = sculptKinds[nextIdx] ?? "cube";
+      actions.setPartKind(nextKind);
+      playRotateSound();
+    },
+
+    getPartIdAt: (position: Position): string | null => {
+      const ids = spatialIndex.get(coordKey(position));
+      if (!ids || ids.length === 0) return null;
+      // Prefer part on the active layer, otherwise first visible part
+      const activeMatch = ids.find(
+        (id) => sharedState.parts[id]?.layer === localState.activeLayer
+      );
+      if (activeMatch) return activeMatch;
+      const visibleMatch = ids.find((id) => {
+        const part = sharedState.parts[id];
+        return part ? Boolean(sharedState.layers[part.layer]?.visible) : false;
+      });
+      return visibleMatch ?? ids[0] ?? null;
+    },
+
     rotatePart: (axis: "x" | "y" | "z" = "y", delta = 1) => {
       const next = rotateQuarterTurn(localState.partRotation, axis, delta);
       localState.partRotation = next;
@@ -509,6 +544,14 @@ export const createStore = (model: Model) => {
 
     setHoverRotation: (rotation: QuarterTurn | null) => {
       localState.hoverRotation = rotation;
+    },
+
+    setHoverFace: (
+      cubePosition: Position | null,
+      faceDirection: Position | null
+    ) => {
+      localState.hoverCubePosition = cubePosition;
+      localState.hoverFaceDirection = faceDirection;
     },
 
     setStampId: (stampId: string) => {

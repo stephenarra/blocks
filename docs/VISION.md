@@ -11,9 +11,24 @@ Think **LEGO + Jackbox + Besiege + Ultimate Chicken Horse**:
 
 ---
 
-## Core UX Innovation: "Magnetic Multi-Scale Toys, Not CAD"
+## Core Thesis: "Vector 3D in Motion"
 
-3D editing is notoriously hard — pure 1×1×1 voxels are too chunky to design a sleek car or rocket, while traditional 3D CAD tools are miserable on a phone. Blocks solves this by moving complexity **out of menus and into smart, tactile interactions**:
+Generative AI video and 3D models produce **raster** outputs — pixels you cannot reach into, edit, re-light, simulate, or remix. **Blocks** is **vector 3D**:
+- Every object is a **semantic graph** of typed parts, sockets, materials, and assemblies (`@blocks/core`).
+- Every edit is a **deterministic, serialized `Command`** — replayable as a full creation history / movie timeline, syncable in real time, and readable by both humans and AI agents.
+- Every creation can **come alive** — dropped into physics, missions, animations, or multiplayer game modes without leaving the canvas.
+
+## Core UX Innovation: "Touch the Clay, Spin the Wheel" (Not CAD)
+
+3D editing is notoriously clunky — pure 1×1×1 voxels are too chunky, while traditional 3D CAD tools drown users in mode toggles and camera fights. Blocks moves complexity **out of menus and into surface-aware, tactile gestures**:
+
+### 0. Surface-Aware Potter's Wheel Sculpting (Zero Mode Switching)
+- **Drag Empty Sky or Floor** → Always smoothly **spins the Potter's Wheel** around your sculpture.
+- **Tap a Floor or Block Face** → **Snaps a block** instantly with crisp face-rim & depth plumb-line targeting.
+- **Press & Pull a Block Face** → **Live Push/Pull Extrude!** Pull outward along the face normal to grow a tower, wall, or wing with tactile *pop-pop-pop* steps; push inward to carve it back down — all inside one undoable gesture.
+- **Right-Click a Block** → **Quick Carve** (instant erase without switching tools).
+- **`Shift + Scroll` (or `Q`/`E`)** → **Morph Shape Under Cursor** (`cube → wedge → cylinder → dome → arch → stair`) without looking away from the model.
+- **Explicit `2D Slice` & `Box` Modes** remain 1 tap away for rapid floor-ribbon sketching and volume fills.
 
 ### 1. Multi-Scale Granularity Without Tedium (`1×` / `½×` / `¼×` + Stretch)
 - **1-Tap Detail Scale (`●` Chunky `1×` · `◐` Detail `½×` · `·` Micro `¼×`)**:
@@ -51,16 +66,21 @@ Rather than building separate apps, Blocks runs **3 thin Editor Profiles** over 
 
 ## Wild Directions & Modes
 
-1. **Jackbox-Style 3D Party Games ("Phone = Workshop, TV = Arena")**:
-   - **Build & Battle (BattleBots)**: 90s phone build → live physics ring-out battle.
-   - **Will It Fly?**: 20-part budget rocket/glider launch across a canyon.
-   - **Bridge Panic**: Build a bridge across a chasm and survive rolling boulders.
+1. **Asymmetric Live Editor vs. Player ("God-Hand / Dungeon Master")**:
+   - One player edits the 3D world *live* while others run/navigate through it — either **adversarial** (placing traps, walls, and hazards to stop them) or **collaborative** (sculpting bridges, ramps, and guides in real time to help them reach the goal).
+2. **Collaborative 3D Tower Defense**:
+   - Friends sculpt forts, mazes, and turret towers together in real time as waves advance through their shared 3D diorama.
+3. **History-as-a-Movie & AI Co-Director (Vector 3D Cinema)**:
+   - Persist the full serialized `Command` history so any creation can be scrubbed, animated, choreographed by AI agents, and exported as a playable 3D movie scene — editable at any frame.
+4. **Jackbox-Style 3D Party Games ("Phone = Workshop, TV = Arena")**:
+   - **Build & Battle (BattleBots)**: 90s phone build → autonomous/physics ring-out battle.
+   - **Condition / Mission Sims**: Design a contraption for a specific environment or hazard and watch it run autonomously (quick, funny, engineering-focused payoffs).
    - **Sculpt-Off / Gartic 3D**: 60s prompt sculpt → vote → party gallery.
-2. ***Ultimate Chicken Horse* in 3D ("Build the Course")**:
-   - Simultaneous hazard/platform placement + 3D character race to the goal flag.
-3. **Playable Gallery & Remix Culture**:
+5. ***Ultimate Chicken Horse* in 3D ("Build the Course")**:
+   - Simultaneous hazard/platform placement + quick 3D character race to the goal flag.
+6. **Playable Gallery & Remix Culture**:
    - Every published creation has **Play** (live Rapier physics) and **Remix** (fork or save as a Stamp).
-4. **Living Collaborative Worlds & AI/MCP Co-Builders**:
+7. **Living Collaborative Worlds & AI/MCP Co-Builders**:
    - Persistent shared islands where friends, AI co-builders (`#3`), and external MCP clients (`#9`) build together via the exact same `@blocks/core` `Command` API.
 
 ---

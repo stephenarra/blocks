@@ -33,6 +33,8 @@ export interface LocalState {
   partKind: string;
   partRotation: QuarterTurn;
   hoverRotation: QuarterTurn | null;
+  hoverCubePosition: Position | null;
+  hoverFaceDirection: Position | null;
   detailScale: DetailScale;
   autoOrient: boolean;
   buildDragStyle: BuildDragStyle;
@@ -70,6 +72,8 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   partKind: DEFAULT_PART_KIND,
   partRotation: [...DEFAULT_ROTATION],
   hoverRotation: null,
+  hoverCubePosition: null,
+  hoverFaceDirection: null,
   detailScale: 1,
   autoOrient: true,
   buildDragStyle: "sculpt",

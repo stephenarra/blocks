@@ -19,10 +19,71 @@ import {
 } from "@/stores/editor/useStore";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 
+const NO_RAYCAST = () => null;
+
 const arr = [DRAW_MODE, COLOR_MODE] as string[];
 const getColor = (data: AwarenessProps) => {
   if (arr.includes(data.mode)) return data.color;
   return "white";
+};
+
+/**
+ * Crisp glowing rim + center pull-dot on the exact targeted block face so the user
+ * immediately sees which face will receive a click or Push/Pull extrude.
+ */
+const TargetFaceHighlight = ({
+  cubePosition,
+  faceDirection,
+  scale,
+}: {
+  cubePosition: readonly [number, number, number];
+  faceDirection: readonly [number, number, number];
+  scale: number;
+}) => {
+  const { position, quaternion, borderGeometry } = useMemo(() => {
+    const normal = new THREE.Vector3(
+      faceDirection[0],
+      faceDirection[1],
+      faceDirection[2]
+    ).normalize();
+    const quat = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      normal
+    );
+    const offset = scale * 0.508;
+    const pos: [number, number, number] = [
+      cubePosition[0] + normal.x * offset,
+      cubePosition[1] + normal.y * offset,
+      cubePosition[2] + normal.z * offset,
+    ];
+    const half = scale * 0.48;
+    const pts = [
+      new THREE.Vector3(-half, -half, 0),
+      new THREE.Vector3(half, -half, 0),
+      new THREE.Vector3(half, half, 0),
+      new THREE.Vector3(-half, half, 0),
+    ];
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    return { position: pos, quaternion: quat, borderGeometry: geo };
+  }, [cubePosition, faceDirection, scale]);
+
+  return (
+    <group position={position} quaternion={quaternion}>
+      <lineLoop geometry={borderGeometry} raycast={NO_RAYCAST}>
+        <lineBasicMaterial color="#38BDF8" transparent opacity={0.95} />
+      </lineLoop>
+      <mesh raycast={NO_RAYCAST}>
+        <circleGeometry args={[scale * 0.11, 16]} />
+        <meshBasicMaterial
+          color="#38BDF8"
+          transparent
+          opacity={0.8}
+          side={THREE.DoubleSide}
+          depthWrite={false}
+        />
+      </mesh>
+    </group>
+  );
 };
 
 /**
@@ -56,12 +117,13 @@ const DepthStem = ({
 
   return (
     <group>
-      <lineSegments geometry={lineGeometry}>
+      <lineSegments geometry={lineGeometry} raycast={NO_RAYCAST}>
         <lineBasicMaterial color={color} transparent opacity={0.55} />
       </lineSegments>
       <mesh
         position={[position[0], floorY + 0.015, position[2]]}
         rotation={[-Math.PI / 2, 0, 0]}
+        raycast={NO_RAYCAST}
       >
         <ringGeometry args={[scale * 0.22, scale * 0.36, 20]} />
         <meshBasicMaterial
@@ -78,8 +140,15 @@ const DepthStem = ({
 
 export default function UserIndication() {
   const { clientId } = useStore();
-  const { symmetry, detailScale, autoOrient, hoverRotation, workplaneY } =
-    useLocalState();
+  const {
+    symmetry,
+    detailScale,
+    autoOrient,
+    hoverRotation,
+    hoverCubePosition,
+    hoverFaceDirection,
+    workplaneY,
+  } = useLocalState();
   const { bounds } = useSharedState();
   const users = useUsers();
 
@@ -108,6 +177,7 @@ export default function UserIndication() {
                       position={part.offset}
                       rotation={quarterTurnToRadians(part.rotation)}
                       geometry={getPartGeometry(part.kind)}
+                      raycast={NO_RAYCAST}
                     >
                       <meshBasicMaterial
                         color={
@@ -169,6 +239,7 @@ export default function UserIndication() {
                   rotation={rotation}
                   scale={[ghostScale, ghostScale, ghostScale]}
                   geometry={geometry}
+                  raycast={NO_RAYCAST}
                 >
                   <meshBasicMaterial
                     color={getColor(data)}
@@ -177,6 +248,13 @@ export default function UserIndication() {
                   />
                 </mesh>
               ))}
+              {isSelf && isDraw && hoverCubePosition && hoverFaceDirection && (
+                <TargetFaceHighlight
+                  cubePosition={hoverCubePosition}
+                  faceDirection={hoverFaceDirection}
+                  scale={ghostScale}
+                />
+              )}
               {isSelf && isDraw && (
                 <DepthStem
                   position={data.position}

@@ -21,11 +21,14 @@ export default function KeyboardEvents() {
     removeSelected,
     setMode,
     rotatePart,
+    cyclePartKind,
+    focusCamera,
     stepWorkplaneY,
     setWorkplaneY,
     togglePerfHud,
   } = useActions();
-  const { showExperimentalTools } = useLocalState();
+  const { showExperimentalTools, hoverCubePosition, position } =
+    useLocalState();
 
   useHotkeys("meta+z, ctrl+z", undo, { preventDefault: true });
   useHotkeys("meta+y, ctrl+y, meta+shift+z, ctrl+shift+z", redo, {
@@ -35,10 +38,33 @@ export default function KeyboardEvents() {
   useHotkeys("backspace, delete", removeSelected, { preventDefault: true });
   useHotkeys("r", () => rotatePart("y", 1), { preventDefault: true });
   useHotkeys("shift+r", () => rotatePart("x", 1), { preventDefault: true });
+  useHotkeys("q", () => cyclePartKind(1), { preventDefault: true });
+  useHotkeys("shift+q", () => cyclePartKind(-1), { preventDefault: true });
+  useHotkeys(
+    "f",
+    () => {
+      const target = hoverCubePosition ?? position;
+      if (target) focusCamera([...target]);
+    },
+    { preventDefault: true },
+    [hoverCubePosition, position]
+  );
   useHotkeys("shift+p", () => togglePerfHud(), { preventDefault: true });
   useHotkeys("[", () => stepWorkplaneY(-1), { preventDefault: true });
   useHotkeys("]", () => stepWorkplaneY(1), { preventDefault: true });
   useHotkeys("0", () => setWorkplaneY(0), { preventDefault: true });
+
+  // Shift + Scroll wheel morphs the ghost shape right under the cursor without leaving the canvas
+  useEffect(() => {
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.shiftKey || isEditableTarget(event.target)) return;
+      if (Math.abs(event.deltaY) < 4) return;
+      event.preventDefault();
+      cyclePartKind(event.deltaY > 0 ? 1 : -1);
+    };
+    window.addEventListener("wheel", handleWheel, { passive: false });
+    return () => window.removeEventListener("wheel", handleWheel);
+  }, [cyclePartKind]);
 
   // Drive tool shortcuts directly from visible tools (respects Labs toggle)
   useEffect(() => {

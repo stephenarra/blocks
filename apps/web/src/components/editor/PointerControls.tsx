@@ -1,4 +1,4 @@
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useGesture } from "@use-gesture/react";
 import { type ThreeEvent, useThree } from "@react-three/fiber";
 import * as THREE from "three";
@@ -28,6 +28,11 @@ import {
 } from "@/stores/editor/useStore";
 import type { CubeRenderItem } from "./Cubes";
 import { quarterTurnToRadians } from "./parts/geometries";
+import {
+  computePullSteps,
+  projectRayOntoAxis,
+  stepPositionAlongNormal,
+} from "./sculptMath";
 import { getTool } from "./tools/registry";
 import type { ToolHit } from "./tools/types";
 
@@ -54,11 +59,27 @@ interface StrokeDragInfo {
   lastPoint: THREE.Vector3;
 }
 
-type DragInfo = BoxDragInfo | StrokeDragInfo;
+interface PullDragInfo {
+  kind: "pull";
+  anchorPos: Position;
+  anchorId: string;
+  normal: Position;
+  rotation?: QuarterTurn;
+  stepSize: number;
+  initialT: number;
+  currentSteps: number;
+  addedIdsByStep: Map<number, string[]>;
+  removedCount: number;
+  hasMoved: boolean;
+}
+
+type DragInfo = BoxDragInfo | StrokeDragInfo | PullDragInfo;
 
 const tempNormal = new THREE.Vector3();
 const tempEuler = new THREE.Euler();
 const tempIntersect = new THREE.Vector3();
+const tempRaycaster = new THREE.Raycaster();
+const tempNdc = new THREE.Vector2();
 
 const getDominantDirection = (
   normal: THREE.Vector3,
@@ -209,7 +230,9 @@ export default function PointerControls({
   const tool = getTool(mode);
   const useBrushStroke =
     Boolean(tool.supportsStroke) && buildDragStyle === "brush";
-  // In default Sculpt (Potter's Wheel) mode, left-drag orbits cleanly instead of fighting with brush/box drag
+  // In Sculpt (Potter's Wheel) Build mode, grabbing an existing block face does live Push/Pull extrude
+  // while dragging on the ground or empty sky spins the Potter's Wheel cleanly.
+  const useFacePull = mode === DRAW_MODE && buildDragStyle === "sculpt";
   const supportsActiveDrag =
     tool.supportsDrag && (!tool.supportsStroke || buildDragStyle !== "sculpt");
 
@@ -233,11 +256,214 @@ export default function PointerControls({
   const defaultControls = useThree(
     (state) => state.controls as { enabled: boolean } | null
   );
+  const camera = useThree((state) => state.camera);
+  const gl = useThree((state) => state.gl);
+  const pullCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      pullCleanupRef.current?.();
+      pullCleanupRef.current = null;
+    };
+  }, []);
+
+  const rayFromClientPoint = (clientX: number, clientY: number) => {
+    const rect = gl.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    tempNdc.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    tempRaycaster.setFromCamera(tempNdc, camera);
+    return tempRaycaster.ray;
+  };
+
+  const applyPullStepForRay = (pull: PullDragInfo, ray: THREE.Ray) => {
+    const currentT = projectRayOntoAxis(
+      pull.anchorPos,
+      pull.normal,
+      ray.origin,
+      ray.direction
+    );
+    if (currentT === null) return;
+
+    const targetSteps = computePullSteps(
+      currentT,
+      pull.initialT,
+      pull.stepSize
+    );
+    if (targetSteps === pull.currentSteps) return;
+    pull.hasMoved = true;
+
+    // 1. Retracting previously extruded blocks when pulling back toward anchor
+    if (targetSteps < pull.currentSteps && pull.currentSteps > 0) {
+      const retractTo = Math.max(0, targetSteps);
+      for (let s = pull.currentSteps; s > retractTo; s -= 1) {
+        const ids = pull.addedIdsByStep.get(s);
+        if (ids && ids.length > 0) {
+          actions.removeCubes(ids, {
+            captureUndo: false,
+            pitchStep: s,
+          });
+        }
+        pull.addedIdsByStep.delete(s);
+      }
+      pull.currentSteps = retractTo;
+      const tipPos = snapPosition(
+        stepPositionAlongNormal(
+          pull.anchorPos,
+          pull.normal,
+          retractTo,
+          pull.stepSize
+        ),
+        bounds as never,
+        pull.stepSize
+      );
+      actions.setHoverFace(tipPos, pull.normal);
+      actions.setPosition(
+        snapPosition(
+          stepPositionAlongNormal(
+            pull.anchorPos,
+            pull.normal,
+            retractTo + 1,
+            pull.stepSize
+          ),
+          bounds as never,
+          pull.stepSize
+        )
+      );
+    }
+
+    // 2. Pulling outward: extrude new blocks along face normal
+    if (targetSteps > pull.currentSteps && targetSteps > 0) {
+      const startStep = Math.max(1, pull.currentSteps + 1);
+      for (let s = startStep; s <= targetSteps; s += 1) {
+        const pos = snapPosition(
+          stepPositionAlongNormal(
+            pull.anchorPos,
+            pull.normal,
+            s,
+            pull.stepSize
+          ),
+          bounds as never,
+          pull.stepSize
+        );
+        const res = actions.addCubes([pos], pull.rotation, {
+          captureUndo: false,
+          pitchStep: s,
+        });
+        if (res.createdPartIds.length > 0) {
+          pull.addedIdsByStep.set(s, res.createdPartIds);
+        }
+        actions.setPosition(pos);
+        actions.setHoverFace(pos, pull.normal);
+      }
+      pull.currentSteps = targetSteps;
+    }
+
+    // 3. Pushing inward: carve anchor and blocks behind it along -normal
+    if (targetSteps < pull.currentSteps && targetSteps < 0) {
+      const startStep = Math.min(-1, pull.currentSteps - 1);
+      for (let s = startStep; s >= targetSteps; s -= 1) {
+        const carveIndex = s + 1;
+        const pos = snapPosition(
+          stepPositionAlongNormal(
+            pull.anchorPos,
+            pull.normal,
+            carveIndex,
+            pull.stepSize
+          ),
+          bounds as never,
+          pull.stepSize
+        );
+        const id = s === -1 ? pull.anchorId : actions.getPartIdAt(pos);
+        if (id) {
+          const res = actions.removeCubes([id], {
+            captureUndo: false,
+            pitchStep: Math.abs(s),
+          });
+          if (res.changed) {
+            pull.removedCount += 1;
+          }
+        }
+        actions.setPosition(pos);
+        actions.setHoverFace(null, null);
+      }
+      pull.currentSteps = targetSteps;
+    }
+  };
+
+  const finishPull = () => {
+    pullCleanupRef.current?.();
+    pullCleanupRef.current = null;
+    if (defaultControls) {
+      defaultControls.enabled = true;
+    }
+    if (dragInfo.current?.kind === "pull") {
+      const changed =
+        dragInfo.current.addedIdsByStep.size > 0 ||
+        dragInfo.current.removedCount > 0;
+      if (dragInfo.current.hasMoved && changed) {
+        actions.endStroke();
+        suppressClickUntil.current = Date.now() + 180;
+      }
+      dragInfo.current = null;
+    }
+  };
+
+  const startPullTracking = (
+    pull: PullDragInfo,
+    startClientX: number,
+    startClientY: number
+  ) => {
+    pullCleanupRef.current?.();
+    const DRAG_THRESHOLD_PX = 8;
+
+    const handleMove = (e: PointerEvent) => {
+      if (isMultiTouchActive()) {
+        finishPull();
+        return;
+      }
+      if (!pull.hasMoved) {
+        const dist = Math.hypot(
+          e.clientX - startClientX,
+          e.clientY - startClientY
+        );
+        if (dist < DRAG_THRESHOLD_PX) return;
+        pull.hasMoved = true;
+      }
+      const ray = rayFromClientPoint(e.clientX, e.clientY);
+      if (ray) {
+        applyPullStepForRay(pull, ray);
+      }
+    };
+
+    const handleUp = () => {
+      finishPull();
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    pullCleanupRef.current = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+    };
+  };
 
   const cancelActiveDrag = () => {
+    pullCleanupRef.current?.();
+    pullCleanupRef.current = null;
     if (
       dragInfo.current?.kind === "stroke" &&
       dragInfo.current.strokeCount > 0
+    ) {
+      actions.endStroke();
+    } else if (
+      dragInfo.current?.kind === "pull" &&
+      (dragInfo.current.addedIdsByStep.size > 0 ||
+        dragInfo.current.removedCount > 0)
     ) {
       actions.endStroke();
     }
@@ -265,11 +491,16 @@ export default function PointerControls({
         const hit = getHit(evt);
         actions.setPosition(hit ? hit.position : null);
         actions.setHoverRotation(hit?.autoRotation ?? null);
+        actions.setHoverFace(
+          hit?.cubePosition ?? null,
+          hit?.cubePosition ? hit.faceDirection ?? null : null
+        );
       },
       onPointerOut: () => {
         if (!dragInfo.current) {
           actions.setPosition(null);
           actions.setHoverRotation(null);
+          actions.setHoverFace(null, null);
         }
       },
       onPointerDown: ({ event }) => {
@@ -287,6 +518,45 @@ export default function PointerControls({
           }
         }
         evt.stopPropagation();
+
+        // Surface-aware Live Push/Pull on existing block faces in Sculpt mode
+        if (useFacePull && evt.object.name === "cube") {
+          const hit = getHit(evt);
+          if (hit?.cubeId && hit.cubePosition && hit.faceDirection && evt.ray) {
+            const initialT = projectRayOntoAxis(
+              hit.cubePosition,
+              hit.faceDirection,
+              evt.ray.origin,
+              evt.ray.direction
+            );
+            if (initialT !== null) {
+              if (defaultControls) {
+                defaultControls.enabled = false;
+              }
+              const pull: PullDragInfo = {
+                kind: "pull",
+                anchorPos: hit.cubePosition,
+                anchorId: hit.cubeId,
+                normal: hit.faceDirection,
+                rotation: hit.autoRotation,
+                stepSize: detailScale,
+                initialT,
+                currentSteps: 0,
+                addedIdsByStep: new Map(),
+                removedCount: 0,
+                hasMoved: false,
+              };
+              dragInfo.current = pull;
+              startPullTracking(
+                pull,
+                evt.nativeEvent.clientX,
+                evt.nativeEvent.clientY
+              );
+            }
+          }
+          return;
+        }
+
         if (!supportsActiveDrag) return;
         const hit = getHit(evt);
         dragInfo.current = {
@@ -301,6 +571,13 @@ export default function PointerControls({
           activeTouchIds.current.delete(evt.pointerId);
           if (activeTouchIds.current.size > 0) {
             multiTouchCooldownUntil.current = Date.now() + 280;
+          }
+        }
+        // If the user simply tapped a cube face without dragging, release OrbitControls so click places cleanly
+        if (dragInfo.current?.kind === "pull" && !dragInfo.current.hasMoved) {
+          dragInfo.current = null;
+          if (defaultControls) {
+            defaultControls.enabled = true;
           }
         }
       },
@@ -334,9 +611,17 @@ export default function PointerControls({
         }
       },
       onDragStart: ({ event }) => {
-        if (!supportsActiveDrag || isMultiTouchActive()) return;
+        if (isMultiTouchActive()) return;
         const evt = event as unknown as ThreeEvent<PointerEvent>;
         if (evt.pointerType === "mouse" && evt.buttons !== 1) return;
+
+        // Live Push/Pull on an existing cube face in Sculpt mode
+        if (dragInfo.current?.kind === "pull") {
+          dragInfo.current.hasMoved = true;
+          return;
+        }
+
+        if (!supportsActiveDrag) return;
 
         const initialHit =
           (dragInfo.current?.kind === "box" ? dragInfo.current.downHit : null) ??
@@ -411,8 +696,12 @@ export default function PointerControls({
           cancelActiveDrag();
           return;
         }
-        if (!supportsActiveDrag || !dragInfo.current) return;
+        if (!dragInfo.current) return;
+        // Pull drags are tracked on `window` so pulling straight up into empty sky works seamlessly
+        if (dragInfo.current.kind === "pull") return;
         const evt = event as unknown as R3FEvent;
+
+        if (!supportsActiveDrag) return;
 
         if (dragInfo.current.kind === "stroke") {
           const stroke = dragInfo.current;
@@ -514,6 +803,11 @@ export default function PointerControls({
         const evt = event as unknown as R3FEvent;
         if (defaultControls) {
           defaultControls.enabled = true;
+        }
+
+        if (dragInfo.current?.kind === "pull") {
+          finishPull();
+          return;
         }
 
         if (dragInfo.current?.kind === "stroke") {

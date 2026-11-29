@@ -78,7 +78,7 @@ const CanvasControls = () => {
             <button
               type="button"
               onClick={() => setBuildDragStyle("sculpt")}
-              title="Sculpt (Potter's Wheel): click to add, right-click to carve, drag to spin around"
+              title="Sculpt (Potter's Wheel): tap to place, drag a face to Push/Pull extrude, right-click to carve, drag ground or sky to spin"
               className={cn(
                 "flex items-center gap-1 rounded-md px-2 py-1 transition-colors",
                 buildDragStyle === "sculpt"
