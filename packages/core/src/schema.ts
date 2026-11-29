@@ -7,7 +7,8 @@ import {
 } from "./parts";
 import { StampPartSchema } from "./stamps";
 
-export const SCENE_SCHEMA_VERSION = 2 as const;
+export const SCENE_SCHEMA_VERSION = 3 as const;
+export const LEGACY_SCENE_SCHEMA_VERSION = 2 as const;
 export const DEFAULT_GRID_SIZE = 21;
 export const BLOCK_SIZE = 1;
 export const DEFAULT_LAYER_ID = "layer_1";
@@ -129,6 +130,10 @@ export const PartSchema = z.object({
   rotation: QuarterTurnSchema,
   /** Optional scale [sx, sy, sz]; omitted when [1, 1, 1] */
   scale: Scale3Schema.optional(),
+  /** Optional schematic / engineering designator (e.g. "U1", "SW1", "R1") */
+  label: z.string().optional(),
+  /** Optional LEGO-style studded top surface hint */
+  studs: z.boolean().optional(),
   props: z.record(z.string(), z.unknown()).optional(),
 });
 export type Part = z.infer<typeof PartSchema>;
@@ -160,10 +165,22 @@ export const AssemblySchema = z.object({
 });
 export type Assembly = z.infer<typeof AssemblySchema>;
 
+export const WIRE_KINDS = ["signal", "power", "mechanical"] as const;
+export const WireKindSchema = z.enum(WIRE_KINDS);
+export type WireKind = z.infer<typeof WireKindSchema>;
+
 export const WireSchema = z.object({
   id: z.string(),
   fromPartId: z.string(),
   toPartId: z.string(),
+  /** Optional source port ID on fromPartId (e.g. "out", "q") */
+  fromPort: z.string().optional(),
+  /** Optional destination port ID on toPartId (e.g. "in_a", "in_b", "in") */
+  toPort: z.string().optional(),
+  /** Semantic wire domain (defaults to "signal") */
+  kind: WireKindSchema.optional(),
+  /** Optional net / bus label (e.g. "CLK", "VCC") */
+  label: z.string().optional(),
   color: z.string().optional(),
 });
 export type Wire = z.infer<typeof WireSchema>;
@@ -171,6 +188,10 @@ export type Wire = z.infer<typeof WireSchema>;
 export const StampWireSchema = z.object({
   fromIndex: z.number().int().min(0),
   toIndex: z.number().int().min(0),
+  fromPort: z.string().optional(),
+  toPort: z.string().optional(),
+  kind: WireKindSchema.optional(),
+  label: z.string().optional(),
   color: z.string().optional(),
 });
 export type StampWire = z.infer<typeof StampWireSchema>;
@@ -219,10 +240,136 @@ export const createDefaultPart = (
   ...(!isUnitScale(partial.scale) && partial.scale
     ? { scale: [partial.scale[0], partial.scale[1], partial.scale[2]] }
     : {}),
+  ...(partial.label ? { label: partial.label } : {}),
+  ...(partial.studs ? { studs: true } : {}),
   ...(partial.props && Object.keys(partial.props).length > 0
     ? { props: { ...partial.props } }
     : {}),
 });
+
+/**
+ * Cleanly migrates any v2 (or partially specified v3) scene object into a canonical v3 SceneState.
+ */
+export const migrateSceneState = (raw: unknown): SceneState => {
+  const defaults = createDefaultSceneState();
+  if (!raw || typeof raw !== "object") {
+    return defaults;
+  }
+  const input = raw as Partial<SceneState> & { version?: number };
+
+  const workspaceMode: WorkspaceMode =
+    typeof input.workspaceMode === "string" &&
+    (WORKSPACE_MODES as readonly string[]).includes(input.workspaceMode)
+      ? (input.workspaceMode as WorkspaceMode)
+      : DEFAULT_WORKSPACE_MODE;
+
+  const layers: Record<string, Layer> =
+    input.layers && Object.keys(input.layers).length > 0
+      ? Object.fromEntries(
+          Object.entries(input.layers).map(([id, layer]) => [
+            id,
+            {
+              name: typeof layer?.name === "string" ? layer.name : id,
+              visible: typeof layer?.visible === "boolean" ? layer.visible : true,
+            },
+          ])
+        )
+      : defaults.layers;
+
+  const layerOrder =
+    Array.isArray(input.layerOrder) && input.layerOrder.length > 0
+      ? input.layerOrder.filter((id) => typeof id === "string" && Boolean(layers[id]))
+      : Object.keys(layers);
+
+  const bounds: WorldBounds =
+    input.bounds === null
+      ? null
+      : input.bounds &&
+          Array.isArray(input.bounds.min) &&
+          input.bounds.min.length === 3 &&
+          Array.isArray(input.bounds.max) &&
+          input.bounds.max.length === 3
+        ? {
+            min: [
+              Number(input.bounds.min[0]) || 0,
+              Number(input.bounds.min[1]) || 0,
+              Number(input.bounds.min[2]) || 0,
+            ],
+            max: [
+              Number(input.bounds.max[0]) || 0,
+              Number(input.bounds.max[1]) || 0,
+              Number(input.bounds.max[2]) || 0,
+            ],
+          }
+        : defaults.bounds;
+
+  const parts: Record<string, Part> = {};
+  if (input.parts && typeof input.parts === "object") {
+    for (const [id, part] of Object.entries(input.parts)) {
+      if (!part || !Array.isArray(part.position) || !part.color || !part.layer) {
+        continue;
+      }
+      parts[id] = createDefaultPart(part);
+    }
+  }
+
+  const wires: Record<string, Wire> = {};
+  if (input.wires && typeof input.wires === "object") {
+    for (const [id, wire] of Object.entries(input.wires)) {
+      if (!wire || !wire.fromPartId || !wire.toPartId) continue;
+      wires[id] = {
+        id: wire.id ?? id,
+        fromPartId: wire.fromPartId,
+        toPartId: wire.toPartId,
+        ...(wire.fromPort ? { fromPort: wire.fromPort } : {}),
+        ...(wire.toPort ? { toPort: wire.toPort } : {}),
+        kind: wire.kind ?? "signal",
+        ...(wire.label ? { label: wire.label } : {}),
+        ...(wire.color ? { color: wire.color } : {}),
+      };
+    }
+  }
+
+  const assemblies: Record<string, Assembly> = {};
+  if (input.assemblies && typeof input.assemblies === "object") {
+    for (const [id, assembly] of Object.entries(input.assemblies)) {
+      if (!assembly) continue;
+      const asmParts: Record<string, Part> = {};
+      if (assembly.parts && typeof assembly.parts === "object") {
+        for (const [pid, part] of Object.entries(assembly.parts)) {
+          if (!part || !Array.isArray(part.position) || !part.color || !part.layer) {
+            continue;
+          }
+          asmParts[pid] = createDefaultPart(part);
+        }
+      }
+      assemblies[id] = {
+        id: assembly.id ?? id,
+        name: assembly.name ?? id,
+        parts: asmParts,
+        transform: assembly.transform ?? { ...IDENTITY_TRANSFORM },
+        physicsMode: assembly.physicsMode ?? "dynamic",
+        ...(assembly.ownerId ? { ownerId: assembly.ownerId } : {}),
+        ...(assembly.tags && assembly.tags.length > 0 ? { tags: [...assembly.tags] } : {}),
+      };
+    }
+  }
+
+  return {
+    version: SCENE_SCHEMA_VERSION,
+    workspaceMode,
+    ...(typeof input.environmentId === "string" && input.environmentId.length > 0
+      ? { environmentId: input.environmentId }
+      : {}),
+    ...(input.heroCamera !== undefined ? { heroCamera: input.heroCamera } : {}),
+    bounds,
+    parts,
+    assemblies,
+    wires,
+    layers,
+    layerOrder: layerOrder.length > 0 ? layerOrder : Object.keys(layers),
+  };
+};
 
 export const createDefaultSceneState = (
   bounds: WorldBounds = DEFAULT_WORLD_BOUNDS,
@@ -324,6 +471,10 @@ export const CommandSchema = z.discriminatedUnion("type", [
     id: z.string().optional(),
     fromPartId: z.string(),
     toPartId: z.string(),
+    fromPort: z.string().optional(),
+    toPort: z.string().optional(),
+    kind: WireKindSchema.optional(),
+    label: z.string().optional(),
     color: z.string().optional(),
   }),
   z.object({

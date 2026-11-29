@@ -45,6 +45,15 @@ export interface NearbyBodyHandle {
   applyImpulse: (impulse: Position) => void;
 }
 
+export interface InputSignalSummary {
+  /** Total number of incoming wires connected to this part */
+  total: number;
+  /** Number of currently active (HIGH) incoming wires */
+  active: number;
+  /** Per-port HIGH state keyed by wire.toPort (or "default" if unspecified) */
+  byPort: Record<string, boolean>;
+}
+
 export interface SimulationPartContext {
   bodyId: string;
   part: SimulatedPart;
@@ -57,6 +66,7 @@ export interface SimulationPartContext {
   queryNearbyBodies: (radius: number) => NearbyBodyHandle[];
   emitSignal: (active: boolean) => void;
   isSignaled: () => boolean;
+  getInputSignals: () => InputSignalSummary;
   isToggled: () => boolean;
   spawnLiveBody: (
     kind: "sphere" | "patrol_bot",

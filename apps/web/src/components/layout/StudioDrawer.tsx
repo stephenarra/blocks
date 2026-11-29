@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BoxSelect,
   Camera,
   Check,
   Compass,
+  Download,
   FlaskConical,
+  FolderOpen,
   Layers as LayersIcon,
   Minus,
   Moon,
@@ -14,9 +16,10 @@ import {
   RotateCcw,
   Sparkles,
   Sun,
+  Upload,
   X,
 } from "lucide-react";
-import { WORLD_PRESET_LIST } from "@blocks/core";
+import { migrateSceneState, WORLD_PRESET_LIST } from "@blocks/core";
 import { Button } from "@ui-sdk/react/button";
 import {
   Drawer,
@@ -49,6 +52,13 @@ import {
   ENVIRONMENT_LIST,
   type EnvironmentPresetId,
 } from "@/components/editor/environments";
+import {
+  downloadSceneAsGlb,
+  downloadSceneAsNetlist,
+  downloadSceneAsObj,
+  downloadSceneAsVox,
+  importFilesToScene,
+} from "@/lib/sceneIO";
 import { cn } from "@/lib/utils";
 import {
   useActions,
@@ -72,7 +82,12 @@ interface StudioDrawerProps {
 
 export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
   const [coverSaved, setCoverSaved] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [voxelResolution, setVoxelResolution] = useState(32);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
   const {
+    dispatch,
     setMode,
     toggleSymmetry,
     setBuildDragStyle,
@@ -115,6 +130,28 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
       : bounds.max[0] <= 8
         ? "workshop"
         : "diorama";
+
+  const handleImportFiles = async (fileList: FileList) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setImporting(true);
+    try {
+      const nextScene = await importFilesToScene(files, {
+        resolution: voxelResolution,
+      });
+      dispatch({ type: "restore_scene", state: nextScene });
+      toast.success(
+        `Imported ${files[0]!.name} (${Object.keys(nextScene.parts).length} parts)`
+      );
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to import model file"
+      );
+    } finally {
+      setImporting(false);
+    }
+  };
 
   const handleToggleLabs = (checked: boolean) => {
     setShowExperimentalTools(checked);
@@ -602,6 +639,132 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
                   </Field>
                 </div>
               )}
+            </div>
+          </section>
+
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Import &amp; Export
+              </h3>
+              <span className="text-[10px] font-medium text-slate-400">
+                VOX · LDraw · GLB · OBJ · Netlist
+              </span>
+            </div>
+
+            <div className="space-y-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3">
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".vox,.ldr,.mpd,.glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.obj,.json"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  if (files && files.length > 0) {
+                    void handleImportFiles(files);
+                  }
+                  e.target.value = "";
+                }}
+              />
+              <input
+                ref={folderInputRef}
+                type="file"
+                multiple
+                {...({ webkitdirectory: "", directory: "" } as Record<string, string>)}
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  if (files && files.length > 0) {
+                    void handleImportFiles(files);
+                  }
+                  e.target.value = "";
+                }}
+              />
+
+              <div className="grid grid-cols-5 gap-1.5">
+                <Button
+                  disabled={importing}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="col-span-3 flex h-9 items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{importing ? "Importing..." : "Import File(s)"}</span>
+                </Button>
+                <Button
+                  disabled={importing}
+                  onClick={() => folderInputRef.current?.click()}
+                  className="col-span-2 flex h-9 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Folder</span>
+                </Button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>Mesh voxel resolution</span>
+                <div className="flex gap-1">
+                  {[24, 32, 48, 64].map((res) => (
+                    <button
+                      key={res}
+                      type="button"
+                      onClick={() => setVoxelResolution(res)}
+                      className={cn(
+                        "rounded-md px-2 py-0.5 text-[11px] font-semibold transition",
+                        voxelResolution === res
+                          ? "bg-slate-800 text-white"
+                          : "bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100"
+                      )}
+                    >
+                      {res}³
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 border-t border-slate-200/70 pt-2.5">
+                <Button
+                  onClick={() => {
+                    downloadSceneAsVox(migrateSceneState(sharedState));
+                    toast.success("Exported MagicaVoxel .vox");
+                  }}
+                  className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>.VOX</span>
+                </Button>
+                <Button
+                  onClick={() => {
+                    void downloadSceneAsGlb(migrateSceneState(sharedState))
+                      .then(() => toast.success("Exported glTF .glb"))
+                      .catch(() => toast.error("Failed to export .glb"));
+                  }}
+                  className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>.GLB</span>
+                </Button>
+                <Button
+                  onClick={() => {
+                    downloadSceneAsObj(migrateSceneState(sharedState));
+                    toast.success("Exported Wavefront .obj");
+                  }}
+                  className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>.OBJ</span>
+                </Button>
+                <Button
+                  onClick={() => {
+                    downloadSceneAsNetlist(migrateSceneState(sharedState));
+                    toast.success("Exported Circuit Netlist .json");
+                  }}
+                  className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Netlist</span>
+                </Button>
+              </div>
             </div>
           </section>
         </div>

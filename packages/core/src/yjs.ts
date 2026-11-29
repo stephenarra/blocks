@@ -105,6 +105,16 @@ const syncYPart = (partMap: Y.Map<unknown>, part: Part): Y.Map<unknown> => {
   } else if (attached) {
     partMap.delete("scale");
   }
+  if (part.label) {
+    partMap.set("label", part.label);
+  } else if (attached) {
+    partMap.delete("label");
+  }
+  if (part.studs) {
+    partMap.set("studs", true);
+  } else if (attached) {
+    partMap.delete("studs");
+  }
   if (part.props && Object.keys(part.props).length > 0) {
     partMap.set("props", { ...part.props });
   } else if (attached) {
@@ -244,6 +254,8 @@ const readPartFromRaw = (raw: unknown): Part | null => {
     material: part.material,
     rotation: part.rotation,
     scale: part.scale,
+    label: part.label,
+    studs: part.studs,
     props: part.props,
   });
 };

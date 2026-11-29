@@ -257,6 +257,114 @@ const createSpawnerBehavior = (): PartBehavior => {
   };
 };
 
+const createAndGateBehavior = (): PartBehavior => ({
+  kind: "and_gate",
+  onTick: (_dt, _input, ctx) => {
+    const sig = ctx.getInputSignals();
+    // HIGH when all connected inputs are HIGH (and at least 2 inputs, or all connected inputs if 1)
+    const required = Math.max(2, sig.total);
+    ctx.emitSignal(sig.total > 0 && sig.active >= required);
+  },
+});
+
+const createOrGateBehavior = (): PartBehavior => ({
+  kind: "or_gate",
+  onTick: (_dt, _input, ctx) => {
+    ctx.emitSignal(ctx.getInputSignals().active > 0);
+  },
+});
+
+const createNotGateBehavior = (): PartBehavior => ({
+  kind: "not_gate",
+  onTick: (_dt, _input, ctx) => {
+    ctx.emitSignal(!ctx.isSignaled());
+  },
+});
+
+const createXorGateBehavior = (): PartBehavior => ({
+  kind: "xor_gate",
+  onTick: (_dt, _input, ctx) => {
+    const sig = ctx.getInputSignals();
+    ctx.emitSignal(sig.active % 2 === 1);
+  },
+});
+
+const createClockBehavior = (): PartBehavior => {
+  const clocks = new WeakMap<object, number>();
+  return {
+    kind: "clock",
+    onTick: (dt, _input, ctx) => {
+      const freq =
+        typeof ctx.part.props?.frequency === "number" &&
+        ctx.part.props.frequency > 0
+          ? ctx.part.props.frequency
+          : 1;
+      const period = 1 / freq;
+      const elapsed = ((clocks.get(ctx.part) ?? 0) + dt) % period;
+      clocks.set(ctx.part, elapsed);
+      ctx.emitSignal(elapsed < period * 0.5);
+    },
+  };
+};
+
+const createDelayBehavior = (): PartBehavior => {
+  const queues = new WeakMap<
+    object,
+    { time: number; events: Array<{ at: number; value: boolean }>; lastIn: boolean; out: boolean }
+  >();
+  return {
+    kind: "delay",
+    onTick: (dt, _input, ctx) => {
+      const delaySec =
+        typeof ctx.part.props?.delaySec === "number" &&
+        ctx.part.props.delaySec >= 0
+          ? ctx.part.props.delaySec
+          : 0.5;
+      let st = queues.get(ctx.part);
+      if (!st) {
+        st = { time: 0, events: [], lastIn: false, out: false };
+        queues.set(ctx.part, st);
+      }
+      st.time += dt;
+      const currentIn = ctx.isSignaled();
+      if (currentIn !== st.lastIn) {
+        st.lastIn = currentIn;
+        st.events.push({ at: st.time + delaySec, value: currentIn });
+      }
+      while (st.events.length > 0 && st.events[0]!.at <= st.time) {
+        st.out = st.events.shift()!.value;
+      }
+      ctx.emitSignal(st.out);
+    },
+  };
+};
+
+const createPistonBehavior = (): PartBehavior => {
+  const cooldowns = new WeakMap<object, number>();
+  return {
+    kind: "piston",
+    onTick: (dt, _input, ctx) => {
+      const cd = Math.max(0, (cooldowns.get(ctx.part) ?? 0) - dt);
+      cooldowns.set(ctx.part, cd);
+      if (cd > 0 || !ctx.isSignaled()) return;
+
+      const pushForce =
+        typeof ctx.part.props?.pushForce === "number"
+          ? ctx.part.props.pushForce
+          : 14;
+      const nearby = ctx
+        .queryNearbyBodies(2.2)
+        .filter((b) => b.physicsMode === "dynamic");
+      if (nearby.length === 0) return;
+
+      for (const other of nearby) {
+        other.applyImpulse([0, pushForce, 0]);
+      }
+      cooldowns.set(ctx.part, 0.35);
+    },
+  };
+};
+
 const BUILTIN_BEHAVIORS: readonly PartBehavior[] = [
   {
     kind: DEFAULT_PART_KIND,
@@ -269,6 +377,13 @@ const BUILTIN_BEHAVIORS: readonly PartBehavior[] = [
   createSwitchBehavior(),
   createLauncherBehavior(),
   createSpawnerBehavior(),
+  createAndGateBehavior(),
+  createOrGateBehavior(),
+  createNotGateBehavior(),
+  createXorGateBehavior(),
+  createClockBehavior(),
+  createDelayBehavior(),
+  createPistonBehavior(),
 ];
 
 export const partBehaviorRegistry = createRegistry<PartBehavior>(

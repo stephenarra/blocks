@@ -2,16 +2,29 @@ import { z } from "zod";
 import type { MaterialId } from "./materials";
 import { createRegistry } from "./registry";
 
-export type PartCategory = "shape" | "functional" | "decor";
+export type PartCategory = "shape" | "functional" | "circuit" | "decor";
 export type PartColliderKind = "box" | "convex_hull" | "cylinder" | "sphere";
-export type PartPortKind = "structural" | "mount" | "exhaust" | "muzzle";
+export type PartPortKind =
+  | "structural"
+  | "mount"
+  | "exhaust"
+  | "muzzle"
+  | "signal_in"
+  | "signal_out"
+  | "power"
+  | "axle"
+  | "pin";
 
 export interface PartPort {
   id: string;
+  /** Optional human-readable pin label (e.g. "A", "B", "OUT", "CLK") */
+  label?: string;
   /** Outward cardinal normal in local part space (e.g. [0, 0, -1] = forward) */
   normal: readonly [number, number, number];
+  /** Optional local offset from part center for multi-pin parts & breadboards */
+  offset?: readonly [number, number, number];
   kind: PartPortKind;
-  /** Port kinds this port can mate with face-to-face */
+  /** Port kinds this port can mate with face-to-face or wire to */
   accepts?: readonly PartPortKind[];
 }
 
@@ -48,16 +61,36 @@ export const SHAPED_PART_KINDS = [
   "sphere",
   "capsule",
   "wedge",
+  "inverted_wedge",
   "corner_wedge",
+  "pyramid",
+  "cone",
   "cylinder",
   "chute",
   "arch",
   "dome",
   "plate",
+  "tile",
+  "bevel",
   "stairs",
+  "ring",
+  "pipe",
+  "beam",
 ] as const;
 
 export type ShapedPartKind = (typeof SHAPED_PART_KINDS)[number];
+
+export const CIRCUIT_PART_KINDS = [
+  "and_gate",
+  "or_gate",
+  "not_gate",
+  "xor_gate",
+  "clock",
+  "delay",
+  "piston",
+] as const;
+
+export type CircuitPartKind = (typeof CIRCUIT_PART_KINDS)[number];
 
 export const INTERACTIVE_PART_KINDS = [
   "bumper",
@@ -199,6 +232,75 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Stairs",
     category: "shape",
     physics: { ...DEFAULT_PHYSICS, mass: 0.7, collider: "convex_hull" },
+    budgetCost: 1,
+  },
+  {
+    kind: "inverted_wedge",
+    label: "Inv. Slope",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.5, collider: "convex_hull" },
+    budgetCost: 1,
+  },
+  {
+    kind: "pyramid",
+    label: "Pyramid",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.45, collider: "convex_hull" },
+    budgetCost: 1,
+  },
+  {
+    kind: "cone",
+    label: "Cone",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.5, collider: "cylinder" },
+    budgetCost: 1,
+  },
+  {
+    kind: "tile",
+    label: "Tile",
+    category: "shape",
+    physics: { mass: 0.35, friction: 0.15, restitution: 0.1, collider: "box" },
+    budgetCost: 1,
+  },
+  {
+    kind: "bevel",
+    label: "Bevel",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.85, collider: "convex_hull" },
+    budgetCost: 1,
+  },
+  {
+    kind: "ring",
+    label: "Ring",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.6, collider: "cylinder" },
+    ports: [
+      { id: "center", normal: [0, 1, 0], kind: "axle", accepts: ["axle", "pin"] },
+    ],
+    budgetCost: 1,
+  },
+  {
+    kind: "pipe",
+    label: "Pipe",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.65, collider: "cylinder" },
+    ports: [
+      { id: "top", normal: [0, 1, 0], kind: "structural", accepts: ["structural", "axle"] },
+      { id: "bottom", normal: [0, -1, 0], kind: "structural", accepts: ["structural", "axle"] },
+    ],
+    budgetCost: 1,
+  },
+  {
+    kind: "beam",
+    label: "Beam",
+    category: "shape",
+    physics: { ...DEFAULT_PHYSICS, mass: 0.75, collider: "box" },
+    ports: [
+      { id: "left", normal: [-1, 0, 0], kind: "pin", accepts: ["pin", "axle", "structural"] },
+      { id: "right", normal: [1, 0, 0], kind: "pin", accepts: ["pin", "axle", "structural"] },
+      { id: "front", normal: [0, 0, -1], kind: "pin", accepts: ["pin", "axle", "structural"] },
+      { id: "back", normal: [0, 0, 1], kind: "pin", accepts: ["pin", "axle", "structural"] },
+    ],
     budgetCost: 1,
   },
   // ── Functional Contraption / Ship Parts ────────────────────────────────────
@@ -388,7 +490,96 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Ball Dropper",
     category: "functional",
     physics: { mass: 1.5, friction: 0.5, restitution: 0.1, collider: "cylinder" },
+    ports: [
+      { id: "in", label: "TRIG", normal: [0, 0, 1], kind: "signal_in", accepts: ["signal_out"] },
+    ],
     defaultProps: { staticBody: true, signalRole: "input" },
+    budgetCost: 2,
+  },
+  // ── Digital Logic & Engineering Circuit Parts ──────────────────────────────
+  {
+    kind: "and_gate",
+    label: "AND Gate",
+    category: "circuit",
+    physics: { mass: 0.8, friction: 0.5, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "in_a", label: "A", normal: [-1, 0, 0], offset: [-0.45, 0, -0.22], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "in_b", label: "B", normal: [-1, 0, 0], offset: [-0.45, 0, 0.22], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "logic", gate: "and" },
+    budgetCost: 1,
+  },
+  {
+    kind: "or_gate",
+    label: "OR Gate",
+    category: "circuit",
+    physics: { mass: 0.8, friction: 0.5, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "in_a", label: "A", normal: [-1, 0, 0], offset: [-0.45, 0, -0.22], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "in_b", label: "B", normal: [-1, 0, 0], offset: [-0.45, 0, 0.22], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "logic", gate: "or" },
+    budgetCost: 1,
+  },
+  {
+    kind: "not_gate",
+    label: "NOT Gate",
+    category: "circuit",
+    physics: { mass: 0.7, friction: 0.5, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "in", label: "IN", normal: [-1, 0, 0], offset: [-0.45, 0, 0], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "logic", gate: "not" },
+    budgetCost: 1,
+  },
+  {
+    kind: "xor_gate",
+    label: "XOR Gate",
+    category: "circuit",
+    physics: { mass: 0.8, friction: 0.5, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "in_a", label: "A", normal: [-1, 0, 0], offset: [-0.45, 0, -0.22], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "in_b", label: "B", normal: [-1, 0, 0], offset: [-0.45, 0, 0.22], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "logic", gate: "xor" },
+    budgetCost: 1,
+  },
+  {
+    kind: "clock",
+    label: "Clock Pulse",
+    category: "circuit",
+    physics: { mass: 0.8, friction: 0.5, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "out", label: "CLK", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "output", frequency: 1 },
+    budgetCost: 1,
+  },
+  {
+    kind: "delay",
+    label: "Delay",
+    category: "circuit",
+    physics: { mass: 0.8, friction: 0.5, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "in", label: "IN", normal: [-1, 0, 0], offset: [-0.45, 0, 0], kind: "signal_in", accepts: ["signal_out"] },
+      { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "logic", delaySec: 0.5 },
+    budgetCost: 1,
+  },
+  {
+    kind: "piston",
+    label: "Piston",
+    category: "circuit",
+    physics: { mass: 1.5, friction: 0.4, restitution: 0.2, collider: "box" },
+    ports: [
+      { id: "in", label: "TRIG", normal: [0, 0, 1], kind: "signal_in", accepts: ["signal_out"] },
+    ],
+    defaultProps: { staticBody: true, signalRole: "input", pushForce: 14 },
     budgetCost: 2,
   },
 ];

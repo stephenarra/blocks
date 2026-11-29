@@ -493,10 +493,13 @@ export const applyCommand = (
         return result;
       }
       state.wires = state.wires ?? {};
-      // Prevent duplicate identical directional wires
+      // Prevent duplicate identical directional pin-to-pin wires
       const duplicate = Object.values(state.wires).find(
         (w) =>
-          w.fromPartId === command.fromPartId && w.toPartId === command.toPartId
+          w.fromPartId === command.fromPartId &&
+          w.toPartId === command.toPartId &&
+          (w.fromPort ?? "") === (command.fromPort ?? "") &&
+          (w.toPort ?? "") === (command.toPort ?? "")
       );
       if (duplicate) {
         return result;
@@ -506,6 +509,10 @@ export const applyCommand = (
         id,
         fromPartId: command.fromPartId,
         toPartId: command.toPartId,
+        ...(command.fromPort ? { fromPort: command.fromPort } : {}),
+        ...(command.toPort ? { toPort: command.toPort } : {}),
+        ...(command.kind ? { kind: command.kind } : {}),
+        ...(command.label ? { label: command.label } : {}),
         ...(command.color ? { color: command.color } : {}),
       };
       result.createdWireIds = [id];

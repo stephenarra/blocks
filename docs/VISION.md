@@ -84,7 +84,11 @@ Rather than shipping disconnected modes, **Blocks** connects **Studio** (build &
 4. **Live AI Co-Builder & Saboteur (Vector 3D Agents)**:
    - Because every edit is a deterministic Zod `Command` over Yjs (`@blocks/core`), AI agents and external MCP clients can join a room with a visible 3D cursor — co-building functional contraptions, diagnosing blocked thrusters / center-of-mass, or playing the opposing Architect in solo party sessions.
 
-### Additional Future Modes
+### Additional Future Modes & Capabilities
+- **Hierarchical Symbols & Living Rigs (VoxEdit-Inspired, Zero-Keyframe)**:
+  - Unify reusable **Symbols**, articulated characters, and mechanical contraptions under parent-child `Assembly` trees with `pivot` / `joint` metadata — and leverage existing **Layers** as natural limb/sub-assembly groups (e.g., promoting a Layer or selection into a reusable Symbol or rigged bone).
+  - Prioritize tactile, zero-timeline animation: **1-Click Joint Presets** (*Spin*, *Wave*, *Idle Bob*, *Walk Cycle*, *Look At Cursor*, *Wire-Driven Hinge*) and **Puppet Record** (drag/wiggle a joint for 3 seconds to loop).
+  - Instant payoff: a rigged character can be played directly as your avatar in `/play` or embedded as a living Playable 3D Postcard.
 - ***Ultimate Chicken Horse* in 3D ("Build the Course")**: Simultaneous hazard/platform placement + quick 3D character race to the goal flag.
 - **History-as-a-Movie & AI Co-Director (Vector 3D Cinema)**: Persist the full serialized `Command` history so any creation can be scrubbed, animated, choreographed by AI agents, and exported as a playable 3D movie scene — editable at any frame.
 - **Condition / Mission Sims & Sculpt-Off (Gartic 3D)**: 60s prompt sculpts and engineering mission puzzles.

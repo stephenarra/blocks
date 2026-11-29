@@ -47,6 +47,13 @@ const STATIC_ARENA_PART_KINDS = new Set([
   "lamp",
   "launcher",
   "spawner",
+  "and_gate",
+  "or_gate",
+  "not_gate",
+  "xor_gate",
+  "clock",
+  "delay",
+  "piston",
 ]);
 
 const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boolean => {
@@ -194,6 +201,10 @@ export const createSimulationRuntime = async (
   const partToBodyId = new Map<string, string>();
   const emittedSignals = new Set<string>();
   const incomingSignals = new Set<string>();
+  const incomingWireStats = new Map<
+    string,
+    { total: number; active: number; byPort: Record<string, boolean> }
+  >();
   const toggledParts = new Set<string>();
   let wires = Object.values(sceneState.wires ?? {});
   let liveSpawnSeq = 0;
@@ -353,6 +364,12 @@ export const createSimulationRuntime = async (
           }
         },
         isSignaled: () => incomingSignals.has(part.id),
+        getInputSignals: () =>
+          incomingWireStats.get(part.id) ?? {
+            total: 0,
+            active: 0,
+            byPort: {},
+          },
         isToggled: () => toggledParts.has(part.id),
         spawnLiveBody,
       };
@@ -430,9 +447,22 @@ export const createSimulationRuntime = async (
 
       // Propagate signals along all wires before behaviors tick
       incomingSignals.clear();
+      incomingWireStats.clear();
       for (const wire of wires) {
-        if (emittedSignals.has(wire.fromPartId)) {
+        const isHigh = emittedSignals.has(wire.fromPartId);
+        let stat = incomingWireStats.get(wire.toPartId);
+        if (!stat) {
+          stat = { total: 0, active: 0, byPort: {} };
+          incomingWireStats.set(wire.toPartId, stat);
+        }
+        stat.total += 1;
+        const portKey = wire.toPort ?? "default";
+        if (isHigh) {
           incomingSignals.add(wire.toPartId);
+          stat.active += 1;
+          stat.byPort[portKey] = true;
+        } else if (stat.byPort[portKey] === undefined) {
+          stat.byPort[portKey] = false;
         }
       }
 

@@ -432,18 +432,178 @@ const createShieldGeometry = (): THREE.BufferGeometry => {
   return geo;
 };
 
+// ── Expanded LEGO & Engineering Shapes ──────────────────────────────────────
+
+const createInvertedWedgeGeometry = (): THREE.BufferGeometry => {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, 0.5);
+  shape.lineTo(0.5, 0.5);
+  shape.lineTo(-0.5, -0.5);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  geo.translate(0, 0, -0.5);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createPyramidGeometry = (): THREE.BufferGeometry => {
+  const geo = new THREE.ConeGeometry(0.707, 1, 4);
+  geo.rotateY(Math.PI / 4);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createConeGeometry = (): THREE.BufferGeometry => {
+  const geo = new THREE.ConeGeometry(0.48, 1, 20);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createTileGeometry = (): THREE.BufferGeometry => {
+  const geo = new THREE.BoxGeometry(0.98, 0.22, 0.98);
+  geo.translate(0, -0.39, 0);
+  return geo;
+};
+
+const createBevelGeometry = (): THREE.BufferGeometry => {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, -0.5);
+  shape.lineTo(0.5, -0.5);
+  shape.lineTo(0.5, 0.2);
+  shape.lineTo(0.2, 0.5);
+  shape.lineTo(-0.2, 0.5);
+  shape.lineTo(-0.5, 0.2);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1, bevelEnabled: false });
+  geo.translate(0, 0, -0.5);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createRingGeometry = (): THREE.BufferGeometry => {
+  const geo = new THREE.TorusGeometry(0.34, 0.14, 12, 24);
+  geo.rotateX(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createPipeGeometry = (): THREE.BufferGeometry => {
+  const outer = new THREE.Shape();
+  outer.absarc(0, 0, 0.44, 0, Math.PI * 2, false);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 0.26, 0, Math.PI * 2, true);
+  outer.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(outer, {
+    depth: 1,
+    bevelEnabled: false,
+    curveSegments: 16,
+  });
+  geo.translate(0, 0, -0.5);
+  geo.rotateX(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createBeamGeometry = (): THREE.BufferGeometry => {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.48, -0.32);
+  shape.lineTo(0.48, -0.32);
+  shape.lineTo(0.48, 0.32);
+  shape.lineTo(-0.48, 0.32);
+  shape.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 0.16, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.72,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.36);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+// ── Digital Logic & Engineering Circuit Parts ───────────────────────────────
+
+const createLogicChipGeometry = (notched = false): THREE.BufferGeometry => {
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.46, -0.42);
+  shape.lineTo(0.3, -0.42);
+  if (notched) {
+    shape.lineTo(0.48, 0);
+    shape.lineTo(0.3, 0.42);
+  } else {
+    shape.absarc(0.18, 0, 0.42, -HALF_PI, HALF_PI, false);
+  }
+  shape.lineTo(-0.46, 0.42);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.34,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.17);
+  geo.rotateX(-HALF_PI);
+  geo.translate(0, -0.28, 0);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createClockGeometry = (): THREE.BufferGeometry => {
+  const geo = new THREE.CylinderGeometry(0.42, 0.46, 0.42, 16);
+  geo.translate(0, -0.29, 0);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createDelayGeometry = (): THREE.BufferGeometry => {
+  const geo = new THREE.BoxGeometry(0.88, 0.36, 0.64);
+  geo.translate(0, -0.32, 0);
+  return geo;
+};
+
+const createPistonGeometry = (): THREE.BufferGeometry => {
+  const points = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.46, -0.5),
+    new THREE.Vector2(0.46, 0.05),
+    new THREE.Vector2(0.2, 0.05),
+    new THREE.Vector2(0.2, 0.35),
+    new THREE.Vector2(0.44, 0.35),
+    new THREE.Vector2(0.44, 0.5),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 16);
+  geo.computeVertexNormals();
+  return geo;
+};
+
 const geometryFactories = new Map<string, GeometryFactory>([
   ["cube", createCubeGeometry],
   ["sphere", createSphereGeometry],
   ["capsule", createCapsuleGeometry],
   ["wedge", createWedgeGeometry],
+  ["inverted_wedge", createInvertedWedgeGeometry],
   ["corner_wedge", createCornerWedgeGeometry],
+  ["pyramid", createPyramidGeometry],
+  ["cone", createConeGeometry],
   ["cylinder", createCylinderGeometry],
   ["chute", createChuteGeometry],
   ["arch", createArchGeometry],
   ["dome", createDomeGeometry],
   ["plate", createPlateGeometry],
+  ["tile", createTileGeometry],
+  ["bevel", createBevelGeometry],
   ["stairs", createStairsGeometry],
+  ["ring", createRingGeometry],
+  ["pipe", createPipeGeometry],
+  ["beam", createBeamGeometry],
   ["cockpit", createCockpitGeometry],
   ["hull", createHullGeometry],
   ["wing", createWingGeometry],
@@ -459,6 +619,13 @@ const geometryFactories = new Map<string, GeometryFactory>([
   ["lamp", createLampGeometry],
   ["launcher", createLauncherGeometry],
   ["spawner", createSpawnerGeometry],
+  ["and_gate", () => createLogicChipGeometry(false)],
+  ["or_gate", () => createLogicChipGeometry(true)],
+  ["not_gate", () => createLogicChipGeometry(true)],
+  ["xor_gate", () => createLogicChipGeometry(true)],
+  ["clock", createClockGeometry],
+  ["delay", createDelayGeometry],
+  ["piston", createPistonGeometry],
 ]);
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
