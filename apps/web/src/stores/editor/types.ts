@@ -38,6 +38,7 @@ export interface LocalState {
   buildDragStyle: BuildDragStyle;
   workplaneY: number;
   showExperimentalTools: boolean;
+  showPerfHud: boolean;
   activeStampId: string;
   soundEnabled: boolean;
   symmetry: SymmetryAxes;
@@ -74,6 +75,7 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   buildDragStyle: "brush",
   workplaneY: 0,
   showExperimentalTools: false,
+  showPerfHud: false,
   activeStampId: DEFAULT_STAMP_ID,
   soundEnabled: true,
   symmetry: { x: false, y: false, z: false, radial4: false },

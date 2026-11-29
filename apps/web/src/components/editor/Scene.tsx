@@ -11,6 +11,7 @@ import KeyboardEvents from "./KeyboardEvents";
 import PointerControls from "./PointerControls";
 import SelectedCubes from "./SelectedCubes";
 import PlaySimulation from "./PlaySimulation";
+import { PerfSampler } from "./PerfHud";
 import { getEnvironmentPreset } from "./environments";
 import { useLocalState, useSharedState } from "@/stores/editor/useStore";
 
@@ -19,7 +20,7 @@ const DEFAULT_CAMERA_POS: [number, number, number] = [18, 15, 18];
 
 export default function Scene() {
   const [drag, setDrag] = useState(false);
-  const { playMode, environment } = useLocalState();
+  const { playMode, environment, showPerfHud } = useLocalState();
   const sharedState = useSharedState();
   const env = getEnvironmentPreset(environment);
 
@@ -58,6 +59,7 @@ export default function Scene() {
       )}
 
       <Orbit drag={drag} />
+      {showPerfHud && <PerfSampler />}
     </Canvas>
   );
 }

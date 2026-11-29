@@ -5,5 +5,6 @@ export * from "./stamps";
 export * from "./schema";
 export * from "./math";
 export * from "./spatial";
+export * from "./raycast";
 export * from "./commands";
 export * from "./yjs";

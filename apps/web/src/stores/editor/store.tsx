@@ -414,6 +414,14 @@ export const createStore = (model: Model) => {
       actions.setShowExperimentalTools(!localState.showExperimentalTools);
     },
 
+    setShowPerfHud: (enabled: boolean) => {
+      localState.showPerfHud = enabled;
+    },
+
+    togglePerfHud: () => {
+      localState.showPerfHud = !localState.showPerfHud;
+    },
+
     setHoverRotation: (rotation: QuarterTurn | null) => {
       localState.hoverRotation = rotation;
     },

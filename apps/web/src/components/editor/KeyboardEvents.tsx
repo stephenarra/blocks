@@ -23,6 +23,7 @@ export default function KeyboardEvents() {
     rotatePart,
     stepWorkplaneY,
     setWorkplaneY,
+    togglePerfHud,
   } = useActions();
   const { showExperimentalTools } = useLocalState();
 
@@ -34,6 +35,7 @@ export default function KeyboardEvents() {
   useHotkeys("backspace, delete", removeSelected, { preventDefault: true });
   useHotkeys("r", () => rotatePart("y", 1), { preventDefault: true });
   useHotkeys("shift+r", () => rotatePart("x", 1), { preventDefault: true });
+  useHotkeys("shift+p", () => togglePerfHud(), { preventDefault: true });
   useHotkeys("[", () => stepWorkplaneY(-1), { preventDefault: true });
   useHotkeys("]", () => stepWorkplaneY(1), { preventDefault: true });
   useHotkeys("0", () => setWorkplaneY(0), { preventDefault: true });

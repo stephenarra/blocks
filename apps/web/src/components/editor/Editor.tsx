@@ -24,6 +24,7 @@ import { TurntableControl } from "@/components/layout/TurntableControl";
 import Layers from "@/components/layout/Layers";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
+import { PerfHudOverlay } from "@/components/editor/PerfHud";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import {
@@ -44,7 +45,12 @@ const Editor = () => {
   const [showModal, setShowModal] = useState(false);
   const { id, flush } = useStore();
   const { uiMode, playMode } = useLocalState();
-  const { setUiMode, togglePlayMode, setShowExperimentalTools } = useActions();
+  const {
+    setUiMode,
+    togglePlayMode,
+    setShowExperimentalTools,
+    setShowPerfHud,
+  } = useActions();
   const connectionStatus = useConnectionStatus();
   const utils = api.useContext();
 
@@ -61,11 +67,15 @@ const Editor = () => {
         if (window.localStorage.getItem(LABS_STORAGE_KEY) === "1") {
           setShowExperimentalTools(true);
         }
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("perf") === "1") {
+          setShowPerfHud(true);
+        }
       } catch {
-        // ignore storage errors
+        // ignore storage/URL errors
       }
     }
-  }, [setUiMode, setShowExperimentalTools]);
+  }, [setUiMode, setShowExperimentalTools, setShowPerfHud]);
 
   const { data: model } = api.model.get.useQuery({ id });
 
@@ -260,6 +270,9 @@ const Editor = () => {
           <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2">
             <TurntableControl />
           </div>
+
+          {/* Toggleable Live Perf HUD (?perf=1 or Shift+P) */}
+          <PerfHudOverlay />
         </div>
 
         {/* Bottom Toybox Dock (always visible in Toybox Mode on both mobile & desktop) */}
