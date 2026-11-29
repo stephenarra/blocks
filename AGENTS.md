@@ -1,11 +1,17 @@
 # AGENTS.md
 
-Guidance for AI coding agents working in **Blocks** — a real-time collaborative 3D voxel/block editor.
+Guidance for AI coding agents working in **Blocks** — a real-time collaborative 3D toybox, block editor, and multiplayer party sandbox.
+
+## Product Vision & Design Contracts
+Before designing new UX, parts, physics, or multiplayer features, read:
+- [`docs/VISION.md`](docs/VISION.md) — North Star (mobile-first, kid-friendly 3D toybox & party engine), UX grammar, and phased roadmap (M1–M3).
+- [`docs/PRIMITIVES.md`](docs/PRIMITIVES.md) — Modular primitive contracts (`Part`, `Assembly`, `Simulation`, `Session`/`GameMode`) and extension points.
 
 ## Repository Map
 
 ```text
 blocks/
+├── docs/                     # Product vision (VISION.md) and core primitive contracts (PRIMITIVES.md)
 ├── packages/
 │   ├── core/                 # @blocks/core — zero-UI voxel domain primitives, commands, spatial index, Yjs codec
 │   ├── database/             # database — Prisma schema & client (Postgres)
