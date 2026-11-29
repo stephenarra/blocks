@@ -18,12 +18,17 @@ import {
   getCubeIdsInBounds,
   getNextLayerId,
   getOrderedLayers,
+  getPartDefinition,
   getPositionsFromBounds,
   getSpherePositions,
   getVisibleCubes,
   hasCubeAtLayer,
+  listPartDefinitions,
+  normalizeRotation,
   parseCoordKey,
   readSceneStateFromYDoc,
+  registerPart,
+  rotateQuarterTurn,
   snapPosition,
   YJS_ROOT_MAP,
 } from "../index";
@@ -318,6 +323,80 @@ describe("@blocks/core Yjs codec", () => {
     expect(Object.keys(snap.cubes)).toHaveLength(2);
 
     undoManager.destroy();
+    ydoc.destroy();
+  });
+
+  it("supports shaped Part registry, quarter-turn rotations, props, and legacy compatibility", () => {
+    // Built-in shaped parts are registered
+    const shapes = listPartDefinitions("shape");
+    expect(shapes.map((p) => p.kind)).toContain("wedge");
+    expect(shapes.map((p) => p.kind)).toContain("arch");
+    expect(getPartDefinition("unknown_kind").kind).toBe("cube");
+
+    // Custom part registration works modularly
+    registerPart({
+      kind: "test_thruster",
+      label: "Test Thruster",
+      category: "functional",
+      physics: { mass: 1.5, friction: 0.5, restitution: 0.1, collider: "cylinder" },
+      defaultProps: { thrust: 12 },
+      budgetCost: 3,
+    });
+    expect(getPartDefinition("test_thruster").budgetCost).toBe(3);
+
+    // Rotation math wraps mod 4 and normalizes [0,0,0] -> undefined
+    expect(rotateQuarterTurn(undefined, "y", 1)).toEqual([0, 1, 0]);
+    expect(rotateQuarterTurn([0, 3, 0], "y", 1)).toEqual([0, 0, 0]);
+    expect(normalizeRotation([0, 0, 0])).toBeUndefined();
+    expect(normalizeRotation([4, 5, -1])).toEqual([0, 1, 3]);
+
+    // Round-trip legacy cube + shaped rotated part with props through Yjs
+    const ydoc = createEmptyYDoc();
+    applyCommandToYDoc(ydoc, {
+      type: "add_cubes",
+      positions: [[0, 0, 0]],
+      color: "#111111",
+      layer: DEFAULT_LAYER_ID,
+    });
+    const wedgeRes = applyCommandToYDoc(ydoc, {
+      type: "add_cubes",
+      positions: [[1, 0, 0]],
+      color: "#ff5500",
+      layer: DEFAULT_LAYER_ID,
+      kind: "wedge",
+      rotation: [0, 2, 0],
+      props: { power: 5 },
+    });
+
+    const wedgeId = wedgeRes.createdCubeIds[0]!;
+    const encoded = encodeSceneState(readSceneStateFromYDoc(ydoc));
+    const decoded = decodeSceneState(encoded);
+
+    const legacyCube = Object.values(decoded.cubes).find(
+      (c) => c.position[0] === 0
+    );
+    expect(legacyCube?.kind).toBeUndefined();
+    expect(legacyCube?.rotation).toBeUndefined();
+
+    expect(decoded.cubes[wedgeId]).toEqual({
+      position: [1, 0, 0],
+      color: "#ff5500",
+      layer: DEFAULT_LAYER_ID,
+      kind: "wedge",
+      rotation: [0, 2, 0],
+      props: { power: 5 },
+    });
+
+    // Updating rotation back to [0,0,0] removes the optional rotation field
+    applyCommandToYDoc(ydoc, {
+      type: "update_cubes",
+      ids: [wedgeId],
+      patch: { rotation: [0, 0, 0], kind: "cube" },
+    });
+    const afterReset = readSceneStateFromYDoc(ydoc);
+    expect(afterReset.cubes[wedgeId]?.rotation).toBeUndefined();
+    expect(afterReset.cubes[wedgeId]?.kind).toBeUndefined();
+
     ydoc.destroy();
   });
 });

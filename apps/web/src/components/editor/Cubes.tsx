@@ -2,30 +2,38 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import {
   DEFAULT_MATERIAL_ID,
+  DEFAULT_PART_KIND,
   MATERIALS,
   type MaterialId,
+  type QuarterTurn,
 } from "@blocks/core";
 import { useVisibleCubes } from "@/stores/editor/useStore";
+import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 
 export interface CubeRenderItem {
   position: readonly [x: number, y: number, z: number];
   color: string;
   id: string;
   material?: MaterialId;
+  kind?: string;
+  rotation?: readonly [number, number, number] | QuarterTurn;
 }
 
 const dummy = new THREE.Object3D();
 const tempColor = new THREE.Color();
 
-const MaterialInstancedGroup = ({
+const PartMaterialInstancedGroup = ({
+  kind,
   materialId,
   cubes,
 }: {
+  kind: string;
   materialId: MaterialId;
   cubes: CubeRenderItem[];
 }) => {
   const meshRef = useRef<THREE.InstancedMesh>(null);
   const mat = MATERIALS[materialId] ?? MATERIALS[DEFAULT_MATERIAL_ID];
+  const geometry = useMemo(() => getPartGeometry(kind), [kind]);
 
   useLayoutEffect(() => {
     const mesh = meshRef.current;
@@ -34,6 +42,8 @@ const MaterialInstancedGroup = ({
     for (let i = 0; i < cubes.length; i++) {
       const cube = cubes[i]!;
       dummy.position.set(cube.position[0], cube.position[1], cube.position[2]);
+      const [rx, ry, rz] = quarterTurnToRadians(cube.rotation);
+      dummy.rotation.set(rx, ry, rz, "XYZ");
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
       tempColor.set(cube.color);
@@ -51,15 +61,14 @@ const MaterialInstancedGroup = ({
   return (
     <instancedMesh
       ref={meshRef}
-      key={`${materialId}-${cubes.length}`}
+      key={`${kind}-${materialId}-${cubes.length}`}
       name="cube"
-      args={[undefined, undefined, cubes.length]}
+      args={[geometry, undefined, cubes.length]}
       castShadow
       receiveShadow
       frustumCulled={false}
-      userData={{ cubes, materialId }}
+      userData={{ cubes, materialId, kind }}
     >
-      <boxGeometry />
       <meshStandardMaterial
         roughness={mat.roughness}
         metalness={mat.metalness}
@@ -74,24 +83,30 @@ const MaterialInstancedGroup = ({
 
 export const CubesRenderer = ({ data }: { data: CubeRenderItem[] }) => {
   const grouped = useMemo(() => {
-    const map = new Map<MaterialId, CubeRenderItem[]>();
+    const map = new Map<
+      string,
+      { kind: string; materialId: MaterialId; cubes: CubeRenderItem[] }
+    >();
     for (const item of data) {
-      const matId = item.material ?? DEFAULT_MATERIAL_ID;
-      const list = map.get(matId);
-      if (list) {
-        list.push(item);
+      const kind = item.kind ?? DEFAULT_PART_KIND;
+      const materialId = item.material ?? DEFAULT_MATERIAL_ID;
+      const key = `${kind}:${materialId}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.cubes.push(item);
       } else {
-        map.set(matId, [item]);
+        map.set(key, { kind, materialId, cubes: [item] });
       }
     }
-    return Array.from(map.entries());
+    return Array.from(map.values());
   }, [data]);
 
   return (
     <>
-      {grouped.map(([materialId, cubes]) => (
-        <MaterialInstancedGroup
-          key={materialId}
+      {grouped.map(({ kind, materialId, cubes }) => (
+        <PartMaterialInstancedGroup
+          key={`${kind}:${materialId}`}
+          kind={kind}
           materialId={materialId}
           cubes={cubes}
         />

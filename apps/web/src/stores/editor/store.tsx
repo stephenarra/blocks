@@ -15,12 +15,15 @@ import {
   DEFAULT_COLOR,
   DEFAULT_LAYER_ID,
   DEFAULT_MATERIAL_ID,
+  DEFAULT_PART_KIND,
+  DEFAULT_ROTATION,
   DRAW_MODE,
   ERASE_MODE,
   expandSymmetryPositions,
   EXTRUDE_MODE,
   getCubeIdsInBounds,
   readSceneStateFromYDoc,
+  rotateQuarterTurn,
   SELECT_MODE,
   SPHERE_MODE,
   YJS_ROOT_MAP,
@@ -31,6 +34,7 @@ import {
   type Layer,
   type MaterialId,
   type Position,
+  type QuarterTurn,
   type SharedState,
   type SpatialIndex,
   type SymmetryAxes,
@@ -61,6 +65,8 @@ export {
 export interface LocalState {
   color: string;
   material: MaterialId;
+  partKind: string;
+  partRotation: QuarterTurn;
   symmetry: SymmetryAxes;
   position: Position | null;
   activeLayer: string;
@@ -73,6 +79,8 @@ export interface AwarenessProps {
   color: string;
   mode: ToolMode;
   position: Position;
+  partKind?: string;
+  partRotation?: QuarterTurn;
 }
 
 export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
@@ -80,6 +88,8 @@ export const DEFAULT_SHARED_STATE: SharedState = createDefaultSceneState();
 const DEFAULT_LOCAL_STATE: LocalState = {
   color: DEFAULT_COLOR,
   material: DEFAULT_MATERIAL_ID,
+  partKind: DEFAULT_PART_KIND,
+  partRotation: [...DEFAULT_ROTATION],
   symmetry: { x: false, y: false, z: false },
   position: null,
   activeLayer: DEFAULT_LAYER_ID,
@@ -87,7 +97,13 @@ const DEFAULT_LOCAL_STATE: LocalState = {
   mode: DRAW_MODE,
 };
 
-const AWARENESS_PROPS = ["color", "position", "mode"] as const;
+const AWARENESS_PROPS = [
+  "color",
+  "position",
+  "mode",
+  "partKind",
+  "partRotation",
+] as const;
 const LOCAL_ORIGIN = "local";
 const wsServerUrl = env.NEXT_PUBLIC_WS_SERVER || "ws://localhost:4444";
 
@@ -245,6 +261,8 @@ export const createStore = (model: Model) => {
         positions: expanded,
         color: localState.color,
         material: localState.material,
+        kind: localState.partKind,
+        rotation: [...localState.partRotation],
         layer: localState.activeLayer,
       });
     },
@@ -314,6 +332,35 @@ export const createStore = (model: Model) => {
       }
     },
 
+    setPartKind: (kind: string) => {
+      localState.partKind = kind;
+      provider.awareness.setLocalStateField("partKind", kind);
+      if (localState.selected.length) {
+        actions.updateCubes([...localState.selected], { kind });
+      }
+    },
+
+    rotatePart: (axis: "x" | "y" | "z" = "y", delta = 1) => {
+      const next = rotateQuarterTurn(localState.partRotation, axis, delta);
+      localState.partRotation = next;
+      provider.awareness.setLocalStateField("partRotation", [...next]);
+      if (localState.selected.length) {
+        actions.updateCubes([...localState.selected], { rotation: [...next] });
+      }
+    },
+
+    resetPartRotation: () => {
+      localState.partRotation = [...DEFAULT_ROTATION];
+      provider.awareness.setLocalStateField("partRotation", [
+        ...DEFAULT_ROTATION,
+      ]);
+      if (localState.selected.length) {
+        actions.updateCubes([...localState.selected], {
+          rotation: [...DEFAULT_ROTATION],
+        });
+      }
+    },
+
     toggleSymmetry: (axis: keyof SymmetryAxes) => {
       localState.symmetry[axis] = !localState.symmetry[axis];
     },
@@ -349,6 +396,8 @@ export const createStore = (model: Model) => {
           bounds,
           color: localState.color,
           material: localState.material,
+          kind: localState.partKind,
+          rotation: [...localState.partRotation],
           layer: localState.activeLayer,
         });
       } else if (mode === SELECT_MODE) {

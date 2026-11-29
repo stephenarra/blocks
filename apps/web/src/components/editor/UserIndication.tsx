@@ -4,6 +4,7 @@ import {
   DRAW_MODE,
 } from "@/stores/editor/store";
 import { useStore, useUsers } from "@/stores/editor/useStore";
+import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 
 const arr = [DRAW_MODE, COLOR_MODE] as string[];
 const getColor = (data: AwarenessProps) => {
@@ -19,16 +20,28 @@ export default function UserIndication() {
     <>
       {Array.from(users.entries())
         .filter(([, data]) => data.position)
-        .map(([id, data]) => (
-          <mesh key={id} position={data.position}>
-            <meshBasicMaterial
-              color={getColor(data)}
-              opacity={id === clientId ? 0.5 : 0.3}
-              transparent={true}
-            />
-            <boxGeometry />
-          </mesh>
-        ))}
+        .map(([id, data]) => {
+          const isDraw = data.mode === DRAW_MODE;
+          const geometry = getPartGeometry(isDraw ? data.partKind : "cube");
+          const rotation = isDraw
+            ? quarterTurnToRadians(data.partRotation)
+            : ([0, 0, 0] as [number, number, number]);
+
+          return (
+            <mesh
+              key={id}
+              position={data.position}
+              rotation={rotation}
+              geometry={geometry}
+            >
+              <meshBasicMaterial
+                color={getColor(data)}
+                opacity={id === clientId ? 0.5 : 0.3}
+                transparent={true}
+              />
+            </mesh>
+          );
+        })}
     </>
   );
 }

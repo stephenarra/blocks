@@ -11,6 +11,7 @@ import {
   MobileColorPicker,
 } from "@/components/layout/ColorPicker";
 import { MaterialPicker } from "@/components/layout/MaterialPicker";
+import { PartPicker } from "@/components/layout/PartPicker";
 import Layers from "@/components/layout/Layers";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
@@ -105,6 +106,7 @@ const Editor = () => {
           <div className="hidden w-[295px] shrink-0 overflow-auto border-r border-gray-200 lg:block">
             <div className="flex flex-col gap-2 p-2">
               <ColorPicker />
+              <PartPicker />
               <MaterialPicker />
               <Layers />
             </div>
@@ -115,6 +117,8 @@ const Editor = () => {
             {mobileMenuOpen && (
               <div className="absolute top-0 bottom-0 left-0 z-20 w-80 overflow-y-auto bg-white shadow lg:hidden">
                 <div className="mt-6 flex flex-col gap-4">
+                  <PartPicker />
+                  <MaterialPicker />
                   <Layers />
                 </div>
               </div>

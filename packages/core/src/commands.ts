@@ -4,6 +4,7 @@ import {
   getPositionsFromBounds,
   getSpherePositions,
 } from "./math";
+import { DEFAULT_PART_KIND, normalizeRotation } from "./parts";
 import {
   Command,
   createDefaultSceneState,
@@ -80,6 +81,13 @@ export const applyCommand = (
       }
 
       const index = options.spatialIndex ?? buildSpatialIndex(state.cubes);
+      const kind =
+        command.kind && command.kind !== DEFAULT_PART_KIND
+          ? command.kind
+          : undefined;
+      const rotation = normalizeRotation(command.rotation);
+      const hasProps =
+        command.props && Object.keys(command.props).length > 0;
 
       for (const pos of command.positions) {
         if (hasCubeAtLayer(index, state.cubes, pos, command.layer)) {
@@ -91,6 +99,9 @@ export const applyCommand = (
           color: command.color,
           layer: command.layer,
           ...(command.material ? { material: command.material } : {}),
+          ...(kind ? { kind } : {}),
+          ...(rotation ? { rotation: [...rotation] } : {}),
+          ...(hasProps ? { props: { ...command.props } } : {}),
         };
         const key = coordKey(pos);
         const bucket = index.get(key);
@@ -120,7 +131,19 @@ export const applyCommand = (
       for (const id of command.ids) {
         const existing = state.cubes[id];
         if (!existing) continue;
-        state.cubes[id] = { ...existing, ...command.patch };
+        const next = { ...existing, ...command.patch };
+        if (next.kind === DEFAULT_PART_KIND) {
+          delete next.kind;
+        }
+        if ("rotation" in command.patch) {
+          const normalized = normalizeRotation(command.patch.rotation);
+          if (normalized) {
+            next.rotation = normalized;
+          } else {
+            delete next.rotation;
+          }
+        }
+        state.cubes[id] = next;
         result.updatedCubeIds.push(id);
         result.changed = true;
       }
@@ -137,6 +160,9 @@ export const applyCommand = (
           color: command.color,
           layer: command.layer,
           material: command.material,
+          kind: command.kind,
+          rotation: command.rotation,
+          props: command.props,
         },
         options
       );
@@ -154,6 +180,9 @@ export const applyCommand = (
           color: command.color,
           layer: command.layer,
           material: command.material,
+          kind: command.kind,
+          rotation: command.rotation,
+          props: command.props,
         },
         options
       );

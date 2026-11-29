@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MaterialIdSchema } from "./materials";
+import { QuarterTurnSchema } from "./parts";
 
 export const DEFAULT_GRID_SIZE = 21;
 export const BLOCK_SIZE = 1;
@@ -55,9 +56,14 @@ export const CubeSchema = z.object({
   color: z.string(),
   layer: z.string(),
   material: MaterialIdSchema.optional(),
+  kind: z.string().optional(),
+  rotation: QuarterTurnSchema.optional(),
+  props: z.record(z.string(), z.unknown()).optional(),
 });
+export const PartSchema = CubeSchema;
 export type Cube = z.infer<typeof CubeSchema>;
 export type Block = Cube;
+export type Part = Cube;
 
 export const SceneStateSchema = z.object({
   cubes: z.record(z.string(), CubeSchema),
@@ -82,6 +88,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
     color: z.string(),
     layer: z.string(),
     material: MaterialIdSchema.optional(),
+    kind: z.string().optional(),
+    rotation: QuarterTurnSchema.optional(),
+    props: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
     type: z.literal("remove_cubes"),
@@ -98,6 +107,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
     color: z.string(),
     layer: z.string(),
     material: MaterialIdSchema.optional(),
+    kind: z.string().optional(),
+    rotation: QuarterTurnSchema.optional(),
+    props: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
     type: z.literal("fill_sphere"),
@@ -107,6 +119,9 @@ export const CommandSchema = z.discriminatedUnion("type", [
     color: z.string(),
     layer: z.string(),
     material: MaterialIdSchema.optional(),
+    kind: z.string().optional(),
+    rotation: QuarterTurnSchema.optional(),
+    props: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({
     type: z.literal("erase_box"),

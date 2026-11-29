@@ -27,6 +27,17 @@ const createYCube = (cube: Cube): Y.Map<unknown> => {
   if (cube.material) {
     cubeMap.set("material", cube.material);
   }
+  if (cube.kind && cube.kind !== "cube") {
+    cubeMap.set("kind", cube.kind);
+  }
+  if (cube.rotation) {
+    const rotArray = new Y.Array<number>();
+    rotArray.insert(0, [...cube.rotation]);
+    cubeMap.set("rotation", rotArray);
+  }
+  if (cube.props && Object.keys(cube.props).length > 0) {
+    cubeMap.set("props", { ...cube.props });
+  }
   return cubeMap;
 };
 
@@ -222,6 +233,36 @@ export const applyCommandToYDoc = (
           existing.set("material", cube.material);
         } else {
           existing.delete("material");
+        }
+        if (cube.kind && cube.kind !== "cube") {
+          existing.set("kind", cube.kind);
+        } else {
+          existing.delete("kind");
+        }
+        if (cube.rotation) {
+          const rot = existing.get("rotation");
+          if (rot instanceof Y.Array) {
+            const currentRot = rot.toArray() as number[];
+            if (
+              currentRot[0] !== cube.rotation[0] ||
+              currentRot[1] !== cube.rotation[1] ||
+              currentRot[2] !== cube.rotation[2]
+            ) {
+              rot.delete(0, rot.length);
+              rot.insert(0, [...cube.rotation]);
+            }
+          } else {
+            const rotArray = new Y.Array<number>();
+            rotArray.insert(0, [...cube.rotation]);
+            existing.set("rotation", rotArray);
+          }
+        } else {
+          existing.delete("rotation");
+        }
+        if (cube.props && Object.keys(cube.props).length > 0) {
+          existing.set("props", { ...cube.props });
+        } else {
+          existing.delete("props");
         }
         const pos = existing.get("position");
         if (pos instanceof Y.Array) {

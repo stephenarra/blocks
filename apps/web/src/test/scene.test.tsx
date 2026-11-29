@@ -60,6 +60,33 @@ describe("Cubes", () => {
     expect(totalInstances).toEqual(3);
   });
 
+  it("groups shaped parts by (kind, material) and applies 90-degree rotations", async () => {
+    const state = await renderReactThreeWithProvider(<Cubes />);
+    await act(async () => {
+      state.store.actions.addCubes([[0, 0, 0]]);
+      state.store.actions.setPartKind("wedge");
+      state.store.actions.rotatePart("y", 1);
+      state.store.actions.addCubes([
+        [1, 0, 0],
+        [2, 0, 0],
+      ]);
+      state.store.actions.setPartKind("arch");
+      state.store.actions.addCubes([[3, 0, 0]]);
+    });
+
+    const instancedMeshes = state.renderer.scene.findAll(
+      (node) => node.instance.name === "cube"
+    );
+    // 3 groups: cube:matte (1), wedge:matte (2), arch:matte (1)
+    expect(instancedMeshes.length).toEqual(3);
+
+    const wedgeParts = Object.values(state.store.sharedState.cubes).filter(
+      (c) => c.kind === "wedge"
+    );
+    expect(wedgeParts.length).toEqual(2);
+    expect(wedgeParts[0]?.rotation).toEqual([0, 1, 0]);
+  });
+
   it("supports undo and redo via direct Yjs transactions", () => {
     const { store } = renderWithProviders(<Scene />);
     store.actions.addCubes([[0, 0, 0]]);

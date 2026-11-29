@@ -4,6 +4,7 @@ import { type ThreeEvent, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { Edges } from "@react-three/drei";
 import {
+  DEFAULT_PART_KIND,
   getAdjacentPosition,
   getBoundingBoxFromPoints,
   getFaceDirection,
@@ -13,6 +14,7 @@ import {
 import { snap } from "@/lib/utils";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
 import type { CubeRenderItem } from "./Cubes";
+import { quarterTurnToRadians } from "./parts/geometries";
 import { getTool } from "./tools/registry";
 import type { ToolHit } from "./tools/types";
 
@@ -24,6 +26,31 @@ interface DragInfo {
   end?: Position;
   box?: THREE.Box3;
 }
+
+const tempNormal = new THREE.Vector3();
+const tempEuler = new THREE.Euler();
+
+const getDominantDirection = (
+  normal: THREE.Vector3,
+  rotation?: readonly [number, number, number]
+): Position => {
+  tempNormal.copy(normal);
+  if (rotation) {
+    const [rx, ry, rz] = quarterTurnToRadians(rotation);
+    tempEuler.set(rx, ry, rz, "XYZ");
+    tempNormal.applyEuler(tempEuler);
+  }
+  const ax = Math.abs(tempNormal.x);
+  const ay = Math.abs(tempNormal.y);
+  const az = Math.abs(tempNormal.z);
+  if (ax >= ay && ax >= az) {
+    return [tempNormal.x >= 0 ? 1 : -1, 0, 0];
+  }
+  if (ay >= ax && ay >= az) {
+    return [0, tempNormal.y >= 0 ? 1 : -1, 0];
+  }
+  return [0, 0, tempNormal.z >= 0 ? 1 : -1];
+};
 
 const resolveHit = (evt: R3FEvent, hoverOut: boolean): ToolHit | null => {
   if (evt.object.name === "ground") {
@@ -53,9 +80,26 @@ const resolveHit = (evt: R3FEvent, hoverOut: boolean): ToolHit | null => {
         ]
       : [evt.object.position.x, evt.object.position.y, evt.object.position.z];
 
-    const faceDirection = getFaceDirection(evt.faceIndex);
-    const targetPos = hoverOut
-      ? getAdjacentPosition(cubePosition, evt.faceIndex)
+    const isPlainUnrotatedCube =
+      (!instancedCube?.kind || instancedCube.kind === DEFAULT_PART_KIND) &&
+      !instancedCube?.rotation;
+
+    const faceDirection = isPlainUnrotatedCube
+      ? getFaceDirection(evt.faceIndex)
+      : evt.face?.normal
+        ? getDominantDirection(evt.face.normal, instancedCube?.rotation)
+        : getFaceDirection(evt.faceIndex);
+
+    const targetPos: Position | null = hoverOut
+      ? isPlainUnrotatedCube
+        ? getAdjacentPosition(cubePosition, evt.faceIndex)
+        : faceDirection
+          ? [
+              cubePosition[0] + faceDirection[0],
+              cubePosition[1] + faceDirection[1],
+              cubePosition[2] + faceDirection[2],
+            ]
+          : null
       : cubePosition;
 
     if (!targetPos) return null;
