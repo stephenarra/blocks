@@ -6,6 +6,13 @@ import {
   type CommandResult,
 } from "./commands";
 import {
+  buildSpatialIndex,
+  indexAddPart,
+  indexMovePart,
+  indexRemovePart,
+  type SpatialIndex,
+} from "./spatial";
+import {
   type Assembly,
   type Command,
   createDefaultPart,
@@ -172,27 +179,226 @@ export const decodeYDoc = (base64: string): Y.Doc => {
   return ydoc;
 };
 
+const readPartFromRaw = (raw: unknown): Part | null => {
+  const part = (
+    raw instanceof Y.Map ? raw.toJSON() : raw
+  ) as Partial<Part> | undefined;
+  if (!part || !Array.isArray(part.position) || !part.color || !part.layer) {
+    return null;
+  }
+  return createDefaultPart({
+    position: part.position,
+    color: part.color,
+    layer: part.layer,
+    kind: part.kind,
+    material: part.material,
+    rotation: part.rotation,
+    scale: part.scale,
+    props: part.props,
+  });
+};
+
+const normalizeBounds = (
+  rawBounds: unknown,
+  fallback: SceneState["bounds"]
+): SceneState["bounds"] => {
+  if (rawBounds === null) return null;
+  const candidate = rawBounds as Partial<{
+    min: number[];
+    max: number[];
+  }> | null;
+  if (
+    candidate &&
+    Array.isArray(candidate.min) &&
+    Array.isArray(candidate.max) &&
+    candidate.min.length === 3 &&
+    candidate.max.length === 3
+  ) {
+    return {
+      min: [candidate.min[0]!, candidate.min[1]!, candidate.min[2]!],
+      max: [candidate.max[0]!, candidate.max[1]!, candidate.max[2]!],
+    };
+  }
+  return fallback;
+};
+
 const normalizePartsRecord = (
   rawParts: Record<string, Partial<Part>> | undefined
 ): Record<string, Part> => {
   if (!rawParts) return {};
   const result: Record<string, Part> = {};
-  for (const [id, part] of Object.entries(rawParts)) {
-    if (!part || !Array.isArray(part.position) || !part.color || !part.layer) {
-      continue;
+  for (const [id, rawPart] of Object.entries(rawParts)) {
+    const normalized = readPartFromRaw(rawPart);
+    if (normalized) {
+      result[id] = normalized;
     }
-    result[id] = createDefaultPart({
-      position: part.position,
-      color: part.color,
-      layer: part.layer,
-      kind: part.kind,
-      material: part.material,
-      rotation: part.rotation,
-      scale: part.scale,
-      props: part.props,
-    });
   }
   return result;
+};
+
+export interface YjsDeltaResult {
+  fullSync: boolean;
+  dirtyPartIds: string[];
+  layersChanged: boolean;
+  assembliesChanged: boolean;
+  boundsChanged: boolean;
+}
+
+/**
+ * Applies Y.Map deep observation events incrementally to an existing SceneState
+ * and SpatialIndex in O(Δ) time, avoiding full-document `toJSON()` rebuilds on
+ * every part placement, paint, or erase.
+ */
+export const applyYjsEventsToSceneState = (
+  ydoc: Y.Doc,
+  events: ReadonlyArray<Y.YEvent<Y.AbstractType<unknown>>>,
+  targetState: SceneState,
+  spatialIndex: SpatialIndex
+): YjsDeltaResult => {
+  const root = ydoc.getMap<unknown>(YJS_ROOT_MAP);
+  const partsMap = root.get("parts") as Y.Map<unknown> | undefined;
+
+  let needsFullSync = false;
+  let layersChanged = false;
+  let assembliesChanged = false;
+  let boundsChanged = false;
+  const dirtyPartIds = new Set<string>();
+
+  for (const event of events) {
+    const path = event.path;
+
+    if (path.length === 0) {
+      // Root map mutation
+      const changedKeys = event.changes?.keys;
+      if (!changedKeys) {
+        needsFullSync = true;
+        break;
+      }
+      for (const key of changedKeys.keys()) {
+        if (key === "bounds") {
+          boundsChanged = true;
+        } else if (key === "version") {
+          targetState.version = SCENE_SCHEMA_VERSION;
+        } else {
+          // Replacing parts, layers, layerOrder, or assemblies wholesale -> full sync
+          needsFullSync = true;
+          break;
+        }
+      }
+      if (needsFullSync) break;
+      continue;
+    }
+
+    const section = path[0];
+    if (section === "parts") {
+      if (path.length === 1 && event.changes?.keys) {
+        for (const [partId, change] of event.changes.keys.entries()) {
+          dirtyPartIds.add(partId);
+          const prev = targetState.parts[partId];
+          if (change.action === "delete") {
+            if (prev) {
+              indexRemovePart(spatialIndex, partId, prev.position);
+              delete targetState.parts[partId];
+            }
+          } else {
+            const nextPart = readPartFromRaw(partsMap?.get(partId));
+            if (nextPart) {
+              if (prev) {
+                indexMovePart(spatialIndex, partId, prev.position, nextPart.position);
+              } else {
+                indexAddPart(spatialIndex, partId, nextPart.position);
+              }
+              targetState.parts[partId] = nextPart;
+            } else if (prev) {
+              indexRemovePart(spatialIndex, partId, prev.position);
+              delete targetState.parts[partId];
+            }
+          }
+        }
+      } else if (path.length >= 2) {
+        const partId = String(path[1]);
+        dirtyPartIds.add(partId);
+        const prev = targetState.parts[partId];
+        const nextPart = readPartFromRaw(partsMap?.get(partId));
+        if (nextPart) {
+          if (prev) {
+            indexMovePart(spatialIndex, partId, prev.position, nextPart.position);
+          } else {
+            indexAddPart(spatialIndex, partId, nextPart.position);
+          }
+          targetState.parts[partId] = nextPart;
+        } else if (prev) {
+          indexRemovePart(spatialIndex, partId, prev.position);
+          delete targetState.parts[partId];
+        }
+      }
+    } else if (section === "layers" || section === "layerOrder") {
+      layersChanged = true;
+    } else if (section === "assemblies") {
+      assembliesChanged = true;
+    } else if (section === "bounds") {
+      boundsChanged = true;
+    }
+  }
+
+  if (needsFullSync) {
+    const next = readSceneStateFromYDoc(ydoc);
+    targetState.version = next.version;
+    targetState.bounds = next.bounds;
+    targetState.parts = next.parts;
+    targetState.assemblies = next.assemblies;
+    targetState.layers = next.layers;
+    targetState.layerOrder = next.layerOrder;
+    spatialIndex.clear();
+    for (const [k, ids] of buildSpatialIndex(next.parts).entries()) {
+      spatialIndex.set(k, ids);
+    }
+    return {
+      fullSync: true,
+      dirtyPartIds: Object.keys(next.parts),
+      layersChanged: true,
+      assembliesChanged: true,
+      boundsChanged: true,
+    };
+  }
+
+  if (boundsChanged) {
+    const defaults = createDefaultSceneState();
+    targetState.bounds = normalizeBounds(root.get("bounds"), defaults.bounds);
+  }
+
+  if (layersChanged) {
+    const defaults = createDefaultSceneState();
+    const layersMap = root.get("layers") as Y.Map<unknown> | undefined;
+    const rawLayers = (
+      layersMap instanceof Y.Map ? layersMap.toJSON() : undefined
+    ) as Record<string, Layer> | undefined;
+    const layers =
+      rawLayers && Object.keys(rawLayers).length > 0
+        ? rawLayers
+        : defaults.layers;
+    const layerOrderArr = root.get("layerOrder") as Y.Array<string> | undefined;
+    const rawOrder =
+      layerOrderArr instanceof Y.Array ? layerOrderArr.toArray() : undefined;
+    targetState.layers = layers;
+    targetState.layerOrder =
+      rawOrder && rawOrder.length > 0 ? rawOrder : Object.keys(layers);
+  }
+
+  if (assembliesChanged) {
+    const assembliesMap = root.get("assemblies") as Y.Map<unknown> | undefined;
+    targetState.assemblies = (
+      assembliesMap instanceof Y.Map ? assembliesMap.toJSON() : {}
+    ) as Record<string, Assembly>;
+  }
+
+  return {
+    fullSync: false,
+    dirtyPartIds: Array.from(dirtyPartIds),
+    layersChanged,
+    assembliesChanged,
+    boundsChanged,
+  };
 };
 
 /**

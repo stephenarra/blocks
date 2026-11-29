@@ -3,13 +3,16 @@ import * as Y from "yjs";
 import {
   applyCommand,
   applyCommandToYDoc,
+  applyYjsEventsToSceneState,
   buildSpatialIndex,
+  chunkCoordsForPosition,
   CommandSchema,
   coordKey,
   createDefaultPart,
   createDefaultSceneState,
   createEmptyEncodedDocument,
   createEmptyYDoc,
+  cullOccludedParts,
   decodeSceneState,
   DEFAULT_LAYER_ID,
   encodeSceneState,
@@ -20,6 +23,7 @@ import {
   getNextLayerId,
   getOrderedLayers,
   getPartDefinition,
+  getPartIdsAt,
   getPartIdsInBounds,
   getPositionsFromBounds,
   getSpherePositions,
@@ -31,6 +35,7 @@ import {
   listStampDefinitions,
   normalizeRotation,
   parseCoordKey,
+  partitionPartsIntoChunks,
   readSceneStateFromYDoc,
   registerPart,
   rotateQuarterTurn,
@@ -521,6 +526,112 @@ describe("@blocks/core Yjs codec", () => {
     const partId = res.createdPartIds[0]!;
     const decoded = decodeSceneState(encodeSceneState(readSceneStateFromYDoc(ydoc)));
     expect(decoded.parts[partId]?.scale).toEqual([0.5, 0.5, 0.5]);
+    ydoc.destroy();
+  });
+
+  it("culls fully enclosed interior opaque cubes and partitions into 16x16x16 spatial chunks", () => {
+    const solid3x3: Array<ReturnType<typeof createDefaultPart> & { id: string }> = [];
+    for (let x = 0; x < 3; x++) {
+      for (let y = 0; y < 3; y++) {
+        for (let z = 0; z < 3; z++) {
+          solid3x3.push({
+            id: `c_${x}_${y}_${z}`,
+            ...createDefaultPart({
+              position: [x, y, z],
+              color: "#3b82f6",
+              layer: DEFAULT_LAYER_ID,
+            }),
+          });
+        }
+      }
+    }
+
+    // Center cube (1,1,1) is surrounded on all 6 sides -> culled (27 -> 26)
+    const culled = cullOccludedParts(solid3x3);
+    expect(culled).toHaveLength(26);
+    expect(culled.some((p) => p.id === "c_1_1_1")).toBe(false);
+
+    // Turning one face neighbor into glass exposes the center cube -> all 27 visible
+    const withGlass = solid3x3.map((p) =>
+      p.id === "c_1_2_1" ? { ...p, material: "glass" as const } : p
+    );
+    expect(cullOccludedParts(withGlass)).toHaveLength(27);
+
+    // 16×16×16 spatial chunk partitioning across negative & positive boundaries
+    const spreadParts = [
+      {
+        id: "neg",
+        ...createDefaultPart({ position: [-1, 0, 0], color: "#fff", layer: DEFAULT_LAYER_ID }),
+      },
+      {
+        id: "zero",
+        ...createDefaultPart({ position: [0, 0, 0], color: "#fff", layer: DEFAULT_LAYER_ID }),
+      },
+      {
+        id: "pos",
+        ...createDefaultPart({ position: [16, 0, 0], color: "#fff", layer: DEFAULT_LAYER_ID }),
+      },
+    ];
+    expect(chunkCoordsForPosition([-1, 0, 0])).toEqual([-1, 0, 0]);
+    expect(chunkCoordsForPosition([16, 0, 0])).toEqual([1, 0, 0]);
+    const chunks = partitionPartsIntoChunks(spreadParts);
+    expect(chunks.map((c) => c.key).sort()).toEqual(["-1,0,0", "0,0,0", "1,0,0"]);
+  });
+
+  it("applies Yjs events incrementally in O(delta) without full document rebuilds", () => {
+    const ydoc = createEmptyYDoc();
+    const state = readSceneStateFromYDoc(ydoc);
+    const spatialIndex = buildSpatialIndex(state.parts);
+    const root = ydoc.getMap(YJS_ROOT_MAP);
+    const deltaLog: Array<{ fullSync: boolean; dirtyCount: number }> = [];
+
+    root.observeDeep((events) => {
+      const res = applyYjsEventsToSceneState(ydoc, events, state, spatialIndex);
+      deltaLog.push({ fullSync: res.fullSync, dirtyCount: res.dirtyPartIds.length });
+    });
+
+    const addRes = applyCommandToYDoc(ydoc, {
+      type: "add_parts",
+      positions: [
+        [0, 0, 0],
+        [2, 0, 0],
+      ],
+      color: "#ef4444",
+      layer: DEFAULT_LAYER_ID,
+    });
+    const [id1, id2] = addRes.createdPartIds;
+    expect(deltaLog.at(-1)).toEqual({ fullSync: false, dirtyCount: 2 });
+    expect(Object.keys(state.parts)).toHaveLength(2);
+    expect(getPartIdsAt(spatialIndex, [0, 0, 0])).toEqual([id1]);
+
+    // Update single part color incrementally
+    applyCommandToYDoc(ydoc, {
+      type: "update_parts",
+      ids: [id1!],
+      patch: { color: "#10b981" },
+    });
+    expect(deltaLog.at(-1)?.fullSync).toBe(false);
+    expect(state.parts[id1!]?.color).toBe("#10b981");
+
+    // Delete single part incrementally
+    applyCommandToYDoc(ydoc, {
+      type: "remove_parts",
+      ids: [id2!],
+    });
+    expect(deltaLog.at(-1)?.fullSync).toBe(false);
+    expect(state.parts[id2!]).toBeUndefined();
+    expect(getPartIdsAt(spatialIndex, [2, 0, 0])).toEqual([]);
+
+    // Bounds update incrementally
+    applyCommandToYDoc(ydoc, {
+      type: "set_world_bounds",
+      bounds: null,
+    });
+    expect(deltaLog.at(-1)?.fullSync).toBe(false);
+    expect(state.bounds).toBeNull();
+
+    // State matches fresh full snapshot
+    expect(state).toEqual(readSceneStateFromYDoc(ydoc));
     ydoc.destroy();
   });
 });

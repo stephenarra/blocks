@@ -2,9 +2,11 @@ import { proxy } from "valtio";
 import { cloneDeep, xor, pick } from "lodash";
 import { type Model } from "database";
 import type * as THREE from "three";
+import type * as Y from "yjs";
 
 import {
   applyCommandToYDoc,
+  applyYjsEventsToSceneState,
   BUCKET_MODE,
   buildSpatialIndex,
   COLOR_MODE,
@@ -158,8 +160,15 @@ export const createStore = (model: Model) => {
 
   let sync: ReturnType<typeof createRoomSync>;
 
-  const syncFromYDoc = () => {
+  const syncFromYDoc = (
+    events?: ReadonlyArray<Y.YEvent<Y.AbstractType<unknown>>>
+  ) => {
     if (!sync) return;
+    if (events && events.length > 0) {
+      applyYjsEventsToSceneState(sync.ydoc, events, sharedState, spatialIndex);
+      pruneSelected();
+      return;
+    }
     const next = readSceneStateFromYDoc(sync.ydoc);
     sharedState.version = next.version;
     sharedState.bounds = next.bounds;

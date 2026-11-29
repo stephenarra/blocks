@@ -39,7 +39,9 @@ export interface RoomSync {
  */
 export const createRoomSync = (
   model: Model,
-  onSyncFromYDoc: () => void
+  onSyncFromYDoc: (
+    events?: ReadonlyArray<Y.YEvent<Y.AbstractType<unknown>>>
+  ) => void
 ): RoomSync => {
   const ydoc = getBaseDocument(model.data);
   // Disable BroadcastChannel so every tab syncs exclusively through the authoritative
@@ -56,7 +58,12 @@ export const createRoomSync = (
   });
   const capture = () => undoManager.stopCapturing();
 
-  ymap.observeDeep(onSyncFromYDoc);
+  const handleDeepObserve = (
+    events: Y.YEvent<Y.AbstractType<unknown>>[]
+  ) => {
+    onSyncFromYDoc(events);
+  };
+  ymap.observeDeep(handleDeepObserve);
 
   const handleProviderSync = (isSynced: boolean) => {
     if (isSynced) {
@@ -122,7 +129,7 @@ export const createRoomSync = (
       if (typeof provider.off === "function") {
         provider.off("sync", handleProviderSync);
       }
-      ymap.unobserveDeep(onSyncFromYDoc);
+      ymap.unobserveDeep(handleDeepObserve);
       provider.destroy();
       undoManager.destroy();
       ydoc.destroy();
