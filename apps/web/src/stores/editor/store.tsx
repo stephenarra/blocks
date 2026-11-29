@@ -345,6 +345,91 @@ export const createStore = (model: Model) => {
       localState.selected = [];
     },
 
+    /**
+     * Cycle or step non-uniform scale along a single axis (X/Y/Z) for all selected parts,
+     * enabling fast wings, axles, beams, and stretched panels without placing dozens of cubes.
+     */
+    stretchSelected: (axis: "x" | "y" | "z", nextFactor?: number) => {
+      if (!localState.selected.length) return;
+      const axisIndex = axis === "x" ? 0 : axis === "y" ? 1 : 2;
+      const SCALE_CYCLE = [0.5, 1, 2, 3, 4] as const;
+
+      for (const id of localState.selected) {
+        const part = sharedState.parts[id];
+        if (!part) continue;
+        const cur: Scale3 = part.scale
+          ? [part.scale[0], part.scale[1], part.scale[2]]
+          : [1, 1, 1];
+        const nextVal =
+          nextFactor ??
+          SCALE_CYCLE[
+            (SCALE_CYCLE.findIndex((s) => s >= cur[axisIndex]) + 1) %
+              SCALE_CYCLE.length
+          ] ??
+          1;
+        cur[axisIndex] = nextVal;
+        const isUnit = cur[0] === 1 && cur[1] === 1 && cur[2] === 1;
+        actions.updateCubes(
+          [id],
+          { scale: isUnit ? undefined : cur },
+          { captureUndo: false }
+        );
+      }
+      actions.endStroke();
+    },
+
+    /**
+     * Duplicate all selected parts one unit upward (offset [0, 1, 0]) and select the new copies.
+     */
+    duplicateSelected: () => {
+      if (!localState.selected.length) return;
+      const createdIds: string[] = [];
+      for (const id of localState.selected) {
+        const part = sharedState.parts[id];
+        if (!part) continue;
+        const nextPos: Position = [
+          part.position[0],
+          part.position[1] + 1,
+          part.position[2],
+        ];
+        const res = actions.dispatch(
+          {
+            type: "add_parts",
+            positions: [nextPos],
+            color: part.color,
+            material: part.material,
+            kind: part.kind,
+            rotation: [...part.rotation],
+            scale: part.scale
+              ? [part.scale[0], part.scale[1], part.scale[2]]
+              : undefined,
+            layer: part.layer,
+          },
+          { captureUndo: false }
+        );
+        createdIds.push(...res.createdPartIds);
+      }
+      if (createdIds.length > 0) {
+        actions.endStroke();
+        localState.selected = createdIds;
+      }
+    },
+
+    /**
+     * Pick color, material, and part shape from the first selected part (eyedropper).
+     */
+    pickFromSelected: () => {
+      const firstId = localState.selected[0];
+      if (!firstId) return;
+      const part = sharedState.parts[firstId];
+      if (!part) return;
+      localState.color = part.color;
+      localState.material = part.material;
+      localState.partKind = part.kind;
+      sync.provider.awareness.setLocalStateField("color", part.color);
+      sync.provider.awareness.setLocalStateField("partKind", part.kind);
+    },
+
     setColor: (color: string) => {
       localState.color = color;
       sync.provider.awareness.setLocalStateField("color", color);

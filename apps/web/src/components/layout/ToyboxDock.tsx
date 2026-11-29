@@ -33,13 +33,16 @@ import {
 import { ToyboxPalettePicker } from "./ColorPicker";
 
 const SHAPE_PARTS = listPartDefinitions("shape");
-const STAMPS = listStampDefinitions();
+const STAMPS = listStampDefinitions().filter((s) => s.category !== "chassis");
+const CHASSIS = listStampDefinitions("chassis");
 
 export const ToyboxDock = () => {
   const {
     setMode,
     setPartKind,
     setStampId,
+    placeStamp,
+    focusCamera,
     setDetailScale,
     rotatePart,
     undo,
@@ -151,30 +154,53 @@ export const ToyboxDock = () => {
             </span>
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" className="w-64 p-3">
-          <div className="mb-2 text-xs font-semibold text-gray-700">
-            Kitbash Stamps
+        <PopoverContent side="top" className="w-64 space-y-3 p-3">
+          <div>
+            <div className="mb-1.5 text-xs font-semibold text-indigo-700">
+              Starter Chassis (Tap to Spawn)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {CHASSIS.map((chassis) => (
+                <button
+                  key={chassis.id}
+                  type="button"
+                  onClick={() => {
+                    placeStamp([0, 0, 0], chassis.id);
+                    focusCamera([0, 1, 0]);
+                    setStampsOpen(false);
+                  }}
+                  className="rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-2 text-xs font-semibold text-indigo-800 transition-colors hover:bg-indigo-100 active:scale-95"
+                >
+                  {chassis.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {STAMPS.map((stamp) => (
-              <button
-                key={stamp.id}
-                type="button"
-                onClick={() => {
-                  setStampId(stamp.id);
-                  setMode(STAMP_MODE);
-                  setStampsOpen(false);
-                }}
-                className={cn(
-                  "rounded-lg border px-2 py-2 text-xs font-semibold transition-colors active:scale-95",
-                  mode === STAMP_MODE && activeStampId === stamp.id
-                    ? "border-purple-500 bg-purple-500 text-white"
-                    : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
-                )}
-              >
-                {stamp.label}
-              </button>
-            ))}
+          <div>
+            <div className="mb-1.5 text-xs font-semibold text-gray-700">
+              Kitbash Stamps
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {STAMPS.map((stamp) => (
+                <button
+                  key={stamp.id}
+                  type="button"
+                  onClick={() => {
+                    setStampId(stamp.id);
+                    setMode(STAMP_MODE);
+                    setStampsOpen(false);
+                  }}
+                  className={cn(
+                    "rounded-lg border px-2 py-2 text-xs font-semibold transition-colors active:scale-95",
+                    mode === STAMP_MODE && activeStampId === stamp.id
+                      ? "border-purple-500 bg-purple-500 text-white"
+                      : "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100"
+                  )}
+                >
+                  {stamp.label}
+                </button>
+              ))}
+            </div>
           </div>
         </PopoverContent>
       </Popover>

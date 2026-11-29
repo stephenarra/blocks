@@ -14,10 +14,17 @@ export const StampPartSchema = z.object({
 });
 export type StampPart = z.infer<typeof StampPartSchema>;
 
+export type StampCategory =
+  | "nature"
+  | "vehicle"
+  | "character"
+  | "structure"
+  | "chassis";
+
 export interface StampDefinition {
   id: string;
   label: string;
-  category: "nature" | "vehicle" | "character" | "structure";
+  category: StampCategory;
   parts: readonly StampPart[];
 }
 
@@ -125,6 +132,114 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
       { offset: [0, 1, -1], color: "#EC4899", kind: "plate" },
     ],
   },
+  // Starter Chassis Templates — fast starting silhouettes for Toybox & Party Rush
+  {
+    id: "chassis_car",
+    label: "Car Chassis",
+    category: "chassis",
+    parts: [
+      // 4 wide wheels
+      { offset: [-2, 0, -2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
+      { offset: [2, 0, -2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
+      { offset: [-2, 0, 2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
+      { offset: [2, 0, 2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
+      // Floor pan & axles
+      { offset: [-2, 0, -1], color: "#475569", kind: "plate", material: "metallic" },
+      { offset: [-2, 0, 0], color: "#475569", kind: "plate", material: "metallic" },
+      { offset: [-2, 0, 1], color: "#475569", kind: "plate", material: "metallic" },
+      { offset: [-1, 0, -1], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [-1, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [-1, 0, 1], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [0, 0, -1], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [0, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [0, 0, 1], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [1, 0, -1], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [1, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [1, 0, 1], useActiveColor: true, kind: "plate", material: "glossy" },
+      { offset: [2, 0, -1], color: "#475569", kind: "plate", material: "metallic" },
+      { offset: [2, 0, 0], color: "#475569", kind: "plate", material: "metallic" },
+      { offset: [2, 0, 1], color: "#475569", kind: "plate", material: "metallic" },
+      // Sloped nose & rear deck
+      { offset: [3, 0, -1], useActiveColor: true, kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
+      { offset: [3, 0, 0], useActiveColor: true, kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
+      { offset: [3, 0, 1], useActiveColor: true, kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
+      // Windshield
+      { offset: [1, 1, -1], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
+      { offset: [1, 1, 0], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
+      { offset: [1, 1, 1], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
+    ],
+  },
+  {
+    id: "chassis_rocket",
+    label: "Rocket Base",
+    category: "chassis",
+    parts: [
+      // Glowing engine nozzle
+      { offset: [0, 0, 0], color: "#F97316", kind: "cylinder", material: "emissive" },
+      // 4 stabilizer fins
+      { offset: [2, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
+      { offset: [-2, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 2, 0], material: "glossy" },
+      { offset: [0, 0, 2], color: "#EF4444", kind: "wedge", rotation: [0, 3, 0], material: "glossy" },
+      { offset: [0, 0, -2], color: "#EF4444", kind: "wedge", rotation: [0, 1, 0], material: "glossy" },
+      { offset: [1, 0, 0], color: "#CBD5E1", kind: "cube", material: "metallic" },
+      { offset: [-1, 0, 0], color: "#CBD5E1", kind: "cube", material: "metallic" },
+      { offset: [0, 0, 1], color: "#CBD5E1", kind: "cube", material: "metallic" },
+      { offset: [0, 0, -1], color: "#CBD5E1", kind: "cube", material: "metallic" },
+      // Fuselage core
+      { offset: [0, 1, 0], useActiveColor: true, kind: "cylinder", material: "glossy" },
+      { offset: [0, 2, 0], useActiveColor: true, kind: "cylinder", material: "glossy" },
+      { offset: [0, 3, 0], color: "#38BDF8", kind: "cylinder", material: "glass" },
+      { offset: [0, 4, 0], color: "#EF4444", kind: "dome", material: "glossy" },
+    ],
+  },
+  {
+    id: "chassis_mech",
+    label: "Mech Frame",
+    category: "chassis",
+    parts: [
+      // Feet & legs
+      { offset: [-1, 0, 0], color: "#334155", kind: "cube", material: "metallic" },
+      { offset: [1, 0, 0], color: "#334155", kind: "cube", material: "metallic" },
+      { offset: [-1, 1, 0], color: "#64748B", kind: "cylinder", material: "metallic" },
+      { offset: [1, 1, 0], color: "#64748B", kind: "cylinder", material: "metallic" },
+      // Pelvis & Torso
+      { offset: [0, 2, 0], color: "#475569", kind: "cube", material: "metallic" },
+      { offset: [-1, 3, 0], useActiveColor: true, kind: "cube", material: "glossy" },
+      { offset: [0, 3, 0], useActiveColor: true, kind: "cube", material: "glossy" },
+      { offset: [1, 3, 0], useActiveColor: true, kind: "cube", material: "glossy" },
+      // Shoulder mounts & visor
+      { offset: [-2, 3, 0], color: "#94A3B8", kind: "dome", rotation: [0, 0, 1], material: "metallic" },
+      { offset: [2, 3, 0], color: "#94A3B8", kind: "dome", rotation: [0, 0, 3], material: "metallic" },
+      { offset: [0, 4, 0], color: "#38BDF8", kind: "cube", material: "emissive" },
+    ],
+  },
+  {
+    id: "chassis_house",
+    label: "Cottage Base",
+    category: "chassis",
+    parts: [
+      // Corners & walls (3x3 footprint with open front arch)
+      { offset: [-2, 0, -2], useActiveColor: true, kind: "cube" },
+      { offset: [-1, 0, -2], useActiveColor: true, kind: "cube" },
+      { offset: [0, 0, -2], useActiveColor: true, kind: "cube" },
+      { offset: [1, 0, -2], useActiveColor: true, kind: "cube" },
+      { offset: [2, 0, -2], useActiveColor: true, kind: "cube" },
+      { offset: [-2, 0, -1], useActiveColor: true, kind: "cube" },
+      { offset: [2, 0, -1], useActiveColor: true, kind: "cube" },
+      { offset: [-2, 0, 0], useActiveColor: true, kind: "cube" },
+      { offset: [2, 0, 0], useActiveColor: true, kind: "cube" },
+      { offset: [-2, 0, 1], useActiveColor: true, kind: "cube" },
+      { offset: [2, 0, 1], useActiveColor: true, kind: "cube" },
+      { offset: [-2, 0, 2], useActiveColor: true, kind: "cube" },
+      { offset: [-1, 0, 2], useActiveColor: true, kind: "cube" },
+      { offset: [1, 0, 2], useActiveColor: true, kind: "cube" },
+      { offset: [2, 0, 2], useActiveColor: true, kind: "cube" },
+      // Doorway arch
+      { offset: [-1, 1, 2], useActiveColor: true, kind: "cube" },
+      { offset: [0, 1, 2], useActiveColor: true, kind: "arch" },
+      { offset: [1, 1, 2], useActiveColor: true, kind: "cube" },
+    ],
+  },
 ];
 
 export const DEFAULT_STAMP_ID = "tree";
@@ -144,8 +259,12 @@ export const registerStamp = (definition: StampDefinition): (() => void) =>
 export const getStampDefinition = (id?: string): StampDefinition =>
   stampRegistry.get(id);
 
-export const listStampDefinitions = (): StampDefinition[] =>
-  stampRegistry.list();
+export const listStampDefinitions = (
+  category?: StampCategory
+): StampDefinition[] => {
+  const all = stampRegistry.list();
+  return category ? all.filter((stamp) => stamp.category === category) : all;
+};
 
 /**
  * Rotates a stamp's local offsets and part rotations around the Y axis by `quarterTurns` (0..3).

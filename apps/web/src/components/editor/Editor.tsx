@@ -21,6 +21,7 @@ import { PartPicker } from "@/components/layout/PartPicker";
 import { StampPicker } from "@/components/layout/StampPicker";
 import { ToyboxDock } from "@/components/layout/ToyboxDock";
 import { TurntableControl } from "@/components/layout/TurntableControl";
+import { ContextualPartBar } from "@/components/layout/ContextualPartBar";
 import Layers from "@/components/layout/Layers";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
@@ -265,6 +266,9 @@ const Editor = () => {
               Play Mode · Tap any creation to launch it!
             </div>
           )}
+
+          {/* Contextual Action Bar when 1+ parts are selected */}
+          <ContextualPartBar />
 
           {/* Turntable Thumb Ring + Workplane Stepper + Environment Controls */}
           <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2">

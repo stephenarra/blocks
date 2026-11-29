@@ -4,6 +4,7 @@ import {
   createDefaultPart,
   DEFAULT_LAYER_ID,
   IDENTITY_TRANSFORM,
+  listStampDefinitions,
 } from "@blocks/core";
 import {
   renderWithProviders,
@@ -351,5 +352,59 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
 
     store.actions.setShowExperimentalTools(false);
     expect(store.localState.mode).toBe(DRAW_MODE);
+  });
+
+  it("supports Starter Chassis, Stretch X/Y/Z, Duplicate, and Eyedropper on selected parts", () => {
+    const { store } = renderWithProviders(<Scene />);
+
+    // 4 Starter Chassis templates available
+    const chassis = listStampDefinitions("chassis");
+    expect(chassis.map((c) => c.id)).toEqual(
+      expect.arrayContaining([
+        "chassis_car",
+        "chassis_rocket",
+        "chassis_mech",
+        "chassis_house",
+      ])
+    );
+
+    // Spawn Car Chassis at origin atomically
+    store.actions.placeStamp([0, 0, 0], "chassis_car");
+    const countAfterChassis = Object.keys(store.sharedState.parts).length;
+    expect(countAfterChassis).toBeGreaterThan(15);
+
+    // Reset & test Stretch + Duplicate + Eyedropper on a single part
+    store.actions.reset();
+    store.actions.setColor("#ef4444");
+    store.actions.setMaterial("metallic");
+    store.actions.setPartKind("wedge");
+    store.actions.addCubes([[0, 0, 0]]);
+
+    const [id] = Object.keys(store.sharedState.parts);
+    store.actions.selectCubes([id!]);
+
+    // Stretch X: 1 -> 2, Stretch Z: 1 -> 3
+    store.actions.stretchSelected("x");
+    expect(store.sharedState.parts[id!]?.scale).toEqual([2, 1, 1]);
+    store.actions.stretchSelected("z", 3);
+    expect(store.sharedState.parts[id!]?.scale).toEqual([2, 1, 3]);
+
+    // Duplicate upward preserves scale, color, kind, material and selects the copy
+    store.actions.duplicateSelected();
+    expect(Object.keys(store.sharedState.parts).length).toBe(2);
+    const copyId = store.localState.selected[0]!;
+    expect(copyId).not.toBe(id);
+    expect(store.sharedState.parts[copyId]?.position).toEqual([0, 1, 0]);
+    expect(store.sharedState.parts[copyId]?.scale).toEqual([2, 1, 3]);
+
+    // Eyedropper picks color/material/kind from selected part
+    store.actions.selectCubes([]);
+    store.actions.setColor("#000000");
+    store.actions.setPartKind("cube");
+    store.actions.selectCubes([copyId]);
+    store.actions.pickFromSelected();
+    expect(store.localState.color).toBe("#ef4444");
+    expect(store.localState.partKind).toBe("wedge");
+    expect(store.localState.material).toBe("metallic");
   });
 });
