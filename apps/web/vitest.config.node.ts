@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
-    include: ["src/server/**/*.test.ts"],
+    include: ["src/server/**/*.test.ts", "src/simulation/**/*.test.ts"],
     environment: "node",
     alias: {
       "@/": fileURLToPath(new URL("./src/", import.meta.url)),

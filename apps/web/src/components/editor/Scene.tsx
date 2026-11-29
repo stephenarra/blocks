@@ -10,13 +10,16 @@ import UserIndication from "./UserIndication";
 import KeyboardEvents from "./KeyboardEvents";
 import PointerControls from "./PointerControls";
 import SelectedCubes from "./SelectedCubes";
+import PlaySimulation from "./PlaySimulation";
 import { SIZE } from "@/lib/utils";
-import { useLocalState } from "@/stores/editor/useStore";
+import { useLocalState, useSharedState } from "@/stores/editor/useStore";
 
 const DEFAULT_TARGET = new THREE.Vector3(SIZE / 2, SIZE / 2, SIZE / 2);
 
 export default function Scene() {
   const [drag, setDrag] = useState(false);
+  const { playMode } = useLocalState();
+  const sharedState = useSharedState();
 
   const dragProps = {
     onDragStart: () => setDrag(true),
@@ -32,19 +35,28 @@ export default function Scene() {
       camera={{ fov: 45, position: [SIZE * 2, SIZE * 1.5, SIZE * 2] }}
     >
       <color attach="background" args={["white"]} />
-      <KeyboardEvents />
+      {!playMode && <KeyboardEvents />}
 
       <Lights />
 
-      <UserIndication />
-      <SelectedCubes />
+      {!playMode && <UserIndication />}
+      {!playMode && <SelectedCubes />}
 
-      <PointerControls {...dragProps}>
-        <group position={[-0.5, -0.5, -0.5]}>
-          <Background />
-        </group>
-        <Cubes />
-      </PointerControls>
+      {playMode ? (
+        <>
+          <group position={[-0.5, -0.5, -0.5]}>
+            <Background />
+          </group>
+          <PlaySimulation sceneState={sharedState as never} />
+        </>
+      ) : (
+        <PointerControls {...dragProps}>
+          <group position={[-0.5, -0.5, -0.5]}>
+            <Background />
+          </group>
+          <Cubes />
+        </PointerControls>
+      )}
 
       <Orbit drag={drag} />
     </Canvas>

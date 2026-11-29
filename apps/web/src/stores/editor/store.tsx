@@ -343,6 +343,18 @@ export const createStore = (model: Model) => {
       localState.uiMode = uiMode;
     },
 
+    setPlayMode: (playMode: boolean) => {
+      if (playMode) {
+        localState.selected = [];
+        localState.position = null;
+      }
+      localState.playMode = playMode;
+    },
+
+    togglePlayMode: () => {
+      actions.setPlayMode(!localState.playMode);
+    },
+
     setTurntableMode: (enabled: boolean) => {
       localState.turntableMode = enabled;
     },

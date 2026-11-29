@@ -4,8 +4,10 @@ import {
   ChevronDown,
   ChevronLeft,
   Menu,
+  Play,
   SlidersHorizontal,
   Sparkles,
+  Square,
   X,
 } from "lucide-react";
 
@@ -39,8 +41,8 @@ const Editor = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const { id, flush } = useStore();
-  const { uiMode } = useLocalState();
-  const { setUiMode } = useActions();
+  const { uiMode, playMode } = useLocalState();
+  const { setUiMode, togglePlayMode } = useActions();
   const connectionStatus = useConnectionStatus();
   const utils = api.useContext();
 
@@ -113,6 +115,31 @@ const Editor = () => {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4">
+            {/* Play <-> Edit Simulation Toggle */}
+            <button
+              type="button"
+              data-testid="play-toggle"
+              onClick={togglePlayMode}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-all active:scale-95",
+                playMode
+                  ? "bg-rose-500 hover:bg-rose-600"
+                  : "bg-emerald-500 hover:bg-emerald-600"
+              )}
+            >
+              {playMode ? (
+                <>
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Play</span>
+                </>
+              )}
+            </button>
+
             {/* Toybox <-> Studio progressive disclosure toggle */}
             <div
               data-testid="ui-mode-toggle"
@@ -208,9 +235,16 @@ const Editor = () => {
             <Scene />
 
             {/* Studio Tool Bar */}
-            {!isToybox && (
+            {!isToybox && !playMode && (
               <div className="absolute left-2 top-2 z-10 max-w-[calc(100%-1rem)] overflow-x-auto rounded bg-white p-1 shadow">
                 <CanvasControls />
+              </div>
+            )}
+
+            {/* Play Mode Hint Pill */}
+            {playMode && (
+              <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2 rounded-full bg-emerald-600/95 px-3.5 py-1.5 text-xs font-semibold text-white shadow-md backdrop-blur">
+                Play Mode · Tap any creation to launch it!
               </div>
             )}
 

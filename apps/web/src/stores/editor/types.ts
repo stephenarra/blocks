@@ -36,6 +36,7 @@ export interface LocalState {
   selected: string[];
   mode: ToolMode;
   uiMode: EditorUiMode;
+  playMode: boolean;
   turntableMode: boolean;
   cameraAction: CameraAction | null;
 }
@@ -63,6 +64,7 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   selected: [],
   mode: DRAW_MODE,
   uiMode: "studio",
+  playMode: false,
   turntableMode: true,
   cameraAction: null,
 };

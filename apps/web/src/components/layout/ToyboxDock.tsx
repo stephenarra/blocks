@@ -4,8 +4,10 @@ import {
   Eraser,
   Paintbrush,
   Pencil,
+  Play,
   Redo2,
   RotateCw,
+  Square,
   Stamp,
   Undo2,
 } from "lucide-react";
@@ -29,9 +31,16 @@ const SHAPE_PARTS = listPartDefinitions("shape");
 const STAMPS = listStampDefinitions();
 
 export const ToyboxDock = () => {
-  const { setMode, setPartKind, setStampId, rotatePart, undo, redo } =
-    useActions();
-  const { mode, color, partKind, partRotation, activeStampId } =
+  const {
+    setMode,
+    setPartKind,
+    setStampId,
+    rotatePart,
+    undo,
+    redo,
+    togglePlayMode,
+  } = useActions();
+  const { mode, color, partKind, partRotation, activeStampId, playMode } =
     useLocalState();
   const { undoStack, redoStack } = useUndoStack();
   const [shapesOpen, setShapesOpen] = useState(false);
@@ -234,6 +243,32 @@ export const ToyboxDock = () => {
         className="flex h-12 w-10 items-center justify-center rounded-xl bg-gray-100 text-gray-700 transition-all hover:bg-gray-200 active:scale-95 disabled:opacity-40"
       >
         <Redo2 className="h-4 w-4" />
+      </button>
+
+      <div className="mx-0.5 h-7 w-px bg-gray-200" />
+
+      {/* Play / Stop */}
+      <button
+        type="button"
+        onClick={togglePlayMode}
+        className={cn(
+          "flex h-12 min-w-[56px] flex-col items-center justify-center rounded-xl px-2 text-[11px] font-bold text-white shadow-sm transition-all active:scale-95",
+          playMode
+            ? "bg-rose-500 hover:bg-rose-600"
+            : "bg-emerald-500 hover:bg-emerald-600"
+        )}
+      >
+        {playMode ? (
+          <>
+            <Square className="h-4 w-4 fill-current" />
+            <span>Stop</span>
+          </>
+        ) : (
+          <>
+            <Play className="h-4 w-4 fill-current" />
+            <span>Play</span>
+          </>
+        )}
       </button>
     </div>
   );

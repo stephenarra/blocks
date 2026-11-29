@@ -135,6 +135,12 @@ describe("Parts & Assemblies", () => {
     expect(store.localState.soundEnabled).toBe(true);
     store.actions.toggleSound();
     expect(store.localState.soundEnabled).toBe(false);
+
+    expect(store.localState.playMode).toBe(false);
+    store.actions.togglePlayMode();
+    expect(store.localState.playMode).toBe(true);
+    store.actions.setPlayMode(false);
+    expect(store.localState.playMode).toBe(false);
   });
 
   it("supports undo and redo via direct Yjs transactions", () => {
