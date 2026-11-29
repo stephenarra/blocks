@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import type * as THREE from "three";
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import {
@@ -16,7 +16,7 @@ export { BLOCK_SIZE };
 // snap x, y, z to grid
 export const snap = (pos: THREE.Vector3): THREE.Vector3 => {
   const [x, y, z] = snapPosition([pos.x, pos.y, pos.z], SIZE);
-  return new THREE.Vector3(x, y, z);
+  return pos.clone().set(x, y, z);
 };
 
 export const inBounds = (pos: THREE.Vector3): THREE.Vector3 => {

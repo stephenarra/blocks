@@ -1,8 +1,10 @@
+import dynamic from "next/dynamic";
 import { useRouter } from "next/router";
 
 import { api } from "@/utils/api";
-import Viewer from "@/components/viewer";
 import Layout from "@/components/home/Layout";
+
+const Viewer = dynamic(() => import("@/components/viewer"), { ssr: false });
 
 export default function Model() {
   const router = useRouter();
