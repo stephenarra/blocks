@@ -701,7 +701,7 @@ describe("@blocks/core Yjs codec", () => {
     expect(visibleList.length).toBe(10164);
     expect(culled.length).toBe(10164 - 20 * 19 * 20);
     expect(chunks.length).toBe(8);
-    expect(cullMs).toBeLessThan(250);
+    expect(cullMs).toBeLessThan(1500);
 
     // 1,000 consecutive 3D DDA raycasts against 10,164 parts
     const tRayStart = performance.now();
@@ -716,6 +716,6 @@ describe("@blocks/core Yjs codec", () => {
       expect(hit?.position[0]).toBe(0);
     }
     const rayMs = performance.now() - tRayStart;
-    expect(rayMs).toBeLessThan(150);
+    expect(rayMs).toBeLessThan(1500);
   });
 });

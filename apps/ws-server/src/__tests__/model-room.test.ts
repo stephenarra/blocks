@@ -31,6 +31,7 @@ const createMockDurableObjectState = () => {
   let storedData: Uint8Array | null = null;
   let storedRoomId: string | null = null;
   let storedDirty = 0;
+  let storedFlushRetries = 0;
   let alarmAt: number | null = null;
   const sockets: FakeSocket[] = [];
 
@@ -52,13 +53,20 @@ const createMockDurableObjectState = () => {
               storedRoomId = bindings[0] as string;
             }
             storedDirty = Number(bindings[1] ?? 0);
+            storedFlushRetries = Number(bindings[2] ?? 0);
             return { toArray: () => [] };
           }
-          if (query.includes("SELECT room_id, dirty FROM room_meta")) {
+          if (query.includes("SELECT room_id, dirty")) {
             return {
               toArray: () =>
                 storedRoomId !== null || storedDirty !== 0
-                  ? [{ room_id: storedRoomId, dirty: storedDirty }]
+                  ? [
+                      {
+                        room_id: storedRoomId,
+                        dirty: storedDirty,
+                        flush_retries: storedFlushRetries,
+                      },
+                    ]
                   : [],
             };
           }
@@ -85,6 +93,9 @@ const createMockDurableObjectState = () => {
     getStoredData: () => storedData,
     getStoredMeta: () => ({ roomId: storedRoomId, dirty: Boolean(storedDirty) }),
     getAlarmAt: () => alarmAt,
+    clearAlarm: () => {
+      alarmAt = null;
+    },
   };
 };
 
@@ -328,5 +339,106 @@ describe("ModelRoom Durable Object", () => {
     expect(statusBody.dirty).toBe(false);
     expect(statusBody.hasData).toBe(true);
     expect(statusBody.lastFlushStatus).toBe(200);
+  });
+
+  it("stops retrying and clears dirty on permanent 404 snapshot errors (prevents DO duration leak)", async () => {
+    const initialBase64 = createEmptyEncodedDocument();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }))
+      .mockResolvedValueOnce(new Response("Not found", { status: 404 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const mock = createMockDurableObjectState();
+    const env: Env = {
+      MODEL_ROOM: {} as DurableObjectNamespace,
+      WEB_APP_URL: "https://blocks.example.com",
+      SYNC_API_SECRET: "secret-123",
+    };
+
+    const room = new ModelRoom(mock.ctx, env);
+    const ws = new FakeSocket();
+    ws.serializeAttachment({ roomId: "doctor-ephemeral-room", clientIds: [] });
+    mock.sockets.push(ws);
+
+    const clientDoc = decodeYDoc(initialBase64);
+    applyCommandToYDoc(clientDoc, {
+      type: "add_parts",
+      positions: [[0, 0, 0]],
+      color: "#abcdef",
+      layer: DEFAULT_LAYER_ID,
+    });
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 0);
+    syncProtocol.writeUpdate(enc, Y.encodeStateAsUpdate(clientDoc));
+    const msg = encoding.toUint8Array(enc);
+    await room.webSocketMessage(
+      ws as unknown as WebSocket,
+      msg.buffer.slice(
+        msg.byteOffset,
+        msg.byteOffset + msg.byteLength
+      ) as ArrayBuffer
+    );
+
+    mock.clearAlarm();
+    await room.alarm();
+
+    expect(mock.getStoredMeta().dirty).toBe(false);
+    expect(mock.getAlarmAt()).toBeNull();
+  });
+
+  it("caps transient 500 flush retries with exponential backoff so rooms always hibernate", async () => {
+    const initialBase64 = createEmptyEncodedDocument();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ data: initialBase64 }), { status: 200 })
+      )
+      .mockResolvedValue(new Response("Server error", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const mock = createMockDurableObjectState();
+    const env: Env = {
+      MODEL_ROOM: {} as DurableObjectNamespace,
+      WEB_APP_URL: "https://blocks.example.com",
+      SYNC_API_SECRET: "secret-123",
+    };
+
+    const room = new ModelRoom(mock.ctx, env);
+    const ws = new FakeSocket();
+    ws.serializeAttachment({ roomId: "model-flaky", clientIds: [] });
+    mock.sockets.push(ws);
+
+    const clientDoc = decodeYDoc(initialBase64);
+    applyCommandToYDoc(clientDoc, {
+      type: "add_parts",
+      positions: [[1, 0, 0]],
+      color: "#ff00ff",
+      layer: DEFAULT_LAYER_ID,
+    });
+    const enc = encoding.createEncoder();
+    encoding.writeVarUint(enc, 0);
+    syncProtocol.writeUpdate(enc, Y.encodeStateAsUpdate(clientDoc));
+    const msg = encoding.toUint8Array(enc);
+    await room.webSocketMessage(
+      ws as unknown as WebSocket,
+      msg.buffer.slice(
+        msg.byteOffset,
+        msg.byteOffset + msg.byteLength
+      ) as ArrayBuffer
+    );
+
+    // First 5 alarm failures reschedule with backoff; 6th gives up and clears dirty
+    for (let i = 0; i < 5; i += 1) {
+      mock.clearAlarm();
+      await room.alarm();
+      expect(mock.getStoredMeta().dirty).toBe(true);
+      expect(mock.getAlarmAt()).not.toBeNull();
+    }
+
+    mock.clearAlarm();
+    await room.alarm();
+    expect(mock.getStoredMeta().dirty).toBe(false);
+    expect(mock.getAlarmAt()).toBeNull();
   });
 });

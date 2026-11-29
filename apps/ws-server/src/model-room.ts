@@ -15,6 +15,7 @@ const MESSAGE_SYNC = 0;
 const MESSAGE_AWARENESS = 1;
 const FLUSH_DEBOUNCE_MS = 1500;
 const FLUSH_RETRY_MS = 5000;
+const MAX_FLUSH_RETRIES = 5;
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -58,6 +59,16 @@ export class ModelRoom {
     this.doc = new Y.Doc();
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     this.awareness.setLocalState(null);
+    // y-protocols' Awareness starts a 15s setInterval in its constructor, which
+    // prevents Cloudflare Durable Objects from hibernating! We clean up awareness
+    // explicitly on webSocketClose / webSocketError instead.
+    const awarenessInternal = this.awareness as unknown as {
+      _checkInterval?: ReturnType<typeof setInterval>;
+    };
+    if (awarenessInternal._checkInterval !== undefined) {
+      clearInterval(awarenessInternal._checkInterval);
+      awarenessInternal._checkInterval = undefined;
+    }
 
     this.initSchema();
 
@@ -128,30 +139,50 @@ export class ModelRoom {
       `CREATE TABLE IF NOT EXISTS room_meta (
         id INTEGER PRIMARY KEY CHECK (id = 1),
         room_id TEXT,
-        dirty INTEGER NOT NULL DEFAULT 0
+        dirty INTEGER NOT NULL DEFAULT 0,
+        flush_retries INTEGER NOT NULL DEFAULT 0
       )`
     );
+    try {
+      this.sql.exec(
+        `ALTER TABLE room_meta ADD COLUMN flush_retries INTEGER NOT NULL DEFAULT 0`
+      );
+    } catch {
+      // Column already exists on newer rooms
+    }
   }
 
-  private readMeta(): { roomId: string | null; dirty: boolean } {
+  private readMeta(): {
+    roomId: string | null;
+    dirty: boolean;
+    flushRetries: number;
+  } {
     const rows = this.sql
-      .exec(`SELECT room_id, dirty FROM room_meta WHERE id = 1`)
+      .exec(`SELECT room_id, dirty, flush_retries FROM room_meta WHERE id = 1`)
       .toArray();
     const row = rows[0];
     return {
       roomId: typeof row?.room_id === "string" ? row.room_id : null,
       dirty: Boolean(row?.dirty),
+      flushRetries:
+        typeof row?.flush_retries === "number" ? row.flush_retries : 0,
     };
   }
 
-  private writeMeta(roomId: string | null, dirty: boolean) {
+  private writeMeta(
+    roomId: string | null,
+    dirty: boolean,
+    flushRetries = 0
+  ) {
     this.sql.exec(
-      `INSERT INTO room_meta (id, room_id, dirty) VALUES (1, ?, ?)
+      `INSERT INTO room_meta (id, room_id, dirty, flush_retries) VALUES (1, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          room_id = COALESCE(excluded.room_id, room_meta.room_id),
-         dirty = excluded.dirty`,
+         dirty = excluded.dirty,
+         flush_retries = excluded.flush_retries`,
       roomId,
-      dirty ? 1 : 0
+      dirty ? 1 : 0,
+      flushRetries
     );
   }
 
@@ -289,6 +320,13 @@ export class ModelRoom {
           console.error(
             `[ModelRoom] Snapshot flush for "${this.roomId}" failed with HTTP ${res.status} (${base64.length}B)`
           );
+          // Permanent client errors (e.g. 404 for ephemeral/deleted models, 401/403)
+          // will never succeed on retry — clear dirty so the DO can hibernate cleanly.
+          if (res.status >= 400 && res.status < 500) {
+            this.dirty = false;
+            this.writeMeta(this.roomId, false, 0);
+            return true;
+          }
           return false;
         }
         console.log(
@@ -303,7 +341,7 @@ export class ModelRoom {
 
       if (this.version === flushVersion) {
         this.dirty = false;
-        this.writeMeta(this.roomId, false);
+        this.writeMeta(this.roomId, false, 0);
         return true;
       }
     }
@@ -465,7 +503,19 @@ export class ModelRoom {
     await this.ensureLoaded();
     const ok = await this.flushToWebApp();
     if (!ok && this.dirty) {
-      await this.scheduleFlush(FLUSH_RETRY_MS);
+      const meta = this.readMeta();
+      const nextRetries = meta.flushRetries + 1;
+      if (nextRetries <= MAX_FLUSH_RETRIES) {
+        this.writeMeta(this.roomId, true, nextRetries);
+        const backoffMs = FLUSH_RETRY_MS * Math.pow(3, nextRetries - 1);
+        await this.scheduleFlush(backoffMs);
+      } else {
+        console.error(
+          `[ModelRoom] Giving up snapshot flush for "${this.roomId}" after ${MAX_FLUSH_RETRIES} retries so DO can hibernate`
+        );
+        this.dirty = false;
+        this.writeMeta(this.roomId, false, 0);
+      }
     }
   }
 }
