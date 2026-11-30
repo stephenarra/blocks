@@ -7,6 +7,7 @@ import {
   DEFAULT_STAMP_ID,
   DRAW_MODE,
   type DetailScale,
+  type ExecutionMode,
   type MaterialId,
   type Position,
   type QuarterTurn,
@@ -62,6 +63,7 @@ export interface LocalState {
   selected: string[];
   mode: ToolMode;
   uiMode: EditorUiMode;
+  executionMode: ExecutionMode;
   playMode: boolean;
   physicsResetSeq: number;
   isPhysicsHost: boolean;
@@ -106,6 +108,7 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   selected: [],
   mode: DRAW_MODE,
   uiMode: "studio",
+  executionMode: "edit",
   playMode: false,
   physicsResetSeq: 0,
   isPhysicsHost: true,

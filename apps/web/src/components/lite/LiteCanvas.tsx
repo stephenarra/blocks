@@ -20,21 +20,25 @@ import {
 } from "@/components/editor/parts/geometries";
 import {
   ProvingGroundSimulation,
+  type PilotControls,
   type ProvingSimSnapshot,
+  type WindmillPose,
 } from "@/simulation/provingGroundSim";
+
+export type LiteCameraView = "pad" | "scout";
 
 export interface LiteCanvasProps {
   trialId: ProvingTrialId;
   environment: TrialEnvironment;
   phase: "build" | "run";
-  previewConditions: boolean;
+  cameraView: LiteCameraView;
   parts: Record<string, Part>;
   diagnostics: ContraptionDiagnostics;
   activePartKind: LitePartKind;
   removeMode: boolean;
   mirrorX: boolean;
   runNonce: number;
-  boostHeldRef: React.MutableRefObject<boolean>;
+  pilotControlsRef: React.MutableRefObject<PilotControls>;
   onSnapSocket: (socket: LiteSocket) => void;
   onRemovePart: (partId: string) => void;
   onSimSnapshot: (snap: ProvingSimSnapshot) => void;
@@ -163,12 +167,33 @@ const TrialArenaVisuals: React.FC<{
   phase: "build" | "run";
   boulderPose?: { position: Position; quaternion: [number, number, number, number] } | null;
   wreckingBall?: { pivot: Position; position: Position; radius: number } | null;
-}> = ({ trialId, environment, phase, boulderPose, wreckingBall }) => {
+  windmills?: readonly WindmillPose[];
+  clearedHoopIds?: readonly string[];
+}> = ({
+  trialId,
+  environment,
+  phase,
+  boulderPose,
+  wreckingBall,
+  windmills,
+  clearedHoopIds,
+}) => {
+  const trial = useMemo(() => getProvingTrial(trialId), [trialId]);
   const isIcy = environment.surfaceFriction <= 0.25;
   const deckColor = isIcy ? "#BAE6FD" : "#CBD5E1";
   const deckRoughness = isIcy ? 0.14 : 0.82;
   const wbPos: Position = wreckingBall?.position ?? [-5.8, 2.3, 0];
   const wbPivot: Position = wreckingBall?.pivot ?? [0, 9.5, 0];
+  const clearedSet = useMemo(() => new Set(clearedHoopIds ?? []), [clearedHoopIds]);
+  const displayWindmills: readonly WindmillPose[] =
+    windmills && windmills.length > 0
+      ? windmills
+      : trialId === "windmill_gauntlet"
+        ? [
+            { position: [0, 1.4, 3.5], angle: 0.35, length: 9.2 },
+            { position: [0, 1.4, -5.5], angle: 1.45, length: 9.2 },
+          ]
+        : [];
 
   const chainTransform = useMemo(() => {
     const start = new THREE.Vector3(...wbPivot);
@@ -189,6 +214,156 @@ const TrialArenaVisuals: React.FC<{
 
   return (
     <group>
+      {/* Shared 3D Sky Hoops / Gates */}
+      {trial.hoops?.map((hoop) => {
+        const cleared = clearedSet.has(hoop.id);
+        return (
+          <group key={hoop.id} position={hoop.position}>
+            <mesh>
+              <torusGeometry args={[hoop.radius, 0.28, 12, 32]} />
+              <meshStandardMaterial
+                color={cleared ? "#22C55E" : "#F59E0B"}
+                emissive={cleared ? "#16A34A" : "#D97706"}
+                emissiveIntensity={0.45}
+                roughness={0.25}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+
+      {/* Shared Thermal Updraft Columns */}
+      {environment.updrafts?.map((up, idx) => (
+        <mesh key={idx} position={up.center}>
+          <cylinderGeometry args={[up.radius, up.radius, up.height, 24, 1, true]} />
+          <meshBasicMaterial
+            color="#38BDF8"
+            transparent
+            opacity={0.14}
+            side={THREE.DoubleSide}
+            depthWrite={false}
+          />
+        </mesh>
+      ))}
+
+      {/* Shared Translucent Water Plane when waterLevel is active */}
+      {typeof environment.waterLevel === "number" && (
+        <mesh
+          position={[0, environment.waterLevel, -5]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          receiveShadow
+        >
+          <planeGeometry args={[80, 80]} />
+          <meshStandardMaterial
+            color="#0EA5E9"
+            roughness={0.14}
+            metalness={0.15}
+            transparent
+            opacity={0.72}
+          />
+        </mesh>
+      )}
+
+      {trialId === "sky_hoops" && (
+        <>
+          {/* High cliff takeoff runway */}
+          <mesh position={[0, 7.0, 10.5]} receiveShadow castShadow>
+            <boxGeometry args={[9, 2, 13]} />
+            <meshStandardMaterial color={deckColor} roughness={deckRoughness} />
+          </mesh>
+          {/* Takeoff lip */}
+          <mesh position={[0, 7.4, 2.5]} rotation={[0.16, 0, 0]} receiveShadow castShadow>
+            <boxGeometry args={[9, 1.4, 4.8]} />
+            <meshStandardMaterial color="#F59E0B" roughness={0.45} />
+          </mesh>
+          {/* Distant green landing mesa */}
+          <mesh position={[-2.0, 4.5, -45]} receiveShadow>
+            <boxGeometry args={[15, 2, 15]} />
+            <meshStandardMaterial color="#10B981" roughness={0.65} />
+          </mesh>
+        </>
+      )}
+
+      {trialId === "harbor_crossing" && (
+        <>
+          {/* Start wooden dock */}
+          <mesh position={[0, 0.2, 12.5]} receiveShadow>
+            <boxGeometry args={[10, 2, 9]} />
+            <meshStandardMaterial color="#B45309" roughness={0.78} />
+          </mesh>
+          {/* Sloped boat launch apron */}
+          <mesh position={[0, -0.45, 6.6]} rotation={[-0.26, 0, 0]} receiveShadow>
+            <boxGeometry args={[10, 1.2, 5.2]} />
+            <meshStandardMaterial color="#D97706" roughness={0.75} />
+          </mesh>
+          {/* Harbor rock pillars */}
+          <mesh position={[-3.5, 0.5, -2.5]} castShadow receiveShadow>
+            <boxGeometry args={[3.0, 5.0, 3.0]} />
+            <meshStandardMaterial color="#64748B" roughness={0.85} />
+          </mesh>
+          <mesh position={[4.2, 0.5, -9.0]} castShadow receiveShadow>
+            <boxGeometry args={[3.2, 5.0, 3.2]} />
+            <meshStandardMaterial color="#64748B" roughness={0.85} />
+          </mesh>
+          {/* Sloped island beach ramp */}
+          <mesh position={[0, -0.35, -15.0]} rotation={[0.25, 0, 0]} receiveShadow>
+            <boxGeometry args={[13, 1.2, 6.8]} />
+            <meshStandardMaterial color="#FCD34D" roughness={0.8} />
+          </mesh>
+          {/* Green target island */}
+          <mesh position={[0, 0.45, -22.0]} receiveShadow>
+            <boxGeometry args={[14, 2, 10]} />
+            <meshStandardMaterial color="#10B981" roughness={0.68} />
+          </mesh>
+        </>
+      )}
+
+      {trialId === "windmill_gauntlet" && (
+        <>
+          <mesh position={[0, -1, 13.5]} receiveShadow>
+            <boxGeometry args={[11, 2, 9]} />
+            <meshStandardMaterial color={deckColor} roughness={deckRoughness} />
+          </mesh>
+          <mesh position={[0, -1, 0.0]} receiveShadow>
+            <boxGeometry args={[10.4, 2, 19]} />
+            <meshStandardMaterial color={deckColor} roughness={deckRoughness} />
+          </mesh>
+          <mesh position={[0, -1, -15.5]} receiveShadow>
+            <boxGeometry args={[12, 2, 13]} />
+            <meshStandardMaterial color="#10B981" roughness={0.65} />
+          </mesh>
+          {displayWindmills.map((wm, idx) => (
+            <group key={idx} position={wm.position}>
+              {/* Center hub post */}
+              <mesh position={[0, -0.6, 0]} castShadow>
+                <cylinderGeometry args={[0.45, 0.55, 2.4, 14]} />
+                <meshStandardMaterial color="#475569" roughness={0.4} metalness={0.5} />
+              </mesh>
+              {/* Rotating sweeper blade */}
+              <mesh rotation={[0, wm.angle, 0]} castShadow receiveShadow>
+                <boxGeometry args={[wm.length, 1.1, 0.9]} />
+                <meshStandardMaterial color="#EF4444" roughness={0.35} metalness={0.2} />
+              </mesh>
+            </group>
+          ))}
+        </>
+      )}
+
+      {trialId === "orbital_pad" && (
+        <>
+          {/* Launch pad */}
+          <mesh position={[0, -1, 8]} receiveShadow>
+            <boxGeometry args={[9, 2, 9]} />
+            <meshStandardMaterial color="#475569" roughness={0.55} />
+          </mesh>
+          {/* Elevated floating green landing pad */}
+          <mesh position={[6, 8.0, -20]} receiveShadow castShadow>
+            <boxGeometry args={[11, 2, 11]} />
+            <meshStandardMaterial color="#10B981" roughness={0.5} />
+          </mesh>
+        </>
+      )}
+
       {trialId === "canyon_jump" && (
         <>
           {/* Start runway */}
@@ -317,63 +492,18 @@ const TrialArenaVisuals: React.FC<{
 };
 
 /** Clean, calm studio turntable pad used during Build mode (decoupled from the simulation course) */
-const WorkbenchTurntable: React.FC<{
-  environment: TrialEnvironment;
-  previewConditions: boolean;
-}> = ({ environment, previewConditions }) => {
-  const isIcy = previewConditions && environment.surfaceFriction <= 0.25;
-  const isLowGrav = previewConditions && environment.gravity > -6;
-  const padColor = isIcy ? "#E0F2FE" : isLowGrav ? "#EDE9FE" : "#F8FAFC";
-  const ringColor = isIcy ? "#38BDF8" : isLowGrav ? "#818CF8" : "#CBD5E1";
-
-  return (
-    <group>
-      {/* Infinite soft studio floor */}
-      <mesh
-        position={[0, -0.09, 0]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        receiveShadow
-      >
-        <planeGeometry args={[120, 120]} />
-        <meshStandardMaterial color="#E9EEF4" roughness={0.95} />
-      </mesh>
-
-      {/* Circular workbench turntable pad */}
-      <mesh position={[0, -0.04, 0]} receiveShadow>
-        <cylinderGeometry args={[5.2, 5.4, 0.08, 48]} />
-        <meshStandardMaterial
-          color={padColor}
-          roughness={isIcy ? 0.16 : 0.72}
-          metalness={isIcy ? 0.12 : 0.04}
-        />
-      </mesh>
-
-      {/* Subtle outer rim ring */}
-      <mesh position={[0, 0.005, 0]} rotation={[-Math.PI / 2, 0, 0]}>
-        <ringGeometry args={[5.12, 5.24, 48]} />
-        <meshBasicMaterial color={ringColor} transparent opacity={0.75} />
-      </mesh>
-
-      {/* Subtle 1× studio reference grid */}
-      <gridHelper args={[8, 8, "#CBD5E1", "#E2E8F0"]} position={[0, 0.01, 0]} />
-    </group>
-  );
-};
-
-const WORKBENCH_ORIGIN: Position = [0, 0, 0];
-
 const LiteSceneContent: React.FC<LiteCanvasProps> = ({
   trialId,
   environment,
   phase,
-  previewConditions,
+  cameraView,
   parts,
   diagnostics,
   activePartKind,
   removeMode,
   mirrorX,
   runNonce,
-  boostHeldRef,
+  pilotControlsRef,
   onSnapSocket,
   onRemovePart,
   onSimSnapshot,
@@ -386,7 +516,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
   const simRef = useRef<ProvingGroundSimulation | null>(null);
   const contraptionGroupRef = useRef<THREE.Group | null>(null);
 
-  // Compute stage spawn origin (where the contraption starts in Run Mode)
+  // Compute stage spawn origin (where you build in-place on the launchpad!)
   const buildBasePos = useMemo<Position>(() => {
     const [sx, sy, sz] = trial.spawnPosition;
     return [sx, sy, sz];
@@ -415,12 +545,29 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
     [sockets, hoveredSocketId]
   );
 
-  // Position camera smoothly on the clean Workbench when returning to Build Mode
+  const orbitTarget = useMemo<Position>(() => {
+    if (cameraView === "scout" && trial.scoutTargetPos) {
+      return trial.scoutTargetPos;
+    }
+    return [buildBasePos[0], buildBasePos[1] + 1.2, buildBasePos[2]];
+  }, [cameraView, trial.scoutTargetPos, buildBasePos]);
+
+  // Position camera smoothly between Focus Pad and Scout Course in Build Mode
   useEffect(() => {
     if (phase !== "build") return;
-    camera.position.set(7.4, 5.2, 7.4);
-    camera.lookAt(0, 1.2, 0);
-  }, [phase, camera]);
+    if (cameraView === "scout" && trial.scoutCameraPos) {
+      camera.position.set(...trial.scoutCameraPos);
+      const t = trial.scoutTargetPos ?? [0, 2, -6];
+      camera.lookAt(t[0], t[1], t[2]);
+    } else {
+      camera.position.set(
+        buildBasePos[0] + 7.4,
+        buildBasePos[1] + 5.2,
+        buildBasePos[2] + 7.4
+      );
+      camera.lookAt(buildBasePos[0], buildBasePos[1] + 1.2, buildBasePos[2]);
+    }
+  }, [phase, cameraView, trial.scoutCameraPos, trial.scoutTargetPos, buildBasePos, camera]);
 
   // Boot or dispose Rapier simulation when entering/leaving Run Mode
   useEffect(() => {
@@ -457,7 +604,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
   useFrame((_, delta) => {
     if (phase !== "run" || !simRef.current) return;
 
-    const snap = simRef.current.step(delta, boostHeldRef.current);
+    const snap = simRef.current.step(delta, pilotControlsRef.current);
 
     if (contraptionGroupRef.current) {
       contraptionGroupRef.current.position.set(...snap.contraption.position);
@@ -467,11 +614,15 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
     // Dynamic 3D chase camera during the physics run
     const [px, py, pz] = snap.contraption.position;
     const targetCamPos =
-      trialId === "canyon_jump"
-        ? new THREE.Vector3(px + 9.5, Math.max(3.5, py + 5.2), pz + 9.5)
-        : trialId === "egg_drop"
-        ? new THREE.Vector3(px + 10.5, Math.max(3.8, py + 3.2), pz + 10.5)
-        : new THREE.Vector3(px + 9.5, Math.max(4.5, py + 5.5), pz + 9.5);
+      trialId === "sky_hoops" || trialId === "orbital_pad"
+        ? new THREE.Vector3(px + 2.5, Math.max(4.5, py + 4.8), pz + 13.5)
+        : trialId === "harbor_crossing" || trialId === "windmill_gauntlet"
+          ? new THREE.Vector3(px + 5.5, Math.max(4.8, py + 5.8), pz + 12.5)
+          : trialId === "canyon_jump"
+            ? new THREE.Vector3(px + 9.5, Math.max(3.5, py + 5.2), pz + 9.5)
+            : trialId === "egg_drop"
+              ? new THREE.Vector3(px + 10.5, Math.max(3.8, py + 3.2), pz + 10.5)
+              : new THREE.Vector3(px + 9.5, Math.max(4.5, py + 5.5), pz + 9.5);
 
     camera.position.lerp(targetCamPos, Math.min(1, delta * 4.5));
     camera.lookAt(px, Math.max(0.5, py + 0.8), pz);
@@ -496,69 +647,56 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
 
   return (
     <>
-      <color attach="background" args={["#EEF2F6"]} />
-      <fog attach="fog" args={["#EEF2F6", 28, 72]} />
+      <color attach="background" args={["#E0F2FE"]} />
+      <fog attach="fog" args={["#E0F2FE", 48, 125]} />
 
-      <ambientLight intensity={0.75} />
+      <ambientLight intensity={0.78} />
       <hemisphereLight args={["#FFFFFF", "#94A3B8", 0.55]} />
       <directionalLight
-        position={[14, 24, 14]}
+        position={[18, 30, 18]}
         intensity={1.2}
         castShadow
         shadow-mapSize-width={1024}
         shadow-mapSize-height={1024}
         shadow-camera-near={2}
-        shadow-camera-far={65}
-        shadow-camera-left={-22}
-        shadow-camera-right={22}
-        shadow-camera-top={22}
-        shadow-camera-bottom={-22}
+        shadow-camera-far={95}
+        shadow-camera-left={-35}
+        shadow-camera-right={35}
+        shadow-camera-top={35}
+        shadow-camera-bottom={-35}
       />
 
       {phase === "build" && (
         <OrbitControls
           makeDefault
-          target={[0, 1.2, 0]}
-          enablePan={false}
+          target={orbitTarget}
+          enablePan
           enableDamping
           dampingFactor={0.08}
           minDistance={5}
-          maxDistance={20}
+          maxDistance={65}
           maxPolarAngle={Math.PI / 2.04}
         />
       )}
 
-      {/* Build Mode: Clean Workbench Turntable (+ optional subtle condition preview) */}
-      {phase === "build" ? (
-        <>
-          <WorkbenchTurntable
-            environment={environment}
-            previewConditions={previewConditions}
-          />
-          {previewConditions && (
-            <WindStreaks wind={environment.wind} origin={WORKBENCH_ORIGIN} />
-          )}
-        </>
-      ) : (
-        /* Run Mode: Dedicated Proving Ground Stage + Live 3D Wind Streaks */
-        <>
-          <TrialArenaVisuals
-            trialId={trialId}
-            environment={environment}
-            phase={phase}
-            boulderPose={simSnap?.boulder}
-            wreckingBall={simSnap?.wreckingBall}
-          />
-          <WindStreaks
-            wind={environment.wind}
-            origin={simSnap ? simSnap.contraption.position : buildBasePos}
-          />
-        </>
-      )}
+      {/* Always show the live 3D Stage & Wind Streaks so you design for the actual course! */}
+      <TrialArenaVisuals
+        trialId={trialId}
+        environment={environment}
+        phase={phase}
+        boulderPose={simSnap?.boulder}
+        wreckingBall={simSnap?.wreckingBall}
+        windmills={simSnap?.windmills}
+        clearedHoopIds={simSnap?.clearedHoopIds}
+      />
+      <WindStreaks
+        wind={environment.wind}
+        origin={simSnap ? simSnap.contraption.position : buildBasePos}
+      />
 
-      {/* Build Mode: Contraption on Workbench + 3D Magnetic Sockets + Live Center-of-Mass Plumb-Bob */}
+      {/* Build Mode: Contraption in-place on the Stage Launchpad + 3D Magnetic Sockets + CoM Plumb-Bob */}
       {phase === "build" && (
-        <group position={WORKBENCH_ORIGIN}>
+        <group position={buildBasePos}>
           {Object.entries(parts).map(([id, part]) => {
             const localPos: Position = [
               part.position[0],

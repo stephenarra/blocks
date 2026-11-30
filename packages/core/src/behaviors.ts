@@ -29,6 +29,9 @@ export const BUILTIN_BEHAVIOR_TYPES = [
   "spinner",
   "thruster",
   "wheel",
+  "wing",
+  "float",
+  "fan",
   "path_follow",
   // Combat / Toybox interaction
   "bumper",
@@ -104,6 +107,31 @@ export const BUILTIN_BEHAVIOR_DEFINITIONS: readonly BehaviorDefinition[] = [
     description:
       "Provides rolling traction and forward drive force for ground vehicles.",
     defaultConfig: { driveSpeed: 10, grip: 1.0 },
+  },
+  {
+    type: "wing",
+    category: "motion",
+    label: "Aero Wing",
+    description:
+      "Generates aerodynamic lift and glide stability proportional to forward airspeed and air density.",
+    defaultConfig: { liftCoeff: 1.8, stallSpeed: 2.0 },
+  },
+  {
+    type: "float",
+    category: "motion",
+    label: "Buoyancy Float",
+    description:
+      "Generates upward buoyancy in water volumes to float boats, pontoons, and amphibious rigs.",
+    defaultConfig: { buoyancy: 3.4 },
+  },
+  {
+    type: "fan",
+    category: "motion",
+    label: "Air Fan",
+    description:
+      "Blows a directional wind jet that lifts or deflects nearby dynamic bodies and marbles.",
+    defaultStaticBody: true,
+    defaultConfig: { force: 22, range: 9 },
   },
   {
     type: "path_follow",

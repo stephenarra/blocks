@@ -520,6 +520,22 @@ const createWheelGeometry = (): THREE.BufferGeometry => {
   return geo;
 };
 
+const createPontoonGeometry = (): THREE.BufferGeometry => {
+  // Sleek rounded buoyant float aligned along the local Z axis
+  const geo = new THREE.CapsuleGeometry(0.36, 0.42, 8, 16);
+  geo.rotateX(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createFanGeometry = (): THREE.BufferGeometry => {
+  // Shrouded cylindrical turbine housing facing local -Z
+  const geo = new THREE.CylinderGeometry(0.46, 0.46, 0.72, 16);
+  geo.rotateX(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
 const geometryFactories = new Map<string, GeometryFactory>([
   ["cube", createCubeGeometry],
   ["sphere", createSphereGeometry],
@@ -538,6 +554,8 @@ const geometryFactories = new Map<string, GeometryFactory>([
   ["cockpit", createCockpitGeometry],
   ["hull", createHullGeometry],
   ["wing", createWingGeometry],
+  ["pontoon", createPontoonGeometry],
+  ["fan", createFanGeometry],
   ["thruster", createThrusterGeometry],
   ["wheel", createWheelGeometry],
   ["gyro", createGyroGeometry],

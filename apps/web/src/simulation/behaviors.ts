@@ -438,12 +438,71 @@ const createSpinnerBehavior = (): PartBehavior => ({
   },
 });
 
+const createWingBehavior = (): PartBehavior => ({
+  kind: "wing",
+  onTick: (dt, input, ctx) => {
+    const liftCoeff = Number(readParam(ctx, "liftCoeff", 1.8)) || 1.8;
+    const [vx, vy, vz] = ctx.getLinvel();
+    const horizSpeed = Math.hypot(vx, vz);
+    if (horizSpeed < 0.8) return;
+    // Aerodynamic lift proportional to forward airspeed + gentle glide damping
+    const lift = Math.min(28, horizSpeed * liftCoeff) - vy * 1.4;
+    ctx.applyImpulse([0, lift * dt, 0]);
+    if (input.moveX !== 0) {
+      ctx.applyTorqueImpulse([0, -input.moveX * 6 * dt, 0]);
+    }
+  },
+});
+
+const createFloatBehavior = (): PartBehavior => ({
+  kind: "float",
+  onTick: () => {
+    // Buoyancy force is applied cleanly per-part in SimulationRuntime's water-plane pass
+  },
+});
+
+const createFanBehavior = (): PartBehavior => ({
+  kind: "fan",
+  onTick: (dt, _input, ctx) => {
+    const needsSignal = readParam(ctx, "needsSignal", false) === true;
+    if (needsSignal && !ctx.isSignaled()) return;
+    const force = Number(readParam(ctx, "force", 22)) || 22;
+    const range = Number(readParam(ctx, "range", 9)) || 9;
+    const [fx, fy, fz] = ctx.getTranslation();
+    // Default blow direction is local -Z rotated by the part's quarter-turn
+    const ry = ((ctx.part.rotation?.[1] ?? 0) * Math.PI) / 2;
+    const dirX = -Math.sin(ry);
+    const dirZ = -Math.cos(ry);
+    const nearby = ctx
+      .queryNearbyBodies(range)
+      .filter((b) => b.physicsMode === "dynamic");
+    for (const other of nearby) {
+      const dx = other.position[0] - fx;
+      const dy = other.position[1] - fy;
+      const dz = other.position[2] - fz;
+      const along = dx * dirX + dz * dirZ;
+      const lateral = Math.hypot(dx - dirX * along, dz - dirZ * along);
+      if (along > -0.5 && along < range && lateral < 2.2 && Math.abs(dy) < 2.5) {
+        const falloff = Math.max(0.2, 1 - along / range);
+        other.applyImpulse([
+          dirX * force * falloff * dt,
+          force * 0.12 * falloff * dt,
+          dirZ * force * falloff * dt,
+        ]);
+      }
+    }
+  },
+});
+
 const BUILTIN_BEHAVIOR_EXECUTORS: readonly PartBehavior[] = [
   { kind: DEFAULT_PART_KIND },
   createPatrolBehavior(),
   createSpinnerBehavior(),
   createThrusterBehavior(),
   createWheelBehavior(),
+  createWingBehavior(),
+  createFloatBehavior(),
+  createFanBehavior(),
   createBumperBehavior(),
   createTurretBehavior(),
   createSensorBehavior(),

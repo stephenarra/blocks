@@ -27,6 +27,8 @@ export const LITE_PART_KINDS = [
   "cube",
   "wedge",
   "wheel",
+  "wing",
+  "pontoon",
   "thruster",
   "bumper",
 ] as const;
@@ -91,6 +93,26 @@ export const LITE_PART_SPECS: Record<LitePartKind, LitePartSpec> = {
     friction: 0.12,
     restitution: 0.18,
   },
+  wing: {
+    kind: "wing",
+    label: "Wing",
+    shortHint: "Aero foil — generates 3D lift & lets you bank/glide",
+    color: "#38BDF8",
+    material: "glossy",
+    mass: 0.55,
+    friction: 0.35,
+    restitution: 0.12,
+  },
+  pontoon: {
+    kind: "pontoon",
+    label: "Float",
+    shortHint: "Buoyant pontoon — floats in water & stabilizes hulls",
+    color: "#FACC15",
+    material: "glossy",
+    mass: 0.45,
+    friction: 0.28,
+    restitution: 0.25,
+  },
   thruster: {
     kind: "thruster",
     label: "Thruster",
@@ -117,6 +139,8 @@ export const LITE_PLACEABLE_PARTS: readonly LitePartKind[] = [
   "cube",
   "wedge",
   "wheel",
+  "wing",
+  "pontoon",
   "thruster",
   "bumper",
 ];
@@ -127,6 +151,19 @@ export const LITE_MAX_PARTS = 28;
 export const THRUSTER_BASE_FORCE = 45;
 export const THRUSTER_BOOST_FORCE = 68;
 
+export interface TrialUpdraftZone {
+  center: Position;
+  radius: number;
+  height: number;
+  lift: number;
+}
+
+export interface TrialHoop {
+  id: string;
+  position: Position;
+  radius: number;
+}
+
 export interface TrialEnvironment {
   /** Vertical gravity acceleration in m/s² (negative = downward, e.g. -9.8 Earth, -4.5 Moon, -16 Heavy) */
   gravity: number;
@@ -136,6 +173,12 @@ export interface TrialEnvironment {
   airDensity: number;
   /** Arena surface friction (0.12 = Ice, 0.65 = Standard, 0.95 = High-Grip) */
   surfaceFriction: number;
+  /** Optional water plane elevation Y (null/undefined = dry course) */
+  waterLevel?: number | null;
+  /** Optional water current velocity [vx, 0, vz] when waterLevel is active */
+  waterCurrent?: Position;
+  /** Optional vertical thermal updraft columns */
+  updrafts?: readonly TrialUpdraftZone[];
 }
 
 export const GRAVITY_PRESETS = [
@@ -546,9 +589,13 @@ export const analyzeContraption = (
   };
 };
 
-// ── 4 Short, Punchy 3D Physics Trials ───────────────────────────────────────
+// ── 3D Physics Stages ───────────────────────────────────────────────────────
 
 export type ProvingTrialId =
+  | "sky_hoops"
+  | "harbor_crossing"
+  | "windmill_gauntlet"
+  | "orbital_pad"
   | "canyon_jump"
   | "wrecking_ball"
   | "egg_drop"
@@ -563,8 +610,14 @@ export interface ProvingTrialDefinition {
   durationSec: number;
   /** World spawn position for the bottom of the contraption */
   spawnPosition: Position;
-  /** Default camera position in Build Mode */
+  /** Default camera position in Build Mode (Focus Pad) */
   buildCameraPos: Position;
+  /** Wide overview camera position for Scout Course mode */
+  scoutCameraPos?: Position;
+  /** Target lookAt point for Scout Course mode */
+  scoutTargetPos?: Position;
+  /** Optional 3D sky hoops/waypoints to fly through */
+  hoops?: readonly TrialHoop[];
   /** Default environmental conditions for this course */
   environment: TrialEnvironment;
   /** Default starter blueprint */
@@ -595,6 +648,60 @@ export const createTrialStarterParts = (
   trialId: ProvingTrialId
 ): Record<string, Part> => {
   switch (trialId) {
+    case "sky_hoops":
+      // Sleek starter glider with wings, tail fin & rear thruster — tune wings/balance to bank through 3D hoops!
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        nose: makePart("wedge", [0, 1, -1], [0, 0, 0]),
+        tail: makePart("cube", [0, 1, 1]),
+        wing_l1: makePart("wing", [-1, 1, 0]),
+        wing_l2: makePart("wing", [-2, 1, 0]),
+        wing_r1: makePart("wing", [1, 1, 0]),
+        wing_r2: makePart("wing", [2, 1, 0]),
+        thruster_back: makePart("thruster", [0, 1, 2], [0, 0, 0]),
+        wheel_f: makePart("wheel", [0, 0, -1]),
+        wheel_b: makePart("wheel", [0, 0, 1]),
+      };
+
+    case "harbor_crossing":
+      // Amphibious catamaran starter with twin floats, rear thruster & front wheels to climb the island ramp!
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        deck_l: makePart("cube", [-1, 1, 0]),
+        deck_r: makePart("cube", [1, 1, 0]),
+        float_fl: makePart("pontoon", [-1, 0, -1]),
+        float_fr: makePart("pontoon", [1, 0, -1]),
+        float_bl: makePart("pontoon", [-1, 0, 1]),
+        float_br: makePart("pontoon", [1, 0, 1]),
+        thruster_c: makePart("thruster", [0, 1, 1], [0, 0, 0]),
+      };
+
+    case "windmill_gauntlet":
+      // Armored runner with low wide wheelbase & wedge plow to dodge/shove past spinning windmills
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        f_front: makePart("cube", [0, 1, -1]),
+        plow_c: makePart("wedge", [0, 1, -2], [0, 0, 0]),
+        f_back: makePart("cube", [0, 1, 1]),
+        w_fl: makePart("wheel", [-1, 0, -1]),
+        w_fr: makePart("wheel", [1, 0, -1]),
+        w_bl: makePart("wheel", [-1, 0, 1]),
+        w_br: makePart("wheel", [1, 0, 1]),
+        t_back: makePart("thruster", [0, 1, 2], [0, 0, 0]),
+      };
+
+    case "orbital_pad":
+      // 3D lunar lander with bottom lift thrusters, side stabilizers & bumper landing pads
+      return {
+        core: makePart("cockpit", [0, 2, 0]),
+        strut_l: makePart("cube", [-1, 1, 0]),
+        strut_r: makePart("cube", [1, 1, 0]),
+        leg_l: makePart("bumper", [-1, 0, 0]),
+        leg_r: makePart("bumper", [1, 0, 0]),
+        lift_c: makePart("thruster", [0, 1, 0], [1, 0, 0]),
+        push_b: makePart("thruster", [0, 2, 1], [0, 0, 0]),
+      };
+
     case "canyon_jump":
       // Simple starter buggy with 4 wheels + 1 frame — needs thrusters or balance to clear the gap!
       return {
@@ -647,6 +754,91 @@ export const createTrialStarterParts = (
 
 export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
   {
+    id: "sky_hoops",
+    name: "Sky Hoops",
+    tagline: "Glide & bank a 3D aircraft through staggered sky rings & thermal updrafts",
+    goalText: "Fly through all 3 Sky Hoops (use A/D to bank, W/S to pitch, Space to boost)",
+    hintText: "Wings create real lift from airspeed — balance Wings + Thrusters and ride the cyan thermal!",
+    durationSec: 22,
+    spawnPosition: [0, 8.6, 12],
+    buildCameraPos: [7.5, 13.5, 20.5],
+    scoutCameraPos: [26, 22, 10],
+    scoutTargetPos: [1, 9, -14],
+    hoops: [
+      { id: "hoop_1", position: [0, 9.2, -6], radius: 3.4 },
+      { id: "hoop_2", position: [4.5, 11.4, -20], radius: 3.4 },
+      { id: "hoop_3", position: [-2.0, 9.6, -34], radius: 3.6 },
+    ],
+    environment: {
+      gravity: -9.5,
+      wind: [3.2, 0, 0],
+      airDensity: 1.25,
+      surfaceFriction: 0.45,
+      updrafts: [{ center: [2.5, 6, -13], radius: 4.5, height: 18, lift: 18 }],
+    },
+    starterParts: () => createTrialStarterParts("sky_hoops"),
+  },
+  {
+    id: "harbor_crossing",
+    name: "Harbor Crossing",
+    tagline: "Cross a live water channel with cross-current & climb the island ramp",
+    goalText: "Float across the harbor and reach the green island beacon (A/D steer, Space boost)",
+    hintText: "Floats give buoyancy & wide outriggers stop capsizing; add Wheels to climb the island ramp!",
+    durationSec: 22,
+    spawnPosition: [0, 1.4, 12],
+    buildCameraPos: [7.5, 6.2, 20.5],
+    scoutCameraPos: [24, 18, 6],
+    scoutTargetPos: [0, 1.5, -5],
+    environment: {
+      gravity: -10.5,
+      wind: [2.5, 0, 0],
+      airDensity: 1.0,
+      surfaceFriction: 0.65,
+      waterLevel: 0.0,
+      waterCurrent: [3.8, 0, 0],
+    },
+    starterParts: () => createTrialStarterParts("harbor_crossing"),
+  },
+  {
+    id: "windmill_gauntlet",
+    name: "Windmill Gauntlet",
+    tagline: "Weave past giant spinning 3D windmills & a crosswind ramp to the goal",
+    goalText: "Pass both spinning windmills and reach the green finish pad (A/D steer, Space boost)",
+    hintText: "Wide low Wheelbase + front Armor plow shrugs off windmill glances; steer around the blades!",
+    durationSec: 20,
+    spawnPosition: [0, 0.8, 14],
+    buildCameraPos: [7.5, 5.8, 22.5],
+    scoutCameraPos: [24, 17, 6],
+    scoutTargetPos: [0, 2.5, -6],
+    environment: {
+      gravity: -10.8,
+      wind: [6.5, 0, 0],
+      airDensity: 1.0,
+      surfaceFriction: 0.65,
+    },
+    starterParts: () => createTrialStarterParts("windmill_gauntlet"),
+  },
+  {
+    id: "orbital_pad",
+    name: "3D Rocket Pad",
+    tagline: "Fly a balanced low-G lander through a sky gate onto an elevated floating pad",
+    goalText: "Pass the sky gate and land softly on the elevated green pad (WASD tilt, Space thrust)",
+    hintText: "Mount bottom Thrusters for lift, rear Thrusters for travel, and Bumpers as landing legs!",
+    durationSec: 22,
+    spawnPosition: [0, 0.8, 8],
+    buildCameraPos: [7.5, 6.0, 16.5],
+    scoutCameraPos: [24, 18, 8],
+    scoutTargetPos: [3, 7, -8],
+    hoops: [{ id: "gate_1", position: [3.5, 10.5, -6], radius: 3.6 }],
+    environment: {
+      gravity: -4.6,
+      wind: [0, 0, 0],
+      airDensity: 0.2,
+      surfaceFriction: 0.75,
+    },
+    starterParts: () => createTrialStarterParts("orbital_pad"),
+  },
+  {
     id: "canyon_jump",
     name: "Canyon Jump",
     tagline: "Launch off the 3D ramp through a live crosswind",
@@ -654,7 +846,9 @@ export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
     hintText: "Crosswind pushes tall builds sideways — stay low & add rear Thrusters!",
     durationSec: 12,
     spawnPosition: [0, 0.6, 8],
-    buildCameraPos: [7.5, 5.5, 8.5],
+    buildCameraPos: [7.5, 5.5, 16.5],
+    scoutCameraPos: [22, 15, 6],
+    scoutTargetPos: [0, 1, -8],
     environment: {
       gravity: -10.5,
       wind: [8.5, 0, 0],

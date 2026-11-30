@@ -156,14 +156,21 @@ describe("Parts & Assemblies", () => {
     expect(store.localState.soundEnabled).toBe(false);
 
     expect(store.localState.playMode).toBe(false);
+    expect(store.localState.executionMode).toBe("edit");
     expect(store.sharedState.workspaceMode).toBe("lab");
     store.actions.togglePlayMode();
+    expect(store.localState.playMode).toBe(true);
+    expect(store.localState.executionMode).toBe("test");
+    store.actions.setExecutionMode("live");
+    expect(store.localState.executionMode).toBe("live");
     expect(store.localState.playMode).toBe(true);
     store.actions.setWorkspaceMode("sculpt");
     expect(store.sharedState.workspaceMode).toBe("sculpt");
     expect(store.localState.playMode).toBe(false);
+    expect(store.localState.executionMode).toBe("edit");
     store.actions.setPlayMode(true);
     expect(store.localState.playMode).toBe(true);
+    expect(store.localState.executionMode).toBe("test");
   });
 
   it("supports undo and redo via direct Yjs transactions", () => {

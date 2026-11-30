@@ -32,6 +32,7 @@ import {
   type Command,
   type CommandResult,
   type DetailScale,
+  type ExecutionMode,
   type Layer,
   type MaterialId,
   type Part,
@@ -231,6 +232,7 @@ export const createStore = (model: Model) => {
     for (const action of actionsFromPeers) {
       if (action.type === "set_test_running") {
         localState.playMode = action.running;
+        localState.executionMode = action.running ? "test" : "edit";
         if (action.running) {
           localState.selected = [];
           localState.wireSourcePartId = null;
@@ -807,9 +809,14 @@ export const createStore = (model: Model) => {
       }
     },
 
-    setPlayMode: (playMode: boolean, options?: { broadcast?: boolean }) => {
-      localState.playMode = playMode;
-      if (playMode) {
+    setExecutionMode: (
+      executionMode: ExecutionMode,
+      options?: { broadcast?: boolean }
+    ) => {
+      const running = executionMode !== "edit";
+      localState.executionMode = executionMode;
+      localState.playMode = running;
+      if (executionMode === "test") {
         localState.selected = [];
         localState.wireSourcePartId = null;
       }
@@ -819,19 +826,26 @@ export const createStore = (model: Model) => {
       ) {
         sendRemoteSimAction(
           sync.provider.awareness as unknown as SimAwarenessLike,
-          { type: "set_test_running", running: playMode }
+          { type: "set_test_running", running }
         );
       }
     },
 
+    setPlayMode: (playMode: boolean, options?: { broadcast?: boolean }) => {
+      actions.setExecutionMode(playMode ? "test" : "edit", options);
+    },
+
     togglePlayMode: () => {
-      actions.setPlayMode(!localState.playMode);
+      actions.setExecutionMode(
+        localState.executionMode === "edit" ? "test" : "edit"
+      );
     },
 
     setWorkspaceMode: (workspaceMode: WorkspaceMode) => {
       actions.dispatch({ type: "set_workspace_mode", mode: workspaceMode });
       localState.selected = [];
       localState.wireSourcePartId = null;
+      localState.executionMode = "edit";
       localState.playMode = false;
       if (workspaceMode === "sculpt" && localState.mode === WIRE_MODE) {
         actions.setMode(DRAW_MODE);

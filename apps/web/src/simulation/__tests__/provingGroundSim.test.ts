@@ -127,4 +127,32 @@ describe("ProvingGroundSimulation (Rapier 3D)", () => {
     expect(snap.contraption.position[0]).toBeGreaterThan(1.0);
     sim.dispose();
   });
+
+  it("floats pontoon rigs in Harbor Crossing water and spins windmills in Windmill Gauntlet", async () => {
+    const boatParts = createTrialStarterParts("harbor_crossing");
+    const harborSim = await ProvingGroundSimulation.create(
+      "harbor_crossing",
+      boatParts
+    );
+
+    let harborSnap = harborSim.getSnapshot();
+    for (let i = 0; i < 150; i++) {
+      harborSnap = harborSim.step(1 / 60, { boost: true, steer: 0, pitch: 0 });
+    }
+    // Pontoon catamaran should launch into the harbor and stay afloat (above seafloor -4.5)
+    expect(harborSnap.contraption.position[2]).toBeLessThan(8);
+    expect(harborSnap.contraption.position[1]).toBeGreaterThan(-1.5);
+    harborSim.dispose();
+
+    const runnerParts = createTrialStarterParts("windmill_gauntlet");
+    const wmSim = await ProvingGroundSimulation.create(
+      "windmill_gauntlet",
+      runnerParts
+    );
+    const beforeAngle = wmSim.getSnapshot().windmills[0]?.angle ?? 0;
+    const afterSnap = wmSim.step(0.5, { boost: false, steer: 0, pitch: 0 });
+    expect(afterSnap.windmills.length).toBe(2);
+    expect(afterSnap.windmills[0]!.angle).not.toBe(beforeAngle);
+    wmSim.dispose();
+  });
 });

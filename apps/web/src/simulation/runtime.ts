@@ -175,17 +175,38 @@ interface InternalBodyEntry {
   }>;
 }
 
+export interface WindZoneConfig {
+  center: Position;
+  halfExtents: Position;
+  velocity: Position;
+}
+
+export interface SimulationRuntimeOptions {
+  gravity?: Position;
+  groundY?: number;
+  wind?: Position;
+  airDensity?: number;
+  waterLevel?: number | null;
+  waterCurrent?: Position;
+  windZones?: readonly WindZoneConfig[];
+}
+
 /**
  * Boots an ephemeral Rapier WASM physics world from a SceneState snapshot.
  * Never mutates the source SceneState or Y.Doc; call `dispose()` on Stop.
  */
 export const createSimulationRuntime = async (
   sceneState: SceneState,
-  options: { gravity?: Position; groundY?: number } = {}
+  options: SimulationRuntimeOptions = {}
 ): Promise<SimulationRuntime> => {
   const RAPIER = await loadRapier();
   const [gx, gy, gz] = options.gravity ?? [0, -14, 0];
   const world = new RAPIER.World({ x: gx, y: gy, z: gz });
+  const globalWind = options.wind ?? [0, 0, 0];
+  const airDensity = options.airDensity ?? 1.0;
+  const waterLevel = options.waterLevel ?? null;
+  const waterCurrent = options.waterCurrent ?? [0, 0, 0];
+  const windZones = options.windZones ?? [];
 
   // Static ground plane matching the centered editor floor (y = -0.5)
   const groundY = options.groundY ?? -0.5;
@@ -512,6 +533,58 @@ export const createSimulationRuntime = async (
       for (const entry of entries.values()) {
         for (const { behavior, ctx } of entry.behaviors) {
           behavior.onTick?.(clampedDt, input, ctx);
+        }
+
+        // Unified Environment Fields (global wind, local updraft/wind zones, water buoyancy & current)
+        if (entry.body.physicsMode === "dynamic") {
+          const rb = entry.rigidBody;
+          const pos = rb.translation();
+          const vel = rb.linvel();
+          let wx = globalWind[0];
+          let wy = globalWind[1];
+          let wz = globalWind[2];
+
+          for (const zone of windZones) {
+            if (
+              Math.abs(pos.x - zone.center[0]) <= zone.halfExtents[0] &&
+              Math.abs(pos.y - zone.center[1]) <= zone.halfExtents[1] &&
+              Math.abs(pos.z - zone.center[2]) <= zone.halfExtents[2]
+            ) {
+              wx += zone.velocity[0];
+              wy += zone.velocity[1];
+              wz += zone.velocity[2];
+            }
+          }
+
+          if (wx !== 0 || wy !== 0 || wz !== 0 || airDensity !== 1) {
+            const dragCoeff = 0.08 * airDensity * Math.max(1, entry.body.parts.length * 0.35);
+            rb.applyImpulse(
+              {
+                x: (wx - vel.x) * dragCoeff * clampedDt,
+                y: (wy - vel.y) * dragCoeff * clampedDt,
+                z: (wz - vel.z) * dragCoeff * clampedDt,
+              },
+              true
+            );
+          }
+
+          if (waterLevel !== null && pos.y < waterLevel + 0.6) {
+            const depth = Math.min(2.5, Math.max(0, waterLevel + 0.6 - pos.y));
+            let floatFactor = 0;
+            for (const p of entry.body.parts) {
+              floatFactor += p.kind === "pontoon" ? 3.2 : p.kind === "wedge" ? 0.35 : 0.75;
+            }
+            const buoyancyImpulse = floatFactor * depth * Math.abs(gy) * 0.42 * clampedDt;
+            const waterDrag = 2.6 * clampedDt;
+            rb.applyImpulse(
+              {
+                x: (waterCurrent[0] - vel.x) * waterDrag,
+                y: buoyancyImpulse - vel.y * waterDrag * 1.4,
+                z: (waterCurrent[2] - vel.z) * waterDrag,
+              },
+              true
+            );
+          }
         }
       }
 

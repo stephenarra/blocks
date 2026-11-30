@@ -21,25 +21,36 @@ Every catalog in Blocks uses `createRegistry<T>(initialItems, getKey, defaultKey
 
 ---
 
-## 0.5. `ExperienceProfile`, `Capability` & `Behavior` (`packages/core/src/experiences.ts`, `behaviors.ts`)
+## 0.5. The 4-Layer Composable Architecture (`packages/core/src/experiences.ts`, `behaviors.ts`)
 
-Inspired by `@ui-sdk/core` and Unity's component model, Blocks separates **headless data & attachable object `Behavior`s** from **workspace `Capability` modules** and **thin experience UI shells**. Each mode (`lite`, `shipyard`, `defense`, `party`, `toybox`, `studio`, `engineering`) is a declarative `ExperienceProfile` registered in `experienceProfileRegistry`:
+Inspired by `@ui-sdk/core` and Unity's component model, Blocks cleanly separates **what the world is**, **how it executes**, **what stage/rules wrap it**, and **what UI shell controls it**:
+
+1. **Layer 1 — Scene & Physics Primitives (`@blocks/core`)**: `Part`, `Assembly`, `Wire`, `Behavior` (`thruster`, `wheel`, `wing`, `float`, `bumper`, `spinner`, `fan`, `patrol`, `turret`, `logic_gate`, ...), and `EnvironmentField` (gravity, 3D wind/updraft zones, water buoyancy plane, surface grip).
+2. **Layer 2 — Execution Flow (`ExecutionMode`: `"edit" | "test" | "live"`)**:
+   - **`edit`**: Frozen blueprint sculpting.
+   - **`test`**: Ephemeral snapshot physics run with 1-tap reset back to blueprint.
+   - **`live`**: Continuous simulation *while* placing, erasing, or tweaking parts directly in the live world.
+3. **Layer 3 — Stage (Optional)**: World course/arena, launchpad, moving hazards, goals, camera presets (`Focus Pad` ↔ `Scout Course`), and multiplayer rules (`GameMode`).
+4. **Layer 4 — Shell (`ShellMode`: `"studio" | "workshop" | "spectator"`)**: The UI chrome around the canvas — full Studio dock (no artificial Lite/Studio toggle), constrained Workshop dock driven by a Stage's part budget, or Play-only/Broadcast HUD.
+
+Each mode (`lite`, `shipyard`, `defense`, `party`, `toybox`, `studio`, `engineering`) is a declarative `ExperienceProfile` registered in `experienceProfileRegistry`:
 
 ```ts
 export interface ExperienceProfile {
-  id: ExperienceLevel;                  // "lite" | "shipyard" | "defense" | "party" | "toybox" | "studio" | "engineering"
+  id: ExperienceLevel;
   label: string;
   summary: string;
   route: string;
-  workspaceMode: WorkspaceMode;         // "sculpt" | "lab"
+  shell: ShellMode;                     // "studio" | "workshop" | "spectator"
+  defaultExecutionMode: ExecutionMode;  // "edit" | "test" | "live"
   allowedPartKinds: readonly string[] | "all";
   allowedBehaviors: readonly BuiltinBehaviorType[] | "all";
-  detailScales: readonly DetailScale[]; // [1] in Lite/Shipyard/Defense; [1, 0.5, 0.25] in Studio
+  detailScales: readonly DetailScale[];
   maxParts: number | null;
   allowLayers: boolean;
   allowWires: boolean;
   allowStretch: boolean;
-  capabilities: readonly CapabilityId[]; // Composable input tools, sim systems, multiplayer & camera rigs
+  capabilities: readonly CapabilityId[];
   multiplayer: "none" | "yjs_cobuild" | "two_channel_arena";
 }
 ```

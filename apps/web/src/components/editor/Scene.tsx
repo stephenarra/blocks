@@ -26,10 +26,11 @@ const DEFAULT_CAMERA_POS: [number, number, number] = [18, 15, 18];
 
 export default function Scene() {
   const [drag, setDrag] = useState(false);
-  const { playMode, environment, showPerfHud } = useLocalState();
+  const { executionMode, environment, showPerfHud } = useLocalState();
   const sharedState = useSharedState();
   const activeEnvironmentId = sharedState.environmentId ?? environment;
   const env = getEnvironmentPreset(activeEnvironmentId);
+  const isEditing = executionMode !== "test";
 
   const dragProps = {
     onDragStart: () => setDrag(true),
@@ -52,13 +53,18 @@ export default function Scene() {
       <Lights environmentId={activeEnvironmentId} />
 
       <UserIndication />
-      {!playMode && <SelectedCubes />}
+      {isEditing && <SelectedCubes />}
 
-      {playMode ? (
+      {executionMode === "test" ? (
         <>
           <Background />
           <PlaySimulation sceneState={sharedState as never} />
         </>
+      ) : executionMode === "live" ? (
+        <PointerControls {...dragProps}>
+          <Background />
+          <PlaySimulation sceneState={sharedState as never} liveSync />
+        </PointerControls>
       ) : (
         <PointerControls {...dragProps}>
           <Background />

@@ -22,6 +22,8 @@ import Wires from "./Wires";
 
 interface PlaySimulationProps {
   sceneState: SceneState;
+  /** When true (Live Build mode), blueprint edits hot-sync into the running physics world */
+  liveSync?: boolean;
   /** Optional standalone reset trigger (used by Playable 3D Postcards outside StoreProvider) */
   resetSeq?: number;
   /** Optional standalone trigger to drop a physics sphere onto the creation */
@@ -117,6 +119,7 @@ const SimulatedBodyMesh = ({
  */
 export default function PlaySimulation({
   sceneState,
+  liveSync = false,
   resetSeq = 0,
   dropBallSeq = 0,
   blastOnClick = false,
@@ -255,6 +258,14 @@ export default function PlaySimulation({
     };
   }, [physicsResetSeq]);
 
+  // Hot-sync blueprint edits into the live Rapier world while in Live Build mode
+  useEffect(() => {
+    if (!liveSync) return;
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+    runtime.syncBlueprint(sceneState);
+  }, [liveSync, sceneState]);
+
   useFrame((_, delta) => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
@@ -359,6 +370,8 @@ export default function PlaySimulation({
   };
 
   const handleInteract = (body: SimulatedBody, e: ThreeEvent<MouseEvent>) => {
+    // In Live Build mode, let PointerControls handle click/place/erase gestures
+    if (liveSync) return;
     const runtime = runtimeRef.current;
     if (!runtime) return;
 

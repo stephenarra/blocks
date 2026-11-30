@@ -34,6 +34,20 @@ export interface ProvingBodyPose {
   quaternion: Quaternion;
 }
 
+export interface PilotControls {
+  boost: boolean;
+  /** -1 = left, +1 = right */
+  steer: number;
+  /** -1 = nose down / backward, +1 = nose up / forward */
+  pitch: number;
+}
+
+export interface WindmillPose {
+  position: Position;
+  angle: number;
+  length: number;
+}
+
 export interface ProvingSimSnapshot {
   trialId: ProvingTrialId;
   elapsed: number;
@@ -47,6 +61,8 @@ export interface ProvingSimSnapshot {
     position: Position;
     radius: number;
   } | null;
+  windmills: readonly WindmillPose[];
+  clearedHoopIds: readonly string[];
   thrustersFiring: boolean;
   speed: number;
   coreY: number;
@@ -81,9 +97,19 @@ export class ProvingGroundSimulation {
   private contraptionBody: InstanceType<RapierModule["RigidBody"]>;
   private boulderBody: InstanceType<RapierModule["RigidBody"]> | null = null;
   private wreckingBody: InstanceType<RapierModule["RigidBody"]> | null = null;
+  private windmillEntries: Array<{
+    body: InstanceType<RapierModule["RigidBody"]>;
+    position: Position;
+    speed: number;
+    phase: number;
+    length: number;
+  }> = [];
+  private clearedHoops = new Set<string>();
 
   private coreLocalOffset: THREE.Vector3;
   private wheelOffsets: THREE.Vector3[] = [];
+  private wingOffsets: THREE.Vector3[] = [];
+  private floatOffsets: THREE.Vector3[] = [];
   private thrusters: InternalThruster[] = [];
   private bumperCount = 0;
   private totalMass = 1;
@@ -177,6 +203,12 @@ export class ProvingGroundSimulation {
       } else if (kind === "bumper") {
         colDesc = RAPIER.ColliderDesc.ball(0.52);
         this.bumperCount++;
+      } else if (kind === "wing") {
+        colDesc = RAPIER.ColliderDesc.cuboid(0.5, 0.16, 0.5);
+        this.wingOffsets.push(new THREE.Vector3(lx, ly, lz));
+      } else if (kind === "pontoon") {
+        colDesc = RAPIER.ColliderDesc.cuboid(0.42, 0.42, 0.52);
+        this.floatOffsets.push(new THREE.Vector3(lx, ly, lz));
       } else {
         colDesc = RAPIER.ColliderDesc.cuboid(0.49, 0.49, 0.49);
       }
@@ -267,6 +299,71 @@ export class ProvingGroundSimulation {
   private buildArena(trialId: ProvingTrialId) {
     const f = this.environment.surfaceFriction;
     switch (trialId) {
+      case "sky_hoops": {
+        // High cliff takeoff runway at y = 8 + distant landing mesa
+        this.addStaticBox(0, 7.0, 10.5, 4.5, 1, 6.5, 0, f, 0.1);
+        this.addStaticBox(0, 7.4, 2.5, 4.5, 0.7, 2.4, 0.16, f * 0.85, 0.1);
+        this.addStaticBox(-2.0, 4.5, -45, 7.5, 1, 7.5, 0, f, 0.15);
+        break;
+      }
+
+      case "harbor_crossing": {
+        // Start dock at z = 12, sloped launch apron into water (y = 0), rock hazards, and sloped island ramp at z = -18
+        this.addStaticBox(0, 0.2, 12.5, 5.0, 1.0, 4.5, 0, f, 0.12);
+        this.addStaticBox(0, -0.45, 6.6, 5.0, 0.6, 2.6, -0.26, f, 0.12);
+        // Seafloor so sinking builds hit bottom clearly
+        this.addStaticBox(0, -4.5, -5, 24, 0.6, 26, 0, 0.7, 0.1);
+        // Two rocky harbor pillars to steer around
+        this.addStaticBox(-3.5, 0.5, -2.5, 1.5, 2.5, 1.5, 0, 0.5, 0.3);
+        this.addStaticBox(4.2, 0.5, -9.0, 1.6, 2.5, 1.6, 0, 0.5, 0.3);
+        // Sloped beach ramp leading up onto the green target island
+        this.addStaticBox(0, -0.35, -15.0, 6.5, 0.6, 3.4, 0.25, f, 0.12);
+        this.addStaticBox(0, 0.45, -22.0, 7.0, 1.0, 5.0, 0, f, 0.12);
+        break;
+      }
+
+      case "windmill_gauntlet": {
+        // Elevated track with two giant kinematic spinning windmill sweepers
+        this.addStaticBox(0, -1, 13.5, 5.5, 1, 4.5, 0, f, 0.1);
+        this.addStaticBox(0, -1, 0.0, 5.2, 1, 9.5, 0, f, 0.1);
+        this.addStaticBox(0, -1, -15.5, 6.0, 1, 6.5, 0, f, 0.1);
+        // Two spinning windmill blade bars sweeping across the track
+        const defs: Array<{ pos: Position; speed: number; phase: number; length: number }> = [
+          { pos: [0, 1.4, 3.5], speed: 1.65, phase: 0, length: 9.2 },
+          { pos: [0, 1.4, -5.5], speed: -1.95, phase: 1.1, length: 9.2 },
+        ];
+        for (const d of defs) {
+          const wb = this.world.createRigidBody(
+            this.RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
+              d.pos[0],
+              d.pos[1],
+              d.pos[2]
+            )
+          );
+          this.world.createCollider(
+            this.RAPIER.ColliderDesc.cuboid(d.length * 0.5, 0.55, 0.45)
+              .setFriction(0.35)
+              .setRestitution(0.55),
+            wb
+          );
+          this.windmillEntries.push({
+            body: wb,
+            position: d.pos,
+            speed: d.speed,
+            phase: d.phase,
+            length: d.length,
+          });
+        }
+        break;
+      }
+
+      case "orbital_pad": {
+        // Start launch pad at [0, 0, 8] + elevated floating landing pad at [6, 9, -20]
+        this.addStaticBox(0, -1, 8, 4.5, 1, 4.5, 0, f, 0.15);
+        this.addStaticBox(6, 8.0, -20, 5.5, 1, 5.5, 0, f, 0.18);
+        break;
+      }
+
       case "canyon_jump": {
         this.addStaticBox(0, -1, 6.5, 4.5, 1, 5.5, 0, f, 0.1);
         this.addStaticBox(-4.6, 0.35, 6.5, 0.25, 0.35, 5.5, 0, 0.2, 0.3);
@@ -330,21 +427,30 @@ export class ProvingGroundSimulation {
       .add(new THREE.Vector3(t.x, t.y, t.z));
   }
 
-  public step(deltaSec: number, boostHeld = false): ProvingSimSnapshot {
+  public step(
+    deltaSec: number,
+    controlsOrBoost: boolean | PilotControls = false
+  ): ProvingSimSnapshot {
     if (this.disposed) return this.getSnapshot();
+
+    const controls: PilotControls =
+      typeof controlsOrBoost === "boolean"
+        ? { boost: controlsOrBoost, steer: 0, pitch: 0 }
+        : controlsOrBoost;
 
     const clamped = Math.min(0.05, Math.max(0, deltaSec));
     this.accumulator += clamped;
 
     while (this.accumulator >= FIXED_DT) {
-      this.stepFixed(FIXED_DT, boostHeld);
+      this.stepFixed(FIXED_DT, controls);
       this.accumulator -= FIXED_DT;
     }
 
     return this.getSnapshot();
   }
 
-  private stepFixed(dt: number, boostHeld: boolean) {
+  private stepFixed(dt: number, controls: PilotControls) {
+    const boostHeld = controls.boost;
     if (this.status !== "running") {
       this.world.step();
       return;
@@ -352,7 +458,7 @@ export class ProvingGroundSimulation {
 
     this.elapsed += dt;
 
-    // 1. Update wrecking ball pendulum
+    // 1. Update wrecking ball pendulum & spinning windmill sweepers
     if (this.wreckingBody) {
       const pivotY = 9.5;
       const ropeLen = 8.0;
@@ -363,25 +469,151 @@ export class ProvingGroundSimulation {
       this.wreckingBody.setNextKinematicTranslation({ x: wx, y: wy, z: 0 });
     }
 
+    for (const wm of this.windmillEntries) {
+      const angle = wm.phase + this.elapsed * wm.speed;
+      tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+      wm.body.setNextKinematicRotation({
+        x: tempQuat.x,
+        y: tempQuat.y,
+        z: tempQuat.z,
+        w: tempQuat.w,
+      });
+    }
+
     const pos = this.contraptionBody.translation();
     const rot = this.contraptionBody.rotation();
     const linvel = this.contraptionBody.linvel();
     tempQuat.set(rot.x, rot.y, rot.z, rot.w);
 
-    // 2. Real 3D Aerodynamic Drag & Wind (depends on exposed 3D silhouette areas!)
-    const { airDensity, wind } = this.environment;
+    // 2. Real 3D Aerodynamic Drag, Wind, Thermal Updrafts, Wings & Water Buoyancy
+    const { airDensity, wind, waterLevel, waterCurrent, updrafts } = this.environment;
+    let localWindX = wind[0];
+    let localWindY = wind[1];
+    let localWindZ = wind[2];
+
+    if (updrafts && updrafts.length > 0) {
+      for (const up of updrafts) {
+        const horizDist = Math.hypot(pos.x - up.center[0], pos.z - up.center[2]);
+        if (
+          horizDist <= up.radius &&
+          pos.y >= up.center[1] - up.height * 0.5 &&
+          pos.y <= up.center[1] + up.height * 0.5
+        ) {
+          localWindY += up.lift;
+        }
+      }
+    }
+
     if (airDensity > 0.01) {
-      const relVx = linvel.x - wind[0];
-      const relVy = linvel.y - wind[1];
-      const relVz = linvel.z - wind[2];
-      // Drag coefficient scaled so Thick Air (2.8) + wide canopy genuinely parachutes,
-      // and Crosswind (8.5..16 m/s) pushes tall/broad builds noticeably sideways!
-      const dragK = 0.065 * airDensity;
+      const relVx = linvel.x - localWindX;
+      const relVy = linvel.y - localWindY;
+      const relVz = linvel.z - localWindZ;
+      const dragK = 0.055 * airDensity;
       const fx = Math.max(-160, Math.min(160, -dragK * this.areaX * relVx * Math.abs(relVx)));
-      const fy = Math.max(-220, Math.min(220, -dragK * 1.35 * this.areaY * relVy * Math.abs(relVy)));
+      const fy = Math.max(-220, Math.min(220, -dragK * 1.25 * this.areaY * relVy * Math.abs(relVy)));
       const fz = Math.max(-160, Math.min(160, -dragK * this.areaZ * relVz * Math.abs(relVz)));
       this.contraptionBody.applyImpulse(
         { x: fx * dt, y: fy * dt, z: fz * dt },
+        true
+      );
+    }
+
+    // 2b. Aerodynamic Wing Lift + Pitch/Bank Control
+    if (this.wingOffsets.length > 0 && airDensity > 0.05) {
+      const forward = tempVec.set(0, 0, -1).applyQuaternion(tempQuat);
+      const up = tempVec2.set(0, 1, 0).applyQuaternion(tempQuat);
+      const forwardAirspeed = Math.max(
+        0,
+        (linvel.x - localWindX) * forward.x +
+          (linvel.y - localWindY) * forward.y +
+          (linvel.z - localWindZ) * forward.z
+      );
+      const liftPerWing = Math.min(19, forwardAirspeed * 1.65 * airDensity);
+      const totalLift = liftPerWing * this.wingOffsets.length;
+      const glideDamp = -linvel.y * 0.65 * this.wingOffsets.length * airDensity;
+      this.contraptionBody.applyImpulse(
+        {
+          x: up.x * totalLift * dt,
+          y: (up.y * totalLift + glideDamp) * dt,
+          z: up.z * totalLift * dt,
+        },
+        true
+      );
+      if (controls.pitch !== 0) {
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
+        const pitchTorque = controls.pitch * 18 * this.totalMass * 0.25 * dt;
+        this.contraptionBody.applyTorqueImpulse(
+          {
+            x: right.x * pitchTorque,
+            y: right.y * pitchTorque,
+            z: right.z * pitchTorque,
+          },
+          true
+        );
+      }
+    }
+
+    // 2c. Per-part Water Buoyancy & Harbor Current (Pontoons float strongly, wide outriggers self-right!)
+    if (typeof waterLevel === "number") {
+      const cur = waterCurrent ?? [0, 0, 0];
+      for (const sp of this.simParts) {
+        const worldPt = tempVec
+          .set(sp.localOffset[0], sp.localOffset[1], sp.localOffset[2])
+          .applyQuaternion(tempQuat)
+          .add(new THREE.Vector3(pos.x, pos.y, pos.z));
+        if (worldPt.y < waterLevel + 0.45) {
+          const submersion = Math.min(1.6, Math.max(0, waterLevel + 0.45 - worldPt.y));
+          const kind = sp.part.kind as LitePartKind;
+          const buoyCoeff =
+            kind === "pontoon"
+              ? 28.5
+              : kind === "bumper"
+                ? 11.5
+                : kind === "wedge"
+                  ? 4.5
+                  : 8.5;
+          const buoyForceY = buoyCoeff * submersion;
+          const dragX = (cur[0] - linvel.x) * 2.2 * submersion;
+          const dragY = -linvel.y * 3.4 * submersion;
+          const dragZ = (cur[2] - linvel.z) * 2.2 * submersion;
+          this.contraptionBody.applyImpulseAtPoint(
+            {
+              x: dragX * dt,
+              y: (buoyForceY + dragY) * dt,
+              z: dragZ * dt,
+            },
+            { x: worldPt.x, y: worldPt.y, z: worldPt.z },
+            true
+          );
+        }
+      }
+    }
+
+    // 2d. Active Pilot Steering / Attitude Torque (A/D steer or bank, W/S rocket tilt)
+    if (controls.steer !== 0) {
+      const yawTorque = -controls.steer * (14 + this.totalMass * 1.4) * dt;
+      this.contraptionBody.applyTorqueImpulse({ x: 0, y: yawTorque, z: 0 }, true);
+      if (this.trialId === "sky_hoops" || this.trialId === "orbital_pad") {
+        // Gentle lateral/bank assist so 3D flight feels crisp and controllable
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
+        this.contraptionBody.applyImpulse(
+          {
+            x: right.x * controls.steer * this.totalMass * 6.5 * dt,
+            y: 0,
+            z: right.z * controls.steer * this.totalMass * 6.5 * dt,
+          },
+          true
+        );
+      }
+    }
+    if (this.trialId === "orbital_pad" && controls.pitch !== 0) {
+      const forward = tempVec.set(0, 0, -1).applyQuaternion(tempQuat);
+      this.contraptionBody.applyImpulse(
+        {
+          x: forward.x * controls.pitch * this.totalMass * 7.5 * dt,
+          y: 0,
+          z: forward.z * controls.pitch * this.totalMass * 7.5 * dt,
+        },
         true
       );
     }
@@ -391,7 +623,10 @@ export class ProvingGroundSimulation {
     const isAutoThrusterTrial =
       this.trialId === "canyon_jump" ||
       this.trialId === "boulder_push" ||
-      this.trialId === "wrecking_ball";
+      this.trialId === "wrecking_ball" ||
+      this.trialId === "sky_hoops" ||
+      this.trialId === "harbor_crossing" ||
+      this.trialId === "windmill_gauntlet";
 
     // In Drop Test, bottom retro-thrusters automatically fire a smooth landing burn below y = 13m
     // whenever falling faster than -1.2 m/s (and holding BOOST always fires full thrust to climb/hover!).
@@ -437,7 +672,11 @@ export class ProvingGroundSimulation {
     // 4. Real Wheel Ground Drive (scales with surface grip!)
     if (
       this.wheelOffsets.length > 0 &&
-      (this.trialId === "canyon_jump" || this.trialId === "boulder_push")
+      (this.trialId === "canyon_jump" ||
+        this.trialId === "boulder_push" ||
+        this.trialId === "sky_hoops" ||
+        this.trialId === "harbor_crossing" ||
+        this.trialId === "windmill_gauntlet")
     ) {
       let groundedWheels = 0;
       for (const wOff of this.wheelOffsets) {
@@ -496,8 +735,126 @@ export class ProvingGroundSimulation {
     dt: number
   ) {
     const speed = Math.hypot(vel.x, vel.y, vel.z);
+    const trialDef = getProvingTrial(this.trialId);
+
+    // Check 3D Sky Hoops / Gates
+    if (trialDef.hoops) {
+      for (const hoop of trialDef.hoops) {
+        if (this.clearedHoops.has(hoop.id)) continue;
+        const dist = Math.hypot(
+          corePos.x - hoop.position[0],
+          corePos.y - hoop.position[1],
+          corePos.z - hoop.position[2]
+        );
+        if (dist <= hoop.radius + 0.8) {
+          this.clearedHoops.add(hoop.id);
+        }
+      }
+    }
 
     switch (this.trialId) {
+      case "sky_hoops": {
+        const totalHoops = trialDef.hoops?.length ?? 3;
+        if (this.clearedHoops.size >= totalHoops) {
+          this.status = "won";
+          this.outcomeReason = `Flew through all ${totalHoops} Sky Hoops in ${this.elapsed.toFixed(1)}s!`;
+          return;
+        }
+        if (corePos.y < -4.0) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Dropped below the canyon! Add more Wings for lift or ride the cyan thermal updraft.";
+          return;
+        }
+        if (this.elapsed >= this.durationSec) {
+          this.status = "failed";
+          this.outcomeReason = `Cleared ${this.clearedHoops.size}/${totalHoops} Sky Hoops — steer with A/D and pitch with W/S!`;
+        }
+        break;
+      }
+
+      case "harbor_crossing": {
+        if (corePos.y < -3.2) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Sank in the harbor! Add yellow Floats (Pontoons) around your hull to stay buoyant.";
+          return;
+        }
+        if (corePos.z <= -17.0 && corePos.y >= 0.4) {
+          this.canyonLandTime += dt;
+          if (this.canyonLandTime >= 0.4) {
+            this.status = "won";
+            this.outcomeReason = `Crossed the harbor and reached the island in ${this.elapsed.toFixed(1)}s!`;
+            return;
+          }
+        } else {
+          this.canyonLandTime = 0;
+        }
+        if (this.elapsed >= this.durationSec) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Didn't reach the island in time — add rear Thrusters and steer against the current with A/D!";
+        }
+        break;
+      }
+
+      case "windmill_gauntlet": {
+        if (corePos.y < -3.5) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Knocked off the course! Build a wider low wheelbase and steer around the spinning blades.";
+          return;
+        }
+        if (corePos.z <= -10.5 && corePos.y >= -0.5) {
+          this.canyonLandTime += dt;
+          if (this.canyonLandTime >= 0.4) {
+            this.status = "won";
+            this.outcomeReason = `Conquered the Windmill Gauntlet in ${this.elapsed.toFixed(1)}s!`;
+            return;
+          }
+        } else {
+          this.canyonLandTime = 0;
+        }
+        if (this.elapsed >= this.durationSec) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Ran out of time in the gauntlet — add rear Thrusters and weave past the blades!";
+        }
+        break;
+      }
+
+      case "orbital_pad": {
+        if (corePos.y < -4.0) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Lost altitude! Mount bottom lift Thrusters and hold Space to fly to the elevated pad.";
+          return;
+        }
+        const onPad =
+          Math.abs(corePos.x - 6) <= 5.5 &&
+          Math.abs(corePos.z - -20) <= 5.5 &&
+          corePos.y >= 8.6 &&
+          corePos.y <= 13.5;
+        if (onPad && speed < 3.5) {
+          this.settleTime += dt;
+          if (this.settleTime >= 0.7) {
+            this.status = "won";
+            const gateNote =
+              this.clearedHoops.size > 0 ? " + Sky Gate bonus!" : "";
+            this.outcomeReason = `Touched down on the elevated pad in ${this.elapsed.toFixed(1)}s${gateNote}`;
+            return;
+          }
+        } else {
+          this.settleTime = Math.max(0, this.settleTime - dt * 0.5);
+        }
+        if (this.elapsed >= this.durationSec) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Time's up! Use bottom Thrusters for lift, rear Thrusters + WASD to steer onto the elevated pad.";
+        }
+        break;
+      }
+
       case "canyon_jump": {
         if (corePos.y < -3.5) {
           this.status = "failed";
@@ -636,6 +993,12 @@ export class ProvingGroundSimulation {
         ? Math.min(1, this.canyonLandTime / 0.45)
         : Math.min(1, this.elapsed / this.durationSec);
 
+    const windmills: WindmillPose[] = this.windmillEntries.map((wm) => ({
+      position: wm.position,
+      angle: wm.phase + this.elapsed * wm.speed,
+      length: wm.length,
+    }));
+
     return {
       trialId: this.trialId,
       elapsed: this.elapsed,
@@ -648,6 +1011,8 @@ export class ProvingGroundSimulation {
       },
       boulder,
       wreckingBall,
+      windmills,
+      clearedHoopIds: Array.from(this.clearedHoops),
       thrustersFiring: this.thrustersFiring,
       speed: Math.hypot(v.x, v.y, v.z),
       coreY: corePos.y,

@@ -233,11 +233,31 @@ export const capabilityRegistry = createRegistry(
 
 export type MultiplayerChannelMode = "none" | "yjs_cobuild" | "two_channel_arena";
 
+/**
+ * Layer 2 — Execution flow for any scene:
+ *  - `edit`: Frozen blueprint sculpting (fast, deterministic).
+ *  - `test`: Ephemeral snapshot physics run with 1-tap reset back to blueprint.
+ *  - `live`: Continuous simulation while placing/editing parts directly in the live world.
+ */
+export const EXECUTION_MODES = ["edit", "test", "live"] as const;
+export type ExecutionMode = (typeof EXECUTION_MODES)[number];
+
+/**
+ * Layer 4 — UI Shell mounted around the canvas:
+ *  - `studio`: Full progressive-disclosure creative studio dock + inspector.
+ *  - `workshop`: Constrained, fast-assembly dock driven by a Stage's part budget/rules.
+ *  - `spectator`: Play-only / broadcast HUD (Playable Postcards, TV views).
+ */
+export const SHELL_MODES = ["studio", "workshop", "spectator"] as const;
+export type ShellMode = (typeof SHELL_MODES)[number];
+
 export interface ExperienceProfile {
   id: ExperienceLevel;
   label: string;
   summary: string;
   route: string;
+  shell: ShellMode;
+  defaultExecutionMode: ExecutionMode;
   workspaceMode: WorkspaceMode;
   /** `"all"` or an explicit allowlist of part kinds editable in this experience */
   allowedPartKinds: readonly string[] | "all";
@@ -256,10 +276,12 @@ export interface ExperienceProfile {
 export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
   {
     id: "lite",
-    label: "Studio Lite",
+    label: "Stage Runner",
     summary:
-      "Zero-friction 15s 3D physics trials with 6 functional blocks, mirror snap, and live gravity/wind/air/grip.",
+      "Visible-level 3D physics stages with wings, buoyancy, windmills, and 1-click Studio handoff.",
     route: "/lite",
+    shell: "workshop",
+    defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: LITE_PART_KINDS,
     allowedBehaviors: ["wheel", "thruster", "bumper"],
@@ -290,6 +312,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     summary:
       "Socket-snapping starship workshop with thrust/balance diagnostics and arcade asteroid flight tests.",
     route: "/shipyard",
+    shell: "workshop",
+    defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: SHIP_PART_KINDS,
     allowedBehaviors: ["thruster", "turret", "health"],
@@ -318,6 +342,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     summary:
       "Co-op 3D voxel tower defense with wave pathing, turret behaviors, and shared energy economy.",
     route: "/defense",
+    shell: "workshop",
+    defaultExecutionMode: "live",
     workspaceMode: "sculpt",
     allowedPartKinds: ["turret", "blaster", "cube", "shield"],
     allowedBehaviors: ["turret", "path_follow", "health"],
@@ -343,6 +369,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     summary:
       "60-90s multiplayer phone workshops that spawn contraptions into a shared live 3D arena.",
     route: "/games",
+    shell: "workshop",
+    defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: LITE_PART_KINDS,
     allowedBehaviors: ["wheel", "thruster", "bumper", "turret", "patrol", "spinner"],
@@ -374,6 +402,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     summary:
       "Kid-friendly, touch-first 3D sandbox with big buttons, kitbash stamps, and 1-tap physics play.",
     route: "/dashboard",
+    shell: "studio",
+    defaultExecutionMode: "live",
     workspaceMode: "sculpt",
     allowedPartKinds: "all",
     allowedBehaviors: "all",
@@ -406,6 +436,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     summary:
       "Full-bleed 3D creative studio with 1×/½×/¼× detail, layers, materials, stamps, LDraw/VOX interop, and live co-building.",
     route: "/dashboard",
+    shell: "studio",
+    defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: "all",
     allowedBehaviors: "all",
@@ -443,6 +475,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     summary:
       "Kids' robotics and logic lab with typed sockets, signal/power/mechanical wires, diagnostics, and live physics.",
     route: "/dashboard",
+    shell: "studio",
+    defaultExecutionMode: "edit",
     workspaceMode: "lab",
     allowedPartKinds: "all",
     allowedBehaviors: "all",

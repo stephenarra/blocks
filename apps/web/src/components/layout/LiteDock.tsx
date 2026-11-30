@@ -5,6 +5,7 @@ import {
   Box,
   Circle,
   Eraser,
+  Feather,
   Flame,
   FlipHorizontal2,
   Play,
@@ -13,6 +14,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Waves,
   Zap,
 } from "lucide-react";
 import {
@@ -37,6 +39,8 @@ const PART_ICONS: Record<LitePartKind, React.ReactNode> = {
   cube: <Box className="h-4 w-4" aria-hidden="true" />,
   wedge: <Shield className="h-4 w-4" aria-hidden="true" />,
   wheel: <Circle className="h-4 w-4" aria-hidden="true" />,
+  wing: <Feather className="h-4 w-4" aria-hidden="true" />,
+  pontoon: <Waves className="h-4 w-4" aria-hidden="true" />,
   thruster: <Flame className="h-4 w-4" aria-hidden="true" />,
   bumper: <Zap className="h-4 w-4" aria-hidden="true" />,
 };

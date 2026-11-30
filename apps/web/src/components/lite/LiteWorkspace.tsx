@@ -8,11 +8,13 @@ import {
   ArrowUpRight,
   Box,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Circle,
   Cloud,
+  Compass,
   Eraser,
-  Eye,
-  EyeOff,
+  Feather,
   Flame,
   FlipHorizontal2,
   Gauge,
@@ -25,6 +27,7 @@ import {
   Trash2,
   Trophy,
   Undo2,
+  Waves,
   Wind,
   Wrench,
   Zap,
@@ -54,8 +57,11 @@ import {
   type ProvingTrialId,
   type TrialEnvironment,
 } from "@blocks/core";
-import { LiteCanvas } from "@/components/lite/LiteCanvas";
-import type { ProvingSimSnapshot } from "@/simulation/provingGroundSim";
+import { LiteCanvas, type LiteCameraView } from "@/components/lite/LiteCanvas";
+import type {
+  PilotControls,
+  ProvingSimSnapshot,
+} from "@/simulation/provingGroundSim";
 import { api } from "@/utils/api";
 import { signInApp } from "@/lib/auth-client";
 import {
@@ -72,6 +78,8 @@ const PART_ICONS: Record<LitePartKind, React.ReactNode> = {
   cube: <Box className="h-4 w-4" />,
   wedge: <Shield className="h-4 w-4" />,
   wheel: <Circle className="h-4 w-4" />,
+  wing: <Feather className="h-4 w-4" />,
+  pontoon: <Waves className="h-4 w-4" />,
   thruster: <Flame className="h-4 w-4" />,
   bumper: <Zap className="h-4 w-4" />,
 };
@@ -82,11 +90,11 @@ export const LiteWorkspace: React.FC = () => {
   const createModelMutation = api.model.create.useMutation();
   const [openingStudio, setOpeningStudio] = useState(false);
 
-  const [trialId, setTrialId] = useState<ProvingTrialId>("canyon_jump");
+  const [trialId, setTrialId] = useState<ProvingTrialId>("sky_hoops");
   const [phase, setPhase] = useState<"build" | "run">("build");
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
-  const [previewConditions, setPreviewConditions] = useState(true);
-  const [activePartKind, setActivePartKind] = useState<LitePartKind>("thruster");
+  const [cameraView, setCameraView] = useState<LiteCameraView>("pad");
+  const [activePartKind, setActivePartKind] = useState<LitePartKind>("wing");
   const [removeMode, setRemoveMode] = useState(false);
   const [mirrorX, setMirrorX] = useState(true);
   const [runNonce, setRunNonce] = useState(0);
@@ -94,27 +102,29 @@ export const LiteWorkspace: React.FC = () => {
   const [wonTrials, setWonTrials] = useState<Record<string, boolean>>({});
   const [boostActive, setBoostActive] = useState(false);
 
-  const boostHeldRef = useRef(false);
+  const pilotControlsRef = useRef<PilotControls>({
+    boost: false,
+    steer: 0,
+    pitch: 0,
+  });
 
   // Remember each trial's custom contraption as you switch between them
   const [buildsByTrial, setBuildsByTrial] = useState<
     Record<ProvingTrialId, Record<string, Part>>
-  >(() => ({
-    canyon_jump: createTrialStarterParts("canyon_jump"),
-    wrecking_ball: createTrialStarterParts("wrecking_ball"),
-    egg_drop: createTrialStarterParts("egg_drop"),
-    boulder_push: createTrialStarterParts("boulder_push"),
-  }));
+  >(() =>
+    Object.fromEntries(
+      PROVING_TRIALS.map((t) => [t.id, createTrialStarterParts(t.id)])
+    ) as Record<ProvingTrialId, Record<string, Part>>
+  );
 
   // Per-trial live environment overrides (defaults to each course's environment)
   const [envByTrial, setEnvByTrial] = useState<
     Record<ProvingTrialId, TrialEnvironment>
-  >(() => ({
-    canyon_jump: { ...getProvingTrial("canyon_jump").environment },
-    wrecking_ball: { ...getProvingTrial("wrecking_ball").environment },
-    egg_drop: { ...getProvingTrial("egg_drop").environment },
-    boulder_push: { ...getProvingTrial("boulder_push").environment },
-  }));
+  >(() =>
+    Object.fromEntries(
+      PROVING_TRIALS.map((t) => [t.id, { ...t.environment }])
+    ) as Record<ProvingTrialId, TrialEnvironment>
+  );
 
   const [history, setHistory] = useState<Record<string, Part>[]>([]);
 
@@ -201,7 +211,7 @@ export const LiteWorkspace: React.FC = () => {
     setPhase("build");
     setSimSnap(null);
     setHistory([]);
-    boostHeldRef.current = false;
+    pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
     setBoostActive(false);
   }, []);
 
@@ -299,7 +309,7 @@ export const LiteWorkspace: React.FC = () => {
   }, []);
 
   const handleEditBuild = useCallback(() => {
-    boostHeldRef.current = false;
+    pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
     setBoostActive(false);
     setPhase("build");
     setSimSnap(null);
@@ -395,28 +405,62 @@ export const LiteWorkspace: React.FC = () => {
     }
   }, [session?.user, router, createModelMutation]);
 
-  // Keyboard shortcuts: Space = Boost (in Run) or Launch (in Build), Esc = Edit Build
+  // Keyboard shortcuts: WASD / Arrows = 3D Pilot, Space = Boost/Launch, Tab = Focus Pad / Scout Course, Esc = Edit Build
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         e.preventDefault();
         if (phase === "run") {
-          boostHeldRef.current = true;
+          pilotControlsRef.current.boost = true;
           setBoostActive(true);
         } else {
           handleLaunch();
         }
+      } else if (e.code === "Tab" && phase === "build") {
+        e.preventDefault();
+        setCameraView((v) => (v === "pad" ? "scout" : "pad"));
       } else if (e.code === "Escape" && phase === "run") {
         handleEditBuild();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && phase === "build") {
         e.preventDefault();
         handleUndo();
+      } else if (phase === "run") {
+        const k = e.key.toLowerCase();
+        if (k === "a" || e.key === "ArrowLeft") pilotControlsRef.current.steer = -1;
+        if (k === "d" || e.key === "ArrowRight") pilotControlsRef.current.steer = 1;
+        if (k === "w" || e.key === "ArrowUp") pilotControlsRef.current.pitch = 1;
+        if (k === "s" || e.key === "ArrowDown") pilotControlsRef.current.pitch = -1;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === "Space") {
-        boostHeldRef.current = false;
+        pilotControlsRef.current.boost = false;
         setBoostActive(false);
+      }
+      const k = e.key.toLowerCase();
+      if (
+        (k === "a" || e.key === "ArrowLeft") &&
+        pilotControlsRef.current.steer < 0
+      ) {
+        pilotControlsRef.current.steer = 0;
+      }
+      if (
+        (k === "d" || e.key === "ArrowRight") &&
+        pilotControlsRef.current.steer > 0
+      ) {
+        pilotControlsRef.current.steer = 0;
+      }
+      if (
+        (k === "w" || e.key === "ArrowUp") &&
+        pilotControlsRef.current.pitch > 0
+      ) {
+        pilotControlsRef.current.pitch = 0;
+      }
+      if (
+        (k === "s" || e.key === "ArrowDown") &&
+        pilotControlsRef.current.pitch < 0
+      ) {
+        pilotControlsRef.current.pitch = 0;
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -434,14 +478,14 @@ export const LiteWorkspace: React.FC = () => {
         trialId={trialId}
         environment={environment}
         phase={phase}
-        previewConditions={previewConditions}
+        cameraView={cameraView}
         parts={parts}
         diagnostics={diagnostics}
         activePartKind={activePartKind}
         removeMode={removeMode}
         mirrorX={mirrorX}
         runNonce={runNonce}
-        boostHeldRef={boostHeldRef}
+        pilotControlsRef={pilotControlsRef}
         onSnapSocket={handleSnapSocket}
         onRemovePart={handleRemovePart}
         onSimSnapshot={handleSimSnapshot}
@@ -460,10 +504,14 @@ export const LiteWorkspace: React.FC = () => {
             </Link>
             <div className="hidden pr-1 sm:block">
               <div className="text-xs font-bold tracking-tight text-slate-900">
-                Studio Lite
+                Stage Runner
               </div>
               <div className="text-[10px] text-slate-500">
-                {phase === "build" ? "Workbench" : "Proving Stage"}
+                {phase === "build"
+                  ? cameraView === "scout"
+                    ? "Scouting Course"
+                    : "Building on Pad"
+                  : "Live Physics"}
               </div>
             </div>
           </div>
@@ -525,6 +573,23 @@ export const LiteWorkspace: React.FC = () => {
           <div className="flex items-center gap-1">
             {phase === "build" && (
               <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCameraView((v) => (v === "pad" ? "scout" : "pad"))
+                  }
+                  className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition ${
+                    cameraView === "scout"
+                      ? "bg-indigo-100 text-indigo-700 ring-1 ring-indigo-300"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                  title="Toggle Focus Pad / Scout Course (Tab)"
+                >
+                  <Compass className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">
+                    {cameraView === "scout" ? "Focus Pad" : "Scout"}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setMirrorX((m) => !m)}
@@ -589,24 +654,11 @@ export const LiteWorkspace: React.FC = () => {
           <div className="pointer-events-auto flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white/95 p-3.5 shadow-2xl backdrop-blur-xl">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Target Proving Stage
+                Select 3D Stage
               </span>
-              <button
-                type="button"
-                onClick={() => setPreviewConditions((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
-                  previewConditions
-                    ? "bg-sky-100 text-sky-800"
-                    : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                }`}
-              >
-                {previewConditions ? (
-                  <Eye className="h-3 w-3" />
-                ) : (
-                  <EyeOff className="h-3 w-3" />
-                )}
-                <span>Preview cues on workbench</span>
-              </button>
+              <span className="text-[11px] font-medium text-slate-500">
+                Press <kbd className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">Tab</kbd> to Scout Course
+              </span>
             </div>
 
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
@@ -930,25 +982,61 @@ export const LiteWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={handleEditBuild}
-                className="flex h-13 flex-1 items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-sm font-bold text-white transition hover:bg-slate-800 active:scale-95"
+                className="flex h-13 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-3.5 py-3 text-xs font-bold text-white transition hover:bg-slate-800 active:scale-95 sm:text-sm"
               >
                 <Wrench className="h-4 w-4" />
-                <span>Edit Build</span>
+                <span>Edit</span>
               </button>
+
+              {/* Touch / Mouse 3D Pilot Steer Controls */}
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Steer left"
+                  onPointerDown={() => {
+                    pilotControlsRef.current.steer = -1;
+                  }}
+                  onPointerUp={() => {
+                    pilotControlsRef.current.steer = 0;
+                  }}
+                  onPointerLeave={() => {
+                    pilotControlsRef.current.steer = 0;
+                  }}
+                  className="flex h-13 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-800 transition hover:bg-slate-200 active:bg-slate-300"
+                >
+                  <ChevronLeft className="h-5 w-5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Steer right"
+                  onPointerDown={() => {
+                    pilotControlsRef.current.steer = 1;
+                  }}
+                  onPointerUp={() => {
+                    pilotControlsRef.current.steer = 0;
+                  }}
+                  onPointerLeave={() => {
+                    pilotControlsRef.current.steer = 0;
+                  }}
+                  className="flex h-13 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-800 transition hover:bg-slate-200 active:bg-slate-300"
+                >
+                  <ChevronRight className="h-5 w-5" />
+                </button>
+              </div>
 
               {diagnostics.thrusterCount > 0 && (
                 <button
                   type="button"
                   onPointerDown={() => {
-                    boostHeldRef.current = true;
+                    pilotControlsRef.current.boost = true;
                     setBoostActive(true);
                   }}
                   onPointerUp={() => {
-                    boostHeldRef.current = false;
+                    pilotControlsRef.current.boost = false;
                     setBoostActive(false);
                   }}
                   onPointerLeave={() => {
-                    boostHeldRef.current = false;
+                    pilotControlsRef.current.boost = false;
                     setBoostActive(false);
                   }}
                   className={`flex h-13 flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-extrabold text-white shadow-lg transition active:scale-95 ${
@@ -958,14 +1046,14 @@ export const LiteWorkspace: React.FC = () => {
                   }`}
                 >
                   <Flame className="h-5 w-5 fill-current" />
-                  <span>HOLD BOOST</span>
+                  <span>BOOST</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={handleLaunch}
-                className="flex h-13 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-4 py-3 text-sm font-bold text-slate-700 transition hover:bg-slate-200 active:scale-95"
+                className="flex h-13 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-3.5 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-200 active:scale-95 sm:text-sm"
                 title="Re-run Physics"
               >
                 <RotateCcw className="h-4 w-4" />
