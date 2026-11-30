@@ -36,29 +36,62 @@ const INTERACTIVE_CONTROL_KINDS = new Set(["switch", "spawner", "launcher"]);
 const tempTargetPos = new THREE.Vector3();
 const tempTargetQuat = new THREE.Quaternion();
 
+const SIGNAL_REACTIVE_KINDS = new Set([
+  "lamp",
+  "switch",
+  "pressure_plate",
+  "and_gate",
+  "or_gate",
+  "not_gate",
+  "xor_gate",
+  "clock",
+  "delay",
+]);
+
+const SIGNAL_DRIVEN_RIG_KINDS = new Set(["motor", "piston"]);
+
 const SimulatedBodyMesh = ({
   body,
+  activeSignals,
   motionRef,
   registerRef,
   onInteract,
 }: {
   body: SimulatedBody;
+  activeSignals: ReadonlySet<string>;
   motionRef: React.MutableRefObject<RigMotionState>;
   registerRef: (id: string, group: THREE.Group | null) => void;
   onInteract: (body: SimulatedBody, e: ThreeEvent<MouseEvent>) => void;
 }) => {
   const items = useMemo<CubeRenderItem[]>(
     () =>
-      body.parts.map((part) => ({
-        id: part.id,
-        position: part.localPosition,
-        color: part.color,
-        material: part.material,
-        kind: part.kind,
-        rotation: part.rotation,
-        scale: part.scale,
-      })),
-    [body.parts]
+      body.parts.map((part) => {
+        const isReactive = SIGNAL_REACTIVE_KINDS.has(part.kind);
+        const isOn = activeSignals.has(part.id);
+        let color = part.color;
+        let material = part.material;
+        if (isReactive) {
+          if (isOn) {
+            material = "emissive";
+          } else {
+            material = part.kind === "lamp" ? "matte" : part.material;
+            if (part.kind === "lamp") {
+              color = "#334155";
+            }
+          }
+        }
+        return {
+          id: part.id,
+          position: part.localPosition,
+          color,
+          material,
+          kind: part.kind,
+          rotation: part.rotation,
+          scale: part.scale,
+          studs: part.studs,
+        };
+      }),
+    [body.parts, activeSignals]
   );
 
   return (
@@ -271,7 +304,16 @@ export default function PlaySimulation({
       // Update live speed & travel heading for any articulated RiggedParts inside this body
       const prevPos = prevPositionsRef.current.get(body.id);
       const motion = getMotionRef(body.id);
-      if (prevPos) {
+      const hasSignalRig = body.parts.some((p) =>
+        SIGNAL_DRIVEN_RIG_KINDS.has(p.kind)
+      );
+      if (hasSignalRig) {
+        const powered = body.parts.some(
+          (p) => SIGNAL_DRIVEN_RIG_KINDS.has(p.kind) && signals.has(p.id)
+        );
+        const targetSpeed = powered ? 1.5 : 0;
+        motion.current.speed = motion.current.speed * 0.75 + targetSpeed * 0.25;
+      } else if (prevPos) {
         const vx = (body.position[0] - prevPos[0]) / safeDt;
         const vz = (body.position[2] - prevPos[2]) / safeDt;
         const horizSpeed = Math.hypot(vx, vz);
@@ -323,7 +365,13 @@ export default function PlaySimulation({
     if (body.parts.some((p) => INTERACTIVE_CONTROL_KINDS.has(p.kind))) {
       e.stopPropagation();
       if (isHostRef.current) {
-        if (runtime.activateBodyControl(body.id)) {
+        if (
+          runtime.activateBodyControl(body.id, [
+            e.point.x,
+            e.point.y,
+            e.point.z,
+          ])
+        ) {
           playRotateSound();
         }
       } else if (awareness) {
@@ -352,6 +400,7 @@ export default function PlaySimulation({
         <SimulatedBodyMesh
           key={body.id}
           body={body}
+          activeSignals={activeSignals}
           motionRef={getMotionRef(body.id)}
           registerRef={registerRef}
           onInteract={handleInteract}

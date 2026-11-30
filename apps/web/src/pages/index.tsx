@@ -112,6 +112,9 @@ const Home: NextPage = () => {
                 Get Started
               </Button>
             )}
+            <Link href="/lite">
+              <Button variant="outline">Studio Lite 🧪</Button>
+            </Link>
             <Link href="/play">
               <Button variant="outline">Play Party 🎮</Button>
             </Link>

@@ -89,6 +89,8 @@ interface PartPlacement {
   kind?: string;
   rotation?: Part["rotation"];
   scale?: Part["scale"];
+  label?: string;
+  studs?: boolean;
   props?: Record<string, unknown>;
 }
 
@@ -116,6 +118,8 @@ const insertPart = (
     kind: placement.kind ?? DEFAULT_PART_KIND,
     rotation: normalizedRot,
     scale: placement.scale,
+    label: placement.label,
+    studs: placement.studs,
     props: placement.props,
   });
 
@@ -455,6 +459,9 @@ export const applyCommand = (
           kind: part.kind,
           rotation: part.rotation,
           scale: part.scale,
+          label: part.label,
+          studs: part.studs,
+          props: part.props,
         });
         createdByIndex.push(id);
         if (id) {
@@ -474,6 +481,10 @@ export const applyCommand = (
             id: wireId,
             fromPartId: fromId,
             toPartId: toId,
+            ...(w.fromPort ? { fromPort: w.fromPort } : {}),
+            ...(w.toPort ? { toPort: w.toPort } : {}),
+            ...(w.kind ? { kind: w.kind } : {}),
+            ...(w.label ? { label: w.label } : {}),
             ...(w.color ? { color: w.color } : {}),
           };
           result.createdWireIds = result.createdWireIds ?? [];

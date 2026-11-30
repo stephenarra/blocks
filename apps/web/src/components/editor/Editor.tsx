@@ -8,25 +8,25 @@ import {
   ChevronLeft,
   FlipHorizontal2,
   FlipVertical2,
-  FlaskConical,
   Layers as LayersIcon,
   Orbit,
-  Palette,
   Play,
   Redo2,
   RotateCcw,
   Search,
+  SlidersHorizontal,
   Square,
   Undo2,
   X,
+  Zap,
 } from "lucide-react";
-import { DEFAULT_WORKSPACE_MODE, type WorkspaceMode } from "@blocks/core";
 import { Button } from "@ui-sdk/react/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 
 import Users from "@/components/layout/Users";
 import { UserDropdown } from "@/components/layout/UserDropdown";
 import { BuilderDock } from "@/components/layout/BuilderDock";
+import { LiteDock } from "@/components/layout/LiteDock";
 import { StudioDrawer } from "@/components/layout/StudioDrawer";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { ContextualPartBar } from "@/components/layout/ContextualPartBar";
@@ -37,11 +37,11 @@ import { PerfHudOverlay } from "@/components/editor/PerfHud";
 import { getTool } from "@/components/editor/tools/registry";
 import { cn } from "@/lib/utils";
 import { DRAW_MODE } from "@/stores/editor/store";
+import type { EditorUiMode } from "@/stores/editor/types";
 import {
   useActions,
   useConnectionStatus,
   useLocalState,
-  useSharedState,
   useStore,
   useUndoStack,
 } from "@/stores/editor/useStore";
@@ -59,6 +59,7 @@ const Editor = () => {
   const { id, flush } = useStore();
   const {
     mode,
+    uiMode,
     playMode,
     isPhysicsHost,
     symmetry,
@@ -66,13 +67,9 @@ const Editor = () => {
     buildDragStyle,
     showExperimentalTools,
   } = useLocalState();
-  const { workspaceMode: rawWorkspaceMode } = useSharedState();
-  const workspaceMode: WorkspaceMode =
-    rawWorkspaceMode ?? DEFAULT_WORKSPACE_MODE;
-  const isLabTesting = workspaceMode === "lab" && playMode;
   const {
     togglePlayMode,
-    setWorkspaceMode,
+    setUiMode,
     resetPhysics,
     setShowExperimentalTools,
     setShowPerfHud,
@@ -97,10 +94,14 @@ const Editor = () => {
       if (params.get("perf") === "1") {
         setShowPerfHud(true);
       }
+      const requestedMode = params.get("mode");
+      if (requestedMode === "lite" || requestedMode === "studio") {
+        setUiMode(requestedMode);
+      }
     } catch {
       // ignore storage/URL errors
     }
-  }, [setShowExperimentalTools, setShowPerfHud]);
+  }, [setShowExperimentalTools, setShowPerfHud, setUiMode]);
 
   const { data: model } = api.model.get.useQuery({ id });
 
@@ -188,38 +189,38 @@ const Editor = () => {
           </Tooltip>
         </div>
 
-        {/* Top-Center Capsule: Explicit Creator Workspace Switcher (Sculpt | Lab) */}
+        {/* Top-Center Capsule: Clean 2-Mode Workbench Dial (Lite | Studio) */}
         <div
           role="group"
-          aria-label="Workspace mode"
-          className="pointer-events-auto hidden items-center gap-0.5 rounded-full border border-slate-200/90 bg-white/92 p-1 shadow-lg backdrop-blur-xl md:flex"
+          aria-label="Workbench profile"
+          className="pointer-events-auto hidden items-center gap-0.5 rounded-full border border-slate-200/90 bg-white/92 p-1 shadow-lg backdrop-blur-xl sm:flex"
         >
           {(
             [
               {
-                id: "sculpt",
-                label: "Sculpt",
-                tip: "Art Studio — static 3D sculpting, layers, paint & custom stamps",
-                Icon: Palette,
+                id: "lite" as EditorUiMode,
+                label: "Lite",
+                tip: "Quick Build — 6 functional parts, Mirror X, instant Play",
+                Icon: Zap,
               },
               {
-                id: "lab",
-                label: "Lab",
-                tip: "Contraption Lab — build blueprints & wires, press Test to run synced physics",
-                Icon: FlaskConical,
+                id: "studio" as EditorUiMode,
+                label: "Studio",
+                tip: "Full Studio — shapes, gadgets, materials, layers & inspector",
+                Icon: SlidersHorizontal,
               },
             ] as const
-          ).map(({ id: modeId, label, tip, Icon }) => {
-            const active = workspaceMode === modeId;
+          ).map(({ id: profileId, label, tip, Icon }) => {
+            const active = uiMode === profileId;
             return (
-              <Tooltip key={modeId}>
+              <Tooltip key={profileId}>
                 <TooltipTrigger
                   render={
                     <button
                       type="button"
-                      data-testid={`workspace-mode-${modeId}`}
+                      data-testid={`workbench-profile-${profileId}`}
                       aria-pressed={active}
-                      onClick={() => setWorkspaceMode(modeId)}
+                      onClick={() => setUiMode(profileId)}
                       className={cn(
                         "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all",
                         active
@@ -292,54 +293,52 @@ const Editor = () => {
             </kbd>
           </Button>
 
-          {workspaceMode === "lab" && (
-            <div className="flex items-center gap-1">
-              <Button
-                data-testid="play-toggle"
-                aria-label={
-                  playMode ? "Stop test and return to blueprint" : "Run live physics test"
-                }
-                onClick={togglePlayMode}
-                className={cn(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border-none px-3.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95",
-                  playMode
-                    ? "bg-rose-600 hover:bg-rose-700"
-                    : "bg-emerald-600 hover:bg-emerald-700"
-                )}
-              >
-                {playMode ? (
-                  <>
-                    <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                    <span>Edit</span>
-                  </>
-                ) : (
-                  <>
-                    <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                    <span>Test</span>
-                  </>
-                )}
-              </Button>
-
-              {playMode && (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        aria-label="Restart test from blueprint"
-                        onClick={() => resetPhysics()}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                      />
-                    }
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" sideOffset={8}>
-                    Restart test run
-                  </TooltipContent>
-                </Tooltip>
+          <div className="flex items-center gap-1">
+            <Button
+              data-testid="play-toggle"
+              aria-label={
+                playMode ? "Stop play and return to editor" : "Play with live physics"
+              }
+              onClick={togglePlayMode}
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border-none px-3.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95",
+                playMode
+                  ? "bg-rose-600 hover:bg-rose-700"
+                  : "bg-emerald-600 hover:bg-emerald-700"
               )}
-            </div>
-          )}
+            >
+              {playMode ? (
+                <>
+                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                  <span>Edit</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  <span>Play</span>
+                </>
+              )}
+            </Button>
+
+            {playMode && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      aria-label="Restart physics run"
+                      onClick={() => resetPhysics()}
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                    />
+                  }
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={8}>
+                  Restart physics run
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </div>
 
           <div className="hidden items-center gap-2 pl-1 sm:flex">
             <Users />
@@ -425,14 +424,14 @@ const Editor = () => {
           </div>
         )}
 
-      {/* Floating Per-Object Inspector (hidden during Lab Test run) */}
-      {!isLabTesting && <PartInspector />}
+      {/* Floating Per-Object Inspector (Studio profile only, hidden during Play) */}
+      {uiMode === "studio" && !playMode && <PartInspector />}
 
       {/* Contextual Action Bar when 1+ parts are selected */}
-      {!isLabTesting && <ContextualPartBar />}
+      {uiMode === "studio" && !playMode && <ContextualPartBar />}
 
-      {/* Unified Tactile Bottom Dock (or focused Lab Test Bar during Test runs) */}
-      {isLabTesting ? (
+      {/* Unified Tactile Bottom Dock (or focused Play Bar during live physics) */}
+      {playMode ? (
         <div
           data-testid="lab-test-bar"
           className="pointer-events-auto fixed bottom-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-emerald-200/90 bg-white/95 px-3 py-2 shadow-2xl backdrop-blur-xl"
@@ -440,14 +439,14 @@ const Editor = () => {
           <span className="flex items-center gap-1.5 pl-1 text-xs font-bold text-emerald-700">
             <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
             <span>
-              Testing Live · {isPhysicsHost ? "Host" : "Synced"}
+              Playing Live · {isPhysicsHost ? "Host" : "Synced"}
             </span>
           </span>
           <span className="hidden text-[11px] font-medium text-slate-500 sm:inline">
             Click switches, spawners, or launchers to trigger
           </span>
           <Button
-            aria-label="Restart test run"
+            aria-label="Restart physics run"
             onClick={() => resetPhysics()}
             className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-100"
           >
@@ -455,14 +454,16 @@ const Editor = () => {
             <span>Restart</span>
           </Button>
           <Button
-            aria-label="Back to blueprint edit"
+            aria-label="Return to editor"
             onClick={togglePlayMode}
             className="inline-flex h-8 items-center gap-1.5 rounded-full border-none bg-slate-900 px-3.5 text-xs font-bold text-white hover:bg-slate-800"
           >
             <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-            <span>Back to Blueprint</span>
+            <span>Back to Edit</span>
           </Button>
         </div>
+      ) : uiMode === "lite" ? (
+        <LiteDock />
       ) : (
         <BuilderDock
           onOpenStudio={() => setStudioOpen(true)}

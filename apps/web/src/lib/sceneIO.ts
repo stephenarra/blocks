@@ -22,12 +22,14 @@ import {
 import { getPartGeometry } from "@/components/editor/parts/geometries";
 
 export interface MeshVoxelizeOptions {
-  /** Target voxel grid size along the longest axis (default: 20, clamped 6..48) */
+  /** Target voxel grid size along the longest axis (default: 32, clamped 6..64) */
   resolution?: number;
   /** Layer ID to import parts into */
   layer?: string;
   /** Default hex color when mesh has no material/vertex color */
   fallbackColor?: string;
+  /** Upgrade 45-degree stair-step cubes into wedge / inverted_wedge parts (default: true) */
+  smoothSlopes?: boolean;
 }
 
 const HALF_PI = Math.PI / 2;
@@ -480,7 +482,173 @@ export const voxelizeThreeObject = (
       material: v.material,
     });
   }
+  return options.smoothSlopes === false ? state : smoothVoxelsWithWedges(state);
+};
+
+/**
+ * Post-processes integer voxel cubes to upgrade clean 45-degree stair-step edges into
+ * `wedge` (top slopes) and `inverted_wedge` (bottom overhangs) parts.
+ */
+export const smoothVoxelsWithWedges = (state: SceneState): SceneState => {
+  const occupied = new Set<string>();
+  for (const part of Object.values(state.parts)) {
+    const [x, y, z] = part.position;
+    occupied.add(`${x},${y},${z}`);
+  }
+  const has = (x: number, y: number, z: number) => occupied.has(`${x},${y},${z}`);
+
+  // Vertical back wall direction -> Y quarter-turn rotation for wedge / inverted_wedge
+  const dirs: ReadonlyArray<{ dx: number; dz: number; ry: number }> = [
+    { dx: -1, dz: 0, ry: 0 }, // back wall at -X, slopes toward +X
+    { dx: 0, dz: 1, ry: 1 },  // back wall at +Z, slopes toward -Z
+    { dx: 1, dz: 0, ry: 2 },  // back wall at +X, slopes toward -X
+    { dx: 0, dz: -1, ry: 3 }, // back wall at -Z, slopes toward +Z
+  ];
+
+  for (const part of Object.values(state.parts)) {
+    if (part.kind !== "cube" || part.scale) continue;
+    const [x, y, z] = part.position;
+    const above = has(x, y + 1, z);
+    const below = has(x, y - 1, z);
+
+    if (!above && below) {
+      // Top stair-step -> wedge
+      let matchRy: number | null = null;
+      let matchCount = 0;
+      for (const d of dirs) {
+        const back = has(x + d.dx, y, z + d.dz);
+        const front = has(x - d.dx, y, z - d.dz);
+        const stepUp = has(x + d.dx, y + 1, z + d.dz);
+        if (back && !front && stepUp) {
+          matchRy = d.ry;
+          matchCount += 1;
+        }
+      }
+      if (matchCount === 1 && matchRy !== null) {
+        part.kind = "wedge";
+        part.rotation = [0, matchRy, 0];
+      }
+    } else if (above && !below) {
+      // Bottom overhang stair-step -> inverted_wedge
+      let matchRy: number | null = null;
+      let matchCount = 0;
+      for (const d of dirs) {
+        const back = has(x + d.dx, y, z + d.dz);
+        const front = has(x - d.dx, y, z - d.dz);
+        const stepDown = has(x + d.dx, y - 1, z + d.dz);
+        if (back && !front && stepDown) {
+          matchRy = d.ry;
+          matchCount += 1;
+        }
+      }
+      if (matchCount === 1 && matchRy !== null) {
+        part.kind = "wedge";
+        // Flip wedge upside-down (180° around Z) and adjust yaw so vertical back wall stays aligned
+        part.rotation = [0, (matchRy + 2) % 4, 2];
+      }
+    }
+  }
+
   return state;
+};
+
+const inflateRaw = async (compressed: Uint8Array): Promise<Uint8Array> => {
+  if (typeof DecompressionStream === "undefined") {
+    throw new Error("This browser does not support native ZIP decompression.");
+  }
+  const ds = new DecompressionStream("deflate-raw");
+  const writer = ds.writable.getWriter();
+  const copy = new Uint8Array(compressed.byteLength);
+  copy.set(compressed);
+  void writer.write(copy);
+  void writer.close();
+  const ab = await new Response(ds.readable).arrayBuffer();
+  return new Uint8Array(ab);
+};
+
+/**
+ * Zero-dependency ZIP archive extractor supporting STORED (0) and DEFLATE (8) entries.
+ * Preserves relative folder paths via `webkitRelativePath` so Sketchfab/Kenney .zip bundles
+ * (e.g. scene.gltf + scene.bin + textures/*) load in one click.
+ */
+export const extractZipFiles = async (buffer: ArrayBuffer): Promise<File[]> => {
+  const bytes = new Uint8Array(buffer);
+  const view = new DataView(buffer);
+
+  // Locate End of Central Directory (EOCD) signature 0x06054b50 from the end
+  let eocdOffset = -1;
+  const searchStart = Math.max(0, bytes.byteLength - 65557);
+  for (let i = bytes.byteLength - 22; i >= searchStart; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error("Invalid .zip archive: missing End of Central Directory.");
+  }
+
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const cdOffset = view.getUint32(eocdOffset + 16, true);
+  const decoder = new TextDecoder("utf-8");
+  const extracted: File[] = [];
+
+  let cursor = cdOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    if (cursor + 46 > bytes.byteLength || view.getUint32(cursor, true) !== 0x02014b50) {
+      break;
+    }
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
+
+    const fullPath = decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    // Skip directories and macOS resource forks
+    if (
+      fullPath.endsWith("/") ||
+      fullPath.startsWith("__MACOSX/") ||
+      fullPath.includes("/._")
+    ) {
+      continue;
+    }
+
+    if (
+      localHeaderOffset + 30 > bytes.byteLength ||
+      view.getUint32(localHeaderOffset, true) !== 0x04034b50
+    ) {
+      continue;
+    }
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const rawSlice = bytes.subarray(dataStart, dataStart + compressedSize);
+
+    let fileBytes: Uint8Array;
+    if (method === 0) {
+      fileBytes = rawSlice.slice();
+    } else if (method === 8) {
+      fileBytes = await inflateRaw(rawSlice);
+    } else {
+      continue;
+    }
+
+    const baseName = fullPath.split("/").pop() || fullPath;
+    const fileCopy = new Uint8Array(fileBytes.byteLength);
+    fileCopy.set(fileBytes);
+    const file = new File([fileCopy], baseName);
+    Object.defineProperty(file, "webkitRelativePath", {
+      value: fullPath,
+      configurable: true,
+    });
+    extracted.push(file);
+  }
+
+  return extracted;
 };
 
 const normalizeAssetPath = (raw: string): string =>
@@ -628,9 +796,19 @@ export const importFilesToScene = async (
   fileList: FileList | readonly File[],
   options: MeshVoxelizeOptions = {}
 ): Promise<SceneState> => {
-  const files = Array.from(fileList);
+  let files = Array.from(fileList);
   if (files.length === 0) {
     throw new Error("No files selected.");
+  }
+
+  // Automatically unpack .zip archives (e.g. Sketchfab or Kenney downloads)
+  const zipFile = files.find((f) => f.name.toLowerCase().endsWith(".zip"));
+  if (zipFile) {
+    const unpacked = await extractZipFiles(await zipFile.arrayBuffer());
+    if (unpacked.length === 0) {
+      throw new Error(`${zipFile.name} did not contain any supported 3D files.`);
+    }
+    files = unpacked;
   }
 
   const primary =

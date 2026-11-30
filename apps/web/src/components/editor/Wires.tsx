@@ -1,7 +1,46 @@
 import { useMemo, useRef } from "react";
 import { useFrame, type ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
-import { WIRE_MODE, type Position, type Wire } from "@blocks/core";
+import {
+  getPartDefinition,
+  rotateVectorByQuarterTurn,
+  WIRE_MODE,
+  type Position,
+  type QuarterTurn,
+  type Wire,
+} from "@blocks/core";
+
+const WIRE_KIND_COLORS: Record<string, string> = {
+  signal: "#06B6D4",
+  power: "#EF4444",
+  mechanical: "#F59E0B",
+};
+
+const resolveWireEndpoint = (
+  part: {
+    readonly position: readonly [number, number, number];
+    readonly kind: string;
+    readonly rotation: readonly [number, number, number];
+  },
+  portId?: string
+): Position => {
+  if (portId) {
+    const def = getPartDefinition(part.kind);
+    const port = def.ports?.find((p) => p.id === portId);
+    if (port?.offset) {
+      const rot = rotateVectorByQuarterTurn(
+        port.offset,
+        part.rotation as QuarterTurn
+      );
+      return [
+        part.position[0] + rot[0],
+        part.position[1] + rot[1],
+        part.position[2] + rot[2],
+      ];
+    }
+  }
+  return [part.position[0], part.position[1] + 0.15, part.position[2]];
+};
 import {
   useActions,
   useLocalState,
@@ -29,14 +68,14 @@ const WireArc = ({
   const pulseT = useRef(Math.random());
 
   const { curve, geometry } = useMemo(() => {
-    const start = new THREE.Vector3(from[0], from[1] + 0.15, from[2]);
-    const end = new THREE.Vector3(to[0], to[1] + 0.15, to[2]);
+    const start = new THREE.Vector3(from[0], from[1], from[2]);
+    const end = new THREE.Vector3(to[0], to[1], to[2]);
     const dist = start.distanceTo(end);
     const mid = start
       .clone()
       .add(end)
       .multiplyScalar(0.5)
-      .add(new THREE.Vector3(0, Math.min(2.6, 0.5 + dist * 0.25), 0));
+      .add(new THREE.Vector3(0, Math.min(2.6, 0.45 + dist * 0.22), 0));
     const bezier = new THREE.QuadraticBezierCurve3(start, mid, end);
     const geo = new THREE.TubeGeometry(bezier, 24, active ? 0.065 : 0.045, 8, false);
     return { curve: bezier, geometry: geo };
@@ -54,7 +93,8 @@ const WireArc = ({
     pulseRef.current.position.copy(pt);
   });
 
-  const baseColor = wire.color ?? "#06B6D4";
+  const baseColor =
+    wire.color ?? WIRE_KIND_COLORS[wire.kind ?? "signal"] ?? "#06B6D4";
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     if (!removable || !onRemove) return;
@@ -76,7 +116,7 @@ const WireArc = ({
         />
       </mesh>
       {/* Glowing terminal nodes */}
-      <mesh position={[from[0], from[1] + 0.15, from[2]]}>
+      <mesh position={[from[0], from[1], from[2]]}>
         <sphereGeometry args={[0.11, 10, 10]} />
         <meshStandardMaterial
           color={baseColor}
@@ -84,7 +124,7 @@ const WireArc = ({
           emissiveIntensity={active ? 2.4 : 0.8}
         />
       </mesh>
-      <mesh position={[to[0], to[1] + 0.15, to[2]]}>
+      <mesh position={[to[0], to[1], to[2]]}>
         <sphereGeometry args={[0.11, 10, 10]} />
         <meshStandardMaterial
           color={baseColor}
@@ -134,8 +174,8 @@ export default function Wires({ activeSignals }: WiresProps) {
           <WireArc
             key={wire.id}
             wire={wire}
-            from={fromPart.position as Position}
-            to={toPart.position as Position}
+            from={resolveWireEndpoint(fromPart, wire.fromPort)}
+            to={resolveWireEndpoint(toPart, wire.toPort)}
             active={isActive}
             removable={!playMode && mode === WIRE_MODE}
             onRemove={removeWire}

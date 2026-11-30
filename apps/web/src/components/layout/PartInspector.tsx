@@ -9,7 +9,7 @@ import {
   RotateCw,
   X,
 } from "lucide-react";
-import { DEFAULT_WORKSPACE_MODE, getPartDefinition } from "@blocks/core";
+import { getPartDefinition } from "@blocks/core";
 import { Button } from "@ui-sdk/react/button";
 import { cn } from "@/lib/utils";
 import {
@@ -75,9 +75,7 @@ const SliderRow = ({
  */
 export const PartInspector = () => {
   const { selected } = useLocalState();
-  const { parts, workspaceMode: rawWorkspaceMode } = useSharedState();
-  const workspaceMode = rawWorkspaceMode ?? DEFAULT_WORKSPACE_MODE;
-  const isSculpt = workspaceMode === "sculpt";
+  const { parts } = useSharedState();
   const {
     updateSelectedProps,
     nudgeSelected,
@@ -149,7 +147,7 @@ export const PartInspector = () => {
             </div>
             <div className="text-[10px] font-medium text-slate-500">
               Y: {part.position[1]}
-              {!isSculpt && ` · ${isPinned ? "Pinned (Static)" : "Dynamic"}`}
+              {` · ${isPinned ? "Pinned (Static)" : "Dynamic"}`}
             </div>
           </div>
         </div>
@@ -187,34 +185,30 @@ export const PartInspector = () => {
           </div>
         </div>
 
-        {!isSculpt && (
-          <>
-            <Button
-              onClick={() => updateSelectedProps({ staticBody: !isPinned })}
-              className={cn(
-                "flex h-8 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-semibold",
-                isPinned
-                  ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              )}
-            >
-              {isPinned ? (
-                <Lock className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <LockOpen className="h-3 w-3" aria-hidden="true" />
-              )}
-              <span>{isPinned ? "Pinned" : "Free"}</span>
-            </Button>
+        <Button
+          onClick={() => updateSelectedProps({ staticBody: !isPinned })}
+          className={cn(
+            "flex h-8 items-center justify-center gap-1.5 rounded-xl border text-[11px] font-semibold",
+            isPinned
+              ? "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+          )}
+        >
+          {isPinned ? (
+            <Lock className="h-3 w-3" aria-hidden="true" />
+          ) : (
+            <LockOpen className="h-3 w-3" aria-hidden="true" />
+          )}
+          <span>{isPinned ? "Pinned" : "Free"}</span>
+        </Button>
 
-            <Button
-              onClick={startWireFromSelected}
-              className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-200 bg-cyan-50 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100"
-            >
-              <Cable className="h-3 w-3" aria-hidden="true" />
-              <span>Wire →</span>
-            </Button>
-          </>
-        )}
+        <Button
+          onClick={startWireFromSelected}
+          className="flex h-8 items-center justify-center gap-1.5 rounded-xl border border-cyan-200 bg-cyan-50 text-[11px] font-semibold text-cyan-800 hover:bg-cyan-100"
+        >
+          <Cable className="h-3 w-3" aria-hidden="true" />
+          <span>Wire →</span>
+        </Button>
 
         <Button
           onClick={() => rotatePart("y", 1)}
@@ -225,8 +219,7 @@ export const PartInspector = () => {
         </Button>
       </div>
 
-      {/* Tailored Physics & Behavior Sliders (Lab & Arena only) */}
-      {!isSculpt && (
+      {/* Tailored Physics & Behavior Sliders */}
       <div className="flex flex-col gap-2.5 border-t border-slate-100 pt-2.5">
         {part.kind === "thruster" && (
           <>
@@ -378,7 +371,6 @@ export const PartInspector = () => {
           </>
         )}
       </div>
-      )}
     </aside>
   );
 };

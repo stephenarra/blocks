@@ -13,6 +13,7 @@ import {
   Square,
   Stamp,
   Sun,
+  Zap,
 } from "lucide-react";
 import { listPartDefinitions, listStampDefinitions } from "@blocks/core";
 import {
@@ -34,7 +35,9 @@ import {
 } from "@ui-sdk/react/dialog";
 import { toast } from "@ui-sdk/react/toast";
 import { ENVIRONMENT_LIST } from "@/components/editor/environments";
+import { listEditorProfiles } from "@/components/editor/profiles";
 import { DRAW_MODE, STAMP_MODE } from "@/stores/editor/store";
+import type { EditorUiMode } from "@/stores/editor/types";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
 
 const SHAPE_PARTS = listPartDefinitions("shape");
@@ -64,6 +67,7 @@ export const CommandPalette = ({
     togglePlayMode,
     toggleSymmetry,
     setEnvironment,
+    setUiMode,
   } = useActions();
   const { playMode } = useLocalState();
 
@@ -96,6 +100,9 @@ export const CommandPalette = ({
     } else if (value.startsWith("env:")) {
       const id = value.slice("env:".length) as "studio" | "toybox" | "night";
       setEnvironment(id);
+    } else if (value.startsWith("profile:")) {
+      const id = value.slice("profile:".length) as EditorUiMode;
+      setUiMode(id);
     } else if (value === "action:play") {
       togglePlayMode();
     } else if (value === "action:recenter") {
@@ -169,6 +176,26 @@ export const CommandPalette = ({
                 </CommandItemIcon>
                 <span>Open Studio &amp; More Drawer</span>
               </CommandItem>
+            </CommandGroup>
+
+            <CommandSeparator />
+
+            <CommandGroup>
+              <CommandGroupLabel className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Workbench Profile
+              </CommandGroupLabel>
+              {listEditorProfiles().map((profile) => (
+                <CommandItem key={profile.id} value={`profile:${profile.id}`}>
+                  <CommandItemIcon>
+                    {profile.id === "lite" ? (
+                      <Zap className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+                    ) : (
+                      <SlidersHorizontal className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
+                    )}
+                  </CommandItemIcon>
+                  <span>Switch to {profile.label} Workbench</span>
+                </CommandItem>
+              ))}
             </CommandGroup>
 
             <CommandSeparator />

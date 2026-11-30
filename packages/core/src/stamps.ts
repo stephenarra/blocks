@@ -16,6 +16,9 @@ export const StampPartSchema = z.object({
     ])
     .optional(),
   material: MaterialIdSchema.optional(),
+  label: z.string().optional(),
+  studs: z.boolean().optional(),
+  props: z.record(z.string(), z.unknown()).optional(),
   /** If true, inherits the user's currently selected color */
   useActiveColor: z.boolean().optional(),
 });
@@ -32,6 +35,10 @@ export type StampCategory =
 export interface StampWireSpec {
   fromIndex: number;
   toIndex: number;
+  fromPort?: string;
+  toPort?: string;
+  kind?: "signal" | "power" | "mechanical";
+  label?: string;
   color?: string;
 }
 
@@ -331,6 +338,143 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
       { fromIndex: 4, toIndex: 5, color: "#FACC15" },
       { fromIndex: 4, toIndex: 6, color: "#EC4899" },
       { fromIndex: 4, toIndex: 7, color: "#22D3EE" },
+    ],
+  },
+  // ── Engineering, Circuit & Motor Starter Sets ──────────────────────────────
+  {
+    id: "chassis_half_adder",
+    label: "Logic Half-Adder",
+    category: "chassis",
+    parts: [
+      // 0-1: Two clickable input switches (A and B)
+      { offset: [-4, 1, -2], color: "#06B6D4", kind: "switch", material: "glossy", label: "SW_A" },
+      { offset: [-4, 1, 2], color: "#06B6D4", kind: "switch", material: "glossy", label: "SW_B" },
+      // 2-3: XOR gate (SUM) and AND gate (CARRY)
+      { offset: [0, 1, -2], color: "#6366F1", kind: "xor_gate", material: "glossy", label: "U_XOR" },
+      { offset: [0, 1, 2], color: "#3B82F6", kind: "and_gate", material: "glossy", label: "U_AND" },
+      // 4-5: Output Signal Lamps (SUM and CARRY)
+      { offset: [4, 1, -2], color: "#FACC15", kind: "lamp", material: "emissive", label: "LED_SUM" },
+      { offset: [4, 1, 2], color: "#22D3EE", kind: "lamp", material: "emissive", label: "LED_CARRY" },
+      // 6: NOT gate + zero-indicator lamp (lights when CARRY is LOW)
+      { offset: [2, 1, 4], color: "#F59E0B", kind: "not_gate", material: "glossy", label: "U_NOT" },
+      { offset: [4, 1, 4], color: "#F43F5E", kind: "lamp", material: "emissive", label: "LED_IDLE" },
+      // 8: PCB green breadboard baseplate
+      { offset: [0, 0, 1], color: "#15803D", kind: "plate", scale: [10, 1, 8], material: "matte" },
+    ],
+    wires: [
+      { fromIndex: 0, toIndex: 2, fromPort: "out", toPort: "in_a", kind: "signal", label: "A", color: "#06B6D4" },
+      { fromIndex: 0, toIndex: 3, fromPort: "out", toPort: "in_a", kind: "signal", label: "A", color: "#06B6D4" },
+      { fromIndex: 1, toIndex: 2, fromPort: "out", toPort: "in_b", kind: "signal", label: "B", color: "#38BDF8" },
+      { fromIndex: 1, toIndex: 3, fromPort: "out", toPort: "in_b", kind: "signal", label: "B", color: "#38BDF8" },
+      { fromIndex: 2, toIndex: 4, fromPort: "out", toPort: "in", kind: "signal", label: "SUM", color: "#FACC15" },
+      { fromIndex: 3, toIndex: 5, fromPort: "out", toPort: "in", kind: "signal", label: "CARRY", color: "#22D3EE" },
+      { fromIndex: 3, toIndex: 6, fromPort: "out", toPort: "in", kind: "signal", color: "#F59E0B" },
+      { fromIndex: 6, toIndex: 7, fromPort: "out", toPort: "in", kind: "signal", color: "#F43F5E" },
+    ],
+  },
+  {
+    id: "chassis_motor_spinner",
+    label: "Motor Carousel",
+    category: "chassis",
+    parts: [
+      // 0: Master power switch
+      { offset: [-5, 0, 3], color: "#06B6D4", kind: "switch", material: "glossy", label: "PWR_SW" },
+      // 1: Auto-pulse clock
+      { offset: [-5, 0, -3], color: "#8B5CF6", kind: "clock", material: "glossy", label: "CLK1", props: { frequency: 0.7 } },
+      // 2: OR gate so either Switch OR Clock drives the motors
+      { offset: [-3, 0, 0], color: "#10B981", kind: "or_gate", material: "glossy", label: "OR_DRV" },
+      // 3-4: Twin spinning Rotary Motors
+      { offset: [0, 0, -1], color: "#F59E0B", kind: "motor", material: "metallic", label: "M1", props: { spinTorque: 16 } },
+      { offset: [3, 0, 1], color: "#F59E0B", kind: "motor", material: "metallic", label: "M2", props: { spinTorque: 16 } },
+      // 5: Clock-fed Ball Dropper above the carousel
+      { offset: [0, 4, -1], color: "#F97316", kind: "spawner", material: "metallic", label: "DROP" },
+      // 6-9: Arena pinball bumpers
+      { offset: [-1, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [-1, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      // 10-12: Rolling marbles ready to swirl
+      { offset: [1, 1, 0], color: "#38BDF8", kind: "sphere", material: "glossy" },
+      { offset: [2, 1, -1], color: "#A855F7", kind: "sphere", material: "glossy" },
+      { offset: [1, 1, 2], color: "#22C55E", kind: "sphere", material: "glossy" },
+      // 13-16: Perimeter arena walls so swirling marbles stay inside the carousel
+      { offset: [1.5, 0, -4], color: "#CBD5E1", kind: "cube", scale: [5, 1, 1], material: "metallic", props: { staticBody: true } },
+      { offset: [1.5, 0, 4], color: "#CBD5E1", kind: "cube", scale: [5, 1, 1], material: "metallic", props: { staticBody: true } },
+      { offset: [-1, 0, 0], color: "#CBD5E1", kind: "cube", scale: [1, 1, 7], material: "metallic", props: { staticBody: true } },
+      { offset: [4, 0, 0], color: "#CBD5E1", kind: "cube", scale: [1, 1, 7], material: "metallic", props: { staticBody: true } },
+    ],
+    wires: [
+      { fromIndex: 0, toIndex: 2, fromPort: "out", toPort: "in_a", kind: "power", color: "#EF4444" },
+      { fromIndex: 1, toIndex: 2, fromPort: "out", toPort: "in_b", kind: "signal", color: "#8B5CF6" },
+      { fromIndex: 2, toIndex: 3, fromPort: "out", toPort: "in", kind: "power", color: "#F59E0B" },
+      { fromIndex: 2, toIndex: 4, fromPort: "out", toPort: "in", kind: "power", color: "#F59E0B" },
+      { fromIndex: 1, toIndex: 5, fromPort: "out", toPort: "in", kind: "signal", color: "#06B6D4" },
+    ],
+  },
+  {
+    id: "chassis_piston_relay",
+    label: "Piston Relay",
+    category: "chassis",
+    parts: [
+      // 0: Clock generator
+      { offset: [-5, 0, 2], color: "#8B5CF6", kind: "clock", material: "glossy", label: "CLK", props: { frequency: 0.85 } },
+      // 1: First reciprocating piston (pushes marbles forward + up)
+      { offset: [-2, 0, 0], color: "#F97316", kind: "piston", material: "metallic", label: "P1", props: { pushForce: 11, pushDir: [0.55, 0.85, 0] } },
+      // 2: Delay stage 1
+      { offset: [-1, 0, 2], color: "#14B8A6", kind: "delay", material: "glossy", label: "D1", props: { delaySec: 0.45 } },
+      // 3: Second reciprocating piston
+      { offset: [1, 0, 0], color: "#F97316", kind: "piston", material: "metallic", label: "P2", props: { pushForce: 12, pushDir: [0.55, 0.85, 0] } },
+      // 4: Delay stage 2
+      { offset: [2, 0, 2], color: "#14B8A6", kind: "delay", material: "glossy", label: "D2", props: { delaySec: 0.45 } },
+      // 5: End-of-line Launcher & Signal Lamp
+      { offset: [4, 0, 0], color: "#EF4444", kind: "launcher", material: "metallic", label: "LAUNCH" },
+      { offset: [4, 2, -2], color: "#FACC15", kind: "lamp", material: "emissive", label: "BEACON" },
+      // 7-8: Side guard rails keeping marbles inside the relay lane
+      { offset: [1, 0, -1], color: "#CBD5E1", kind: "cube", scale: [8, 1, 1], material: "metallic", props: { staticBody: true } },
+      { offset: [1, 0, 1], color: "#CBD5E1", kind: "cube", scale: [8, 1, 1], material: "metallic", props: { staticBody: true } },
+      // 9-10: Poised physics marbles
+      { offset: [-2, 1.5, 0], color: "#EC4899", kind: "sphere", material: "glossy" },
+      { offset: [1, 1.5, 0], color: "#22C55E", kind: "sphere", material: "glossy" },
+    ],
+    wires: [
+      { fromIndex: 0, toIndex: 1, fromPort: "out", toPort: "in", kind: "signal", color: "#8B5CF6" },
+      { fromIndex: 0, toIndex: 2, fromPort: "out", toPort: "in", kind: "signal", color: "#14B8A6" },
+      { fromIndex: 2, toIndex: 3, fromPort: "out", toPort: "in", kind: "signal", color: "#F97316" },
+      { fromIndex: 2, toIndex: 4, fromPort: "out", toPort: "in", kind: "signal", color: "#14B8A6" },
+      { fromIndex: 4, toIndex: 5, fromPort: "out", toPort: "in", kind: "power", color: "#EF4444" },
+      { fromIndex: 4, toIndex: 6, fromPort: "out", toPort: "in", kind: "signal", color: "#FACC15" },
+    ],
+  },
+  {
+    id: "chassis_brick_racer",
+    label: "Studded Brick Racer",
+    category: "chassis",
+    parts: [
+      // 0-3: Ring wheels (flush against the 6x1x2 brick chassis sides at z = ±1.5)
+      { offset: [-2, 0, -1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      { offset: [2, 0, -1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      { offset: [-2, 0, 1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      { offset: [2, 0, 1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      // 4: Main studded 6x2 brick chassis
+      { offset: [0, 0, 0], color: "#EF4444", kind: "cube", scale: [6, 1, 2], material: "glossy", studs: true },
+      // 5: Smooth racing stripe plate on hood
+      { offset: [2, 1, 0], color: "#F8FAFC", kind: "plate", scale: [2, 1, 1], material: "glossy" },
+      // 6: Front aerodynamic slope (flush at x = +3.5)
+      { offset: [3.5, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 0, 0], scale: [1, 1, 2], material: "glossy" },
+      // 7: Rear inverted diffuser (flipped wedge flush at x = -3.5)
+      { offset: [-3.5, 0, 0], color: "#1E293B", kind: "wedge", rotation: [0, 0, 2], scale: [1, 1, 2], material: "metallic" },
+      // 8: Glass cockpit canopy
+      { offset: [0, 1, 0], color: "#38BDF8", kind: "dome", scale: [2, 1, 2], material: "glass" },
+      // 9: Rollbar arch
+      { offset: [-1.5, 1, 0], color: "#CBD5E1", kind: "arch", scale: [1, 1, 2], material: "metallic" },
+      // 10: Exhaust cone
+      { offset: [-3.5, 1, 0], color: "#F59E0B", kind: "cone", rotation: [0, 0, 1], material: "metallic" },
+      // 11-12: Dynamic Boost Switch -> Forward-pushing Rear Thruster!
+      { offset: [0, 2, 0], color: "#06B6D4", kind: "switch", material: "glossy", label: "BOOST_SW", props: { staticBody: false } },
+      { offset: [-2.5, 1, 0], color: "#EF4444", kind: "thruster", material: "metallic", label: "BOOSTER", props: { thrustForce: 600, thrustDir: [1, 0.04, 0] } },
+    ],
+    wires: [
+      { fromIndex: 11, toIndex: 12, fromPort: "out", toPort: "in", kind: "power", label: "IGNITION", color: "#EF4444" },
     ],
   },
 ];

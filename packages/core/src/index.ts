@@ -1,5 +1,6 @@
 export * from "./registry";
 export * from "./materials";
+export * from "./behaviors";
 export * from "./parts";
 export * from "./rigs";
 export * from "./sockets";
@@ -12,6 +13,8 @@ export * from "./commands";
 export * from "./yjs";
 export * from "./multiplayer";
 export * from "./defense";
+export * from "./provingGround";
+export * from "./experiences";
 export * from "./codecs/vox";
 export * from "./codecs/ldraw";
 export * from "./codecs/netlist";

@@ -1,8 +1,8 @@
 # Blocks Core Primitives & Modular Architecture
 
-This document defines the canonical, zero-legacy abstractions in **Blocks** (`SceneState` schema `version: 2`, `YJS_ROOT_MAP = "scene"`). Every feature, editor profile, physics behavior, game mode, and third-party integration plugs into typed registries rather than hardcoding into the editor.
+This document defines the canonical, zero-legacy abstractions in **Blocks** (`SceneState` schema `version: 3`, `YJS_ROOT_MAP = "scene"`). Every feature, experience profile, physics behavior, wire/logic graph, game mode, and third-party integration plugs into typed registries rather than hardcoding into a single editor.
 
-> **Golden Rule**: All domain schemas, commands, spatial math, and registries live in [`packages/core`](../packages/core) (zero-UI, runtime-agnostic). `apps/web` renders and simulates them; `apps/ws-server` synchronizes and orchestrates rooms.
+> **Golden Rule**: All domain schemas, commands, spatial math, capability profiles, and registries live in [`packages/core`](../packages/core) (zero-UI, runtime-agnostic). `apps/web` composes headless behaviors into thin UI shells and simulates them; `apps/ws-server` synchronizes and orchestrates rooms.
 
 ---
 
@@ -10,7 +10,43 @@ This document defines the canonical, zero-legacy abstractions in **Blocks** (`Sc
 
 Every catalog in Blocks uses `createRegistry<T>(initialItems, getKey, defaultKey)` from `packages/core/src/registry.ts`:
 - `get(id?)`, `has(id)`, `list(predicate?)`, `keys()`, and `register(item)` (returns an unregister disposer).
-- Used by: `partRegistry`, `materialRegistry`, `stampRegistry`, `environmentRegistry`, `partBehaviorRegistry`, and upcoming `gameModeRegistry` & `chassisRegistry`.
+- Used by: `partRegistry`, `behaviorRegistry`, `capabilityRegistry`, `experienceProfileRegistry`, `materialRegistry`, `stampRegistry`, `rigRegistry`, `environmentRegistry`, `partBehaviorRegistry`, and `gameModeRegistry`.
+
+### Canonical Vocabulary (Unity-Inspired, Zero-Overlap)
+- **`Part` & `Assembly`**: 3D form, material, ports, and hierarchy (`GameObject` / `Prefab`).
+- **`Behavior`** (`packages/core/src/behaviors.ts`): Attachable runtime mechanic on any `Part` or `Assembly` (`patrol`, `spinner`, `thruster`, `wheel`, `bumper`, `turret`, `path_follow`, `health`, `sensor`, `switch`, `logic_gate`, `clock`, `delay`, `piston`, `spawner`).
+- **`Rig`** (`packages/core/src/rigs.ts`): Procedural visual joint animation (`spin`, `swing`, `bob`, `tilt`).
+- **`Capability`** (`packages/core/src/experiences.ts`): Workspace tools, camera rigs, and engine systems enabled by an experience (`face_snap`, `socket_snap`, `wire_connect`, `rapier_physics`, `environment_forces`, `yjs_cobuild`, `two_channel_arena`).
+- **`Experience`** (`packages/core/src/experiences.ts`): A declarative `ExperienceProfile` combining `Capabilities` + allowed `Parts`/`Behaviors` + thin UI/rules (`lite`, `shipyard`, `defense`, `party`, `toybox`, `studio`, `engineering`).
+
+---
+
+## 0.5. `ExperienceProfile`, `Capability` & `Behavior` (`packages/core/src/experiences.ts`, `behaviors.ts`)
+
+Inspired by `@ui-sdk/core` and Unity's component model, Blocks separates **headless data & attachable object `Behavior`s** from **workspace `Capability` modules** and **thin experience UI shells**. Each mode (`lite`, `shipyard`, `defense`, `party`, `toybox`, `studio`, `engineering`) is a declarative `ExperienceProfile` registered in `experienceProfileRegistry`:
+
+```ts
+export interface ExperienceProfile {
+  id: ExperienceLevel;                  // "lite" | "shipyard" | "defense" | "party" | "toybox" | "studio" | "engineering"
+  label: string;
+  summary: string;
+  route: string;
+  workspaceMode: WorkspaceMode;         // "sculpt" | "lab"
+  allowedPartKinds: readonly string[] | "all";
+  allowedBehaviors: readonly BuiltinBehaviorType[] | "all";
+  detailScales: readonly DetailScale[]; // [1] in Lite/Shipyard/Defense; [1, 0.5, 0.25] in Studio
+  maxParts: number | null;
+  allowLayers: boolean;
+  allowWires: boolean;
+  allowStretch: boolean;
+  capabilities: readonly CapabilityId[]; // Composable input tools, sim systems, multiplayer & camera rigs
+  multiplayer: "none" | "yjs_cobuild" | "two_channel_arena";
+}
+```
+
+- **Composable Object `Behavior`s (`packages/core/src/behaviors.ts`)**: Any `Part` or `Assembly` can declare `behaviors?: BehaviorInstance[]` (`{ type, enabled?, config? }`). Built-in functional parts declare `defaultBehaviors` in `partRegistry`, while players and AI agents can attach `patrol`, `spinner`, `turret`, etc. to any custom-built shape or `Assembly`.
+- **Lossless Round-Trip Projection**: `projectSceneForProfile(scene, profile)` and `mergeProjectedPartsBack(originalScene, editedParts, profile)` allow any `SceneState` to jump down to a simpler interface (e.g. **Studio → Lite**) and back up (**Lite → Studio / Engineering Lab**) without losing fine `¼×` trim, custom layers, or `wires`.
+- **Agent-Friendly Iteration**: To build a new experience or plugin, an agent declares an `ExperienceProfile` (or picks an existing one), enables `Capabilities`, attaches `Behaviors` to `Parts`/`Assemblies`, and only writes the thin HUD/rules specific to that experience.
 
 ---
 
@@ -35,14 +71,29 @@ export const PartSchema = z.object({
 
 ---
 
-## 2. `WorldBounds` & `SceneState` (`version: 2`)
+## 2. `WorldBounds`, `Wire` & `SceneState` (`version: 3`)
 
 ```ts
+export const WireSchema = z.object({
+  id: z.string(),
+  fromPartId: z.string(),
+  toPartId: z.string(),
+  fromPort: z.string().optional(),      // e.g. "out", "q"
+  toPort: z.string().optional(),        // e.g. "in_a", "in"
+  kind: z.enum(["signal", "power", "mechanical"]).optional(),
+  label: z.string().optional(),         // e.g. "CLK", "VCC"
+  color: z.string().optional(),
+});
+
 export const SceneStateSchema = z.object({
-  version: z.literal(2),
-  bounds: Bounds3Schema.nullable(),     // Workshop [-8..8], Diorama [-24..24], or null (Infinite)
+  version: z.literal(3),
+  workspaceMode: z.enum(["sculpt", "lab"]).optional(),
+  environmentId: z.string().optional(),
+  heroCamera: CameraBookmarkSchema.nullable().optional(),
+  bounds: WorldBoundsSchema,            // Workshop [-8..8], Diorama [-24..24], or null (Infinite)
   parts: z.record(z.string(), PartSchema),
   assemblies: z.record(z.string(), AssemblySchema),
+  wires: z.record(z.string(), WireSchema).optional(),
   layers: z.record(z.string(), LayerSchema),
   layerOrder: z.array(z.string()),
 });
@@ -50,6 +101,8 @@ export const SceneStateSchema = z.object({
 
 - Coordinates are centered around `(0, 0, 0)` with the ground plane at `y = -0.5`.
 - When `bounds === null`, the canvas is unbounded horizontally (`y >= 0`) and spatial chunks allocate on demand.
+- **Typed Sockets (`packages/core/src/sockets.ts`)**: `PartPort` (`normal`, `kind`, `accepts`), `OpenSocket`, and `analyzeShipDiagnostics` provide deterministic magnetic port mating, connectivity/stability checks, and blocked-exhaust/imbalance diagnostics across Lite, Shipyard, Engineering Lab, and Party modes.
+- **Wires & Netlists (`packages/core/src/codecs/netlist.ts`)**: `wires` connect `Part` ports across `"signal"`, `"power"`, and `"mechanical"` domains, enabling kids' logic/engineering labs and programmable multiplayer contraptions in the exact same Yjs document.
 
 ---
 

@@ -797,6 +797,14 @@ export const createStore = (model: Model) => {
 
     setUiMode: (uiMode: EditorUiMode) => {
       localState.uiMode = uiMode;
+      if (uiMode === "lite") {
+        localState.detailScale = 1;
+        localState.selected = [];
+        localState.wireSourcePartId = null;
+        if (localState.mode !== DRAW_MODE && localState.mode !== ERASE_MODE) {
+          localState.mode = DRAW_MODE;
+        }
+      }
     },
 
     setPlayMode: (playMode: boolean, options?: { broadcast?: boolean }) => {

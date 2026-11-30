@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Box,
   Cable,
@@ -15,7 +15,6 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import {
-  DEFAULT_WORKSPACE_MODE,
   DETAIL_SCALES,
   MATERIAL_LIST,
   listPartDefinitions,
@@ -66,36 +65,54 @@ import {
 import {
   useActions,
   useLocalState,
-  useSharedState,
   useUsedColors,
 } from "@/stores/editor/useStore";
 import { TOYBOX_PALETTES } from "./ColorPicker";
 
-const SHAPE_PARTS = listPartDefinitions("shape");
 const ALL_PARTS = listPartDefinitions();
-const CIRCUIT_KIT_KINDS = [
-  "pressure_plate",
+
+// Layer 1 (Build): 6 iconic core shapes visible immediately — zero clutter on mobile
+const CORE_SHAPE_KINDS = [
+  "cube",
+  "wedge",
+  "sphere",
+  "cylinder",
+  "dome",
+  "plate",
+] as const;
+
+// Grouped extra shapes revealed on demand ("More shapes")
+const EXTRA_SHAPE_GROUPS: ReadonlyArray<{
+  label: string;
+  kinds: readonly string[];
+}> = [
+  { label: "Slopes & Curves", kinds: ["corner_wedge", "stairs", "cone", "pyramid"] },
+  { label: "Structures & Tech", kinds: ["arch", "ring", "capsule", "chute"] },
+];
+
+// Layer 2 (Gadgets): tactile toy mechanisms & bots — no logic-gate jargon
+const GADGET_PART_KINDS = [
   "switch",
-  "clock",
-  "and_gate",
-  "or_gate",
-  "not_gate",
-  "xor_gate",
-  "delay",
+  "pressure_plate",
   "lamp",
+  "motor",
   "piston",
+  "thruster",
   "launcher",
   "spawner",
-  "chute",
-  "sphere",
   "bumper",
-] as const;
-const DEFENSE_KIT_KINDS = [
   "patrol_bot",
   "turret",
-  "thruster",
-  "bumper",
-  "pressure_plate",
+] as const;
+
+// Layer 3 (Logic): digital engineering chips tucked into their own opt-in tab
+const LOGIC_PART_KINDS = [
+  "and_gate",
+  "or_gate",
+  "xor_gate",
+  "not_gate",
+  "clock",
+  "delay",
 ] as const;
 
 const CURATED_PART_STYLE: Record<
@@ -112,6 +129,7 @@ const CURATED_PART_STYLE: Record<
   delay: { color: "#14B8A6", material: "glossy" },
   lamp: { color: "#FACC15", material: "emissive" },
   piston: { color: "#F97316", material: "metallic" },
+  motor: { color: "#F59E0B", material: "metallic" },
   launcher: { color: "#F97316", material: "metallic" },
   spawner: { color: "#F59E0B", material: "metallic" },
   bumper: { color: "#F43F5E", material: "emissive" },
@@ -123,6 +141,8 @@ const CURATED_PART_STYLE: Record<
 };
 
 const ALL_SYMBOLS = listStampDefinitions();
+const STARTER_SETS = ALL_SYMBOLS.filter((s) => s.category === "chassis");
+const QUICK_STAMPS = ALL_SYMBOLS.filter((s) => s.category !== "chassis");
 
 const SCALE_LABELS: Record<DetailScale, string> = {
   1: "1×",
@@ -159,32 +179,25 @@ export const BuilderDock = ({
     autoOrient,
     activeStampId,
   } = useLocalState();
-  const { workspaceMode: rawWorkspaceMode } = useSharedState();
-  const workspaceMode = rawWorkspaceMode ?? DEFAULT_WORKSPACE_MODE;
   const usedColors = useUsedColors();
 
   const [shapesOpen, setShapesOpen] = useState(false);
   const [colorsOpen, setColorsOpen] = useState(false);
   const [paletteId, setPaletteId] = useState<string>("toybox");
-  const [kitId, setKitId] = useState<"circuits" | "defense" | "sculpt">(
-    workspaceMode === "sculpt" ? "sculpt" : "circuits"
-  );
+  const [kitId, setKitId] = useState<"build" | "gadgets" | "logic">("build");
+  const [showMoreShapes, setShowMoreShapes] = useState(false);
   const [showCustomColor, setShowCustomColor] = useState(false);
-
-  useEffect(() => {
-    setKitId(workspaceMode === "sculpt" ? "sculpt" : "circuits");
-  }, [workspaceMode]);
 
   const activePartLabel =
     ALL_PARTS.find((p) => p.kind === partKind)?.label ?? "Block";
   const activeSymbolLabel =
     ALL_SYMBOLS.find((s) => s.id === activeStampId)?.label ?? "Symbol";
   const isStampMode = mode === STAMP_MODE;
+  const isWireMode = mode === WIRE_MODE;
   const yDegrees = (partRotation[1] ?? 0) * 90;
   const primaryToolValue =
     mode === SELECT_MODE ||
     mode === DRAW_MODE ||
-    mode === WIRE_MODE ||
     mode === COLOR_MODE ||
     mode === ERASE_MODE
       ? mode
@@ -220,7 +233,6 @@ export const BuilderDock = ({
             if (
               value === SELECT_MODE ||
               value === DRAW_MODE ||
-              value === WIRE_MODE ||
               value === COLOR_MODE ||
               value === ERASE_MODE
             ) {
@@ -244,15 +256,6 @@ export const BuilderDock = ({
             <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="hidden sm:inline">Build</span>
           </SegmentedControlItem>
-          {workspaceMode !== "sculpt" && (
-            <SegmentedControlItem
-              value={WIRE_MODE}
-              className="flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-600 transition-colors data-checked:text-cyan-600"
-            >
-              <Cable className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">Wire</span>
-            </SegmentedControlItem>
-          )}
           <SegmentedControlItem
             value={COLOR_MODE}
             className="flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-600 transition-colors data-checked:text-blue-600"
@@ -282,22 +285,30 @@ export const BuilderDock = ({
                 aria-label="Parts and symbols"
                 className={cn(
                   "flex h-10 items-center gap-1.5 rounded-full border-none px-3 text-xs font-semibold transition-colors",
-                  isStampMode
-                    ? "bg-purple-600 text-white hover:bg-purple-700"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200/80"
+                  isWireMode
+                    ? "bg-cyan-600 text-white hover:bg-cyan-700"
+                    : isStampMode
+                      ? "bg-purple-600 text-white hover:bg-purple-700"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200/80"
                 )}
               />
             }
           >
-            {isStampMode ? (
+            {isWireMode ? (
+              <Cable className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : isStampMode ? (
               <Component className="h-4 w-4 shrink-0" aria-hidden="true" />
             ) : (
               <Box className="h-4 w-4 shrink-0 text-blue-600" aria-hidden="true" />
             )}
             <span className="max-w-[74px] truncate">
-              {isStampMode ? activeSymbolLabel : activePartLabel}
+              {isWireMode
+                ? "Wire"
+                : isStampMode
+                  ? activeSymbolLabel
+                  : activePartLabel}
             </span>
-            {detailScale < 1 && !isStampMode && (
+            {detailScale < 1 && !isStampMode && !isWireMode && (
               <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                 {SCALE_LABELS[detailScale]}
               </span>
@@ -343,13 +354,13 @@ export const BuilderDock = ({
               </TabsList>
 
               <TabsPanel value="parts" className="flex flex-col gap-3">
-                {/* Cohesive Experience Kit Selector */}
+                {/* 3-Layer Progressive Disclosure: Build -> Gadgets -> Logic */}
                 <div className="flex items-center gap-1 rounded-full bg-slate-100 p-0.5">
                   {(
                     [
-                      { id: "circuits", label: "Circuits" },
-                      { id: "defense", label: "Bots" },
-                      { id: "sculpt", label: "Sculpt" },
+                      { id: "build", label: "Build" },
+                      { id: "gadgets", label: "Gadgets" },
+                      { id: "logic", label: "Logic" },
                     ] as const
                   ).map((kit) => (
                     <button
@@ -368,8 +379,8 @@ export const BuilderDock = ({
                   ))}
                 </div>
 
-                {kitId === "sculpt" && (
-                  <>
+                {kitId === "build" && (
+                  <div className="flex flex-col gap-2.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
                         Detail Size
@@ -395,8 +406,12 @@ export const BuilderDock = ({
                         ))}
                       </SegmentedControl>
                     </div>
+
+                    {/* 6 Iconic Core Shapes */}
                     <div className="grid grid-cols-3 gap-1.5">
-                      {SHAPE_PARTS.map((part) => {
+                      {CORE_SHAPE_KINDS.map((kind) => {
+                        const part = ALL_PARTS.find((p) => p.kind === kind);
+                        if (!part) return null;
                         const active = !isStampMode && partKind === part.kind;
                         return (
                           <Button
@@ -407,7 +422,7 @@ export const BuilderDock = ({
                               setShapesOpen(false);
                             }}
                             className={cn(
-                              "h-9 rounded-xl border text-xs font-semibold transition-all active:scale-95",
+                              "h-10 rounded-xl border text-xs font-semibold transition-all active:scale-95",
                               active
                                 ? "border-blue-600 bg-blue-600 text-white hover:bg-blue-700"
                                 : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
@@ -418,21 +433,83 @@ export const BuilderDock = ({
                         );
                       })}
                     </div>
-                  </>
+
+                    {/* Collapsible Grouped Extra Shapes */}
+                    <button
+                      type="button"
+                      onClick={() => setShowMoreShapes((prev) => !prev)}
+                      className="flex items-center justify-between rounded-xl border border-dashed border-slate-200 px-3 py-1.5 text-[11px] font-semibold text-slate-500 transition hover:bg-slate-50 hover:text-slate-700"
+                    >
+                      <span>More shapes</span>
+                      <span>{showMoreShapes ? "Hide" : "+8"}</span>
+                    </button>
+
+                    {showMoreShapes && (
+                      <div className="max-h-[180px] space-y-2.5 overflow-y-auto pr-0.5">
+                        {EXTRA_SHAPE_GROUPS.map((group) => (
+                          <div key={group.label} className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              {group.label}
+                            </span>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {group.kinds.map((kind) => {
+                                const part = ALL_PARTS.find((p) => p.kind === kind);
+                                if (!part) return null;
+                                const active = !isStampMode && partKind === part.kind;
+                                return (
+                                  <Button
+                                    key={part.kind}
+                                    onClick={() => {
+                                      setPartKind(part.kind);
+                                      setMode(DRAW_MODE);
+                                      setShapesOpen(false);
+                                    }}
+                                    className={cn(
+                                      "h-8 rounded-xl border text-[11px] font-semibold transition-all active:scale-95",
+                                      active
+                                        ? "border-blue-600 bg-blue-600 text-white hover:bg-blue-700"
+                                        : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                                    )}
+                                  >
+                                    {part.label}
+                                  </Button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 )}
 
-                {kitId === "circuits" && (
+                {kitId === "gadgets" && (
                   <div className="flex flex-col gap-2">
                     <p className="text-[11px] text-slate-500">
-                      Place Sensors &amp; Actuators, then use{" "}
-                      <span className="font-semibold text-cyan-700">Wire (W)</span>{" "}
-                      to link them with glowing cables.
+                      Interactive gadgets &amp; connectors — pick{" "}
+                      <span className="font-semibold text-cyan-700">Wire</span>{" "}
+                      to link switches to motors, pistons, or lamps.
                     </p>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {CIRCUIT_KIT_KINDS.map((kind) => {
+                    <div className="grid max-h-[220px] grid-cols-2 gap-1.5 overflow-y-auto">
+                      <Button
+                        onClick={() => {
+                          setMode(WIRE_MODE);
+                          setShapesOpen(false);
+                        }}
+                        className={cn(
+                          "flex h-9 items-center justify-start gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
+                          isWireMode
+                            ? "border-cyan-600 bg-cyan-600 text-white hover:bg-cyan-700"
+                            : "border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100"
+                        )}
+                      >
+                        <Cable className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">Wire</span>
+                      </Button>
+                      {GADGET_PART_KINDS.map((kind) => {
                         const part = ALL_PARTS.find((p) => p.kind === kind);
                         if (!part) return null;
-                        const active = !isStampMode && partKind === part.kind;
+                        const active = !isStampMode && !isWireMode && partKind === part.kind;
                         const swatch = CURATED_PART_STYLE[kind]?.color;
                         return (
                           <Button
@@ -459,16 +536,31 @@ export const BuilderDock = ({
                   </div>
                 )}
 
-                {kitId === "defense" && (
+                {kitId === "logic" && (
                   <div className="flex flex-col gap-2">
                     <p className="text-[11px] text-slate-500">
-                      Autonomous bots &amp; defense pieces that come alive in Play Mode.
+                      Digital logic chips &amp; timers for circuit boards and timed relays.
                     </p>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {DEFENSE_KIT_KINDS.map((kind) => {
+                      <Button
+                        onClick={() => {
+                          setMode(WIRE_MODE);
+                          setShapesOpen(false);
+                        }}
+                        className={cn(
+                          "flex h-9 items-center justify-start gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
+                          isWireMode
+                            ? "border-cyan-600 bg-cyan-600 text-white hover:bg-cyan-700"
+                            : "border-cyan-200 bg-cyan-50 text-cyan-800 hover:bg-cyan-100"
+                        )}
+                      >
+                        <Cable className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">Wire</span>
+                      </Button>
+                      {LOGIC_PART_KINDS.map((kind) => {
                         const part = ALL_PARTS.find((p) => p.kind === kind);
                         if (!part) return null;
-                        const active = !isStampMode && partKind === part.kind;
+                        const active = !isStampMode && !isWireMode && partKind === part.kind;
                         const swatch = CURATED_PART_STYLE[kind]?.color;
                         return (
                           <Button
@@ -477,7 +569,7 @@ export const BuilderDock = ({
                             className={cn(
                               "flex h-9 items-center justify-start gap-2 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
                               active
-                                ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                                ? "border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-700"
                                 : "border-slate-200 bg-slate-50 text-slate-800 hover:bg-slate-100"
                             )}
                           >
@@ -496,33 +588,67 @@ export const BuilderDock = ({
                 )}
               </TabsPanel>
 
-              <TabsPanel value="symbols" className="flex flex-col gap-2">
-                <p className="text-[11px] text-slate-500">
-                  Reusable multi-part assemblies — click any symbol, then click the canvas to place it.
-                </p>
-                <div className="grid max-h-[240px] grid-cols-2 gap-1.5 overflow-y-auto">
-                  {ALL_SYMBOLS.map((symbol) => {
-                    const active = isStampMode && activeStampId === symbol.id;
-                    return (
-                      <Button
-                        key={symbol.id}
-                        onClick={() => {
-                          setStampId(symbol.id);
-                          setMode(STAMP_MODE);
-                          setShapesOpen(false);
-                        }}
-                        className={cn(
-                          "h-9 justify-start gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
-                          active
-                            ? "border-purple-600 bg-purple-600 text-white hover:bg-purple-700"
-                            : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                        )}
-                      >
-                        <Component className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
-                        <span className="truncate">{symbol.label}</span>
-                      </Button>
-                    );
-                  })}
+              <TabsPanel value="symbols" className="flex flex-col gap-2.5">
+                <div className="max-h-[250px] space-y-3 overflow-y-auto pr-0.5">
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Playable Starter Sets
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {STARTER_SETS.map((symbol) => {
+                        const active = isStampMode && activeStampId === symbol.id;
+                        return (
+                          <Button
+                            key={symbol.id}
+                            onClick={() => {
+                              setStampId(symbol.id);
+                              setMode(STAMP_MODE);
+                              setShapesOpen(false);
+                            }}
+                            className={cn(
+                              "h-9 justify-start gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
+                              active
+                                ? "border-purple-600 bg-purple-600 text-white hover:bg-purple-700"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                            )}
+                          >
+                            <Component className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                            <span className="truncate">{symbol.label}</span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Quick Stamps
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {QUICK_STAMPS.map((symbol) => {
+                        const active = isStampMode && activeStampId === symbol.id;
+                        return (
+                          <Button
+                            key={symbol.id}
+                            onClick={() => {
+                              setStampId(symbol.id);
+                              setMode(STAMP_MODE);
+                              setShapesOpen(false);
+                            }}
+                            className={cn(
+                              "h-9 justify-start gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition-all active:scale-95",
+                              active
+                                ? "border-purple-600 bg-purple-600 text-white hover:bg-purple-700"
+                                : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                            )}
+                          >
+                            <Component className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" />
+                            <span className="truncate">{symbol.label}</span>
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
               </TabsPanel>
             </Tabs>

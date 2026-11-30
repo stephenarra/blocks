@@ -92,19 +92,19 @@ const LDRAW_PART_MAP: Record<string, LDrawPartSpec> = {
   "3022.dat": { kind: "plate", scale: [2, 1, 2], studs: true }, // 2x2 Plate
   "3021.dat": { kind: "plate", scale: [3, 1, 2], studs: true }, // 2x3 Plate
   "3020.dat": { kind: "plate", scale: [4, 1, 2], studs: true }, // 2x4 Plate
-  // Smooth Tiles
-  "3070b.dat": { kind: "tile", scale: [1, 1, 1] }, // 1x1 Tile
-  "3069b.dat": { kind: "tile", scale: [2, 1, 1] }, // 1x2 Tile
-  "2431.dat": { kind: "tile", scale: [4, 1, 1] }, // 1x4 Tile
-  "3068b.dat": { kind: "tile", scale: [2, 1, 2] }, // 2x2 Tile
+  // Smooth Tiles (mapped to smooth un-studded plates)
+  "3070b.dat": { kind: "plate", scale: [1, 1, 1] }, // 1x1 Tile
+  "3069b.dat": { kind: "plate", scale: [2, 1, 1] }, // 1x2 Tile
+  "2431.dat": { kind: "plate", scale: [4, 1, 1] }, // 1x4 Tile
+  "3068b.dat": { kind: "plate", scale: [2, 1, 2] }, // 2x2 Tile
   // Slopes & Inverted Slopes
   "3040.dat": { kind: "wedge", scale: [1, 1, 2] }, // 1x2 Slope 45
   "3040b.dat": { kind: "wedge", scale: [1, 1, 2] },
   "3039.dat": { kind: "wedge", scale: [2, 1, 2] }, // 2x2 Slope 45
   "3038.dat": { kind: "wedge", scale: [3, 1, 2] }, // 2x3 Slope 45
   "54200.dat": { kind: "wedge", scale: [1, 0.5, 1] }, // 1x1 Cheese Slope
-  "3665.dat": { kind: "inverted_wedge", scale: [1, 1, 2] }, // 1x2 Inverted Slope
-  "3660.dat": { kind: "inverted_wedge", scale: [2, 1, 2] }, // 2x2 Inverted Slope
+  "3665.dat": { kind: "wedge", scale: [1, 1, 2] }, // 1x2 Inverted Slope
+  "3660.dat": { kind: "wedge", scale: [2, 1, 2] }, // 2x2 Inverted Slope
   "3045.dat": { kind: "corner_wedge", scale: [2, 1, 2] }, // 2x2 Corner Slope
   // Round, Cones, Domes, Arches
   "3062b.dat": { kind: "cylinder", scale: [1, 1, 1], studs: true }, // 1x1 Round Brick
@@ -114,11 +114,11 @@ const LDRAW_PART_MAP: Record<string, LDrawPartSpec> = {
   "553b.dat": { kind: "dome", scale: [2, 1, 2] }, // 2x2 Dome
   "3659.dat": { kind: "arch", scale: [4, 1, 1] }, // 1x4 Arch
   "6182.dat": { kind: "arch", scale: [4, 2, 1] }, // 1x4x2 Arch
-  // Technic Beams & Pipes
-  "3700.dat": { kind: "beam", scale: [2, 1, 1] }, // Technic 1x2
-  "3701.dat": { kind: "beam", scale: [4, 1, 1] }, // Technic 1x4
-  "32524.dat": { kind: "beam", scale: [7, 1, 1] }, // Liftarm 1x7
-  "71075.dat": { kind: "pipe", scale: [1, 1, 1] },
+  // Technic Beams & Pipes (mapped to scaled cubes & cylinders)
+  "3700.dat": { kind: "cube", scale: [2, 1, 1] }, // Technic 1x2
+  "3701.dat": { kind: "cube", scale: [4, 1, 1] }, // Technic 1x4
+  "32524.dat": { kind: "cube", scale: [7, 1, 1] }, // Liftarm 1x7
+  "71075.dat": { kind: "cylinder", scale: [1, 1, 1] },
 };
 
 type Mat4 = [

@@ -4,7 +4,6 @@ import { OrbitControls, GizmoHelper, GizmoViewcube } from "@react-three/drei";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 
-import { DEFAULT_WORKSPACE_MODE } from "@blocks/core";
 import Cubes from "./Cubes";
 import Background from "./Background";
 import UserIndication from "./UserIndication";
@@ -32,9 +31,6 @@ export default function Scene() {
   const activeEnvironmentId = sharedState.environmentId ?? environment;
   const env = getEnvironmentPreset(activeEnvironmentId);
 
-  const workspaceMode = sharedState.workspaceMode ?? DEFAULT_WORKSPACE_MODE;
-  const isLabTesting = workspaceMode === "lab" && playMode;
-
   const dragProps = {
     onDragStart: () => setDrag(true),
     onDragEnd: () => setDrag(false),
@@ -56,9 +52,9 @@ export default function Scene() {
       <Lights environmentId={activeEnvironmentId} />
 
       <UserIndication />
-      {!isLabTesting && <SelectedCubes />}
+      {!playMode && <SelectedCubes />}
 
-      {isLabTesting ? (
+      {playMode ? (
         <>
           <Background />
           <PlaySimulation sceneState={sharedState as never} />
@@ -67,7 +63,7 @@ export default function Scene() {
         <PointerControls {...dragProps}>
           <Background />
           <Cubes />
-          {workspaceMode !== "sculpt" && <Wires />}
+          <Wires />
         </PointerControls>
       )}
 

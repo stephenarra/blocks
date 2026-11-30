@@ -84,6 +84,7 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
   const [coverSaved, setCoverSaved] = useState(false);
   const [importing, setImporting] = useState(false);
   const [voxelResolution, setVoxelResolution] = useState(32);
+  const [smoothSlopes, setSmoothSlopes] = useState(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const {
@@ -138,6 +139,7 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
     try {
       const nextScene = await importFilesToScene(files, {
         resolution: voxelResolution,
+        smoothSlopes,
       });
       dispatch({ type: "restore_scene", state: nextScene });
       toast.success(
@@ -657,7 +659,7 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".vox,.ldr,.mpd,.glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.obj,.json"
+                accept=".zip,.vox,.ldr,.mpd,.glb,.gltf,.bin,.png,.jpg,.jpeg,.webp,.obj,.json"
                 className="hidden"
                 onChange={(e) => {
                   const files = e.target.files;
@@ -720,6 +722,16 @@ export const StudioDrawer = ({ open, onOpenChange }: StudioDrawerProps) => {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                <span>Smooth 45° slopes</span>
+                <Switch
+                  checked={smoothSlopes}
+                  onCheckedChange={setSmoothSlopes}
+                >
+                  <SwitchThumb />
+                </Switch>
               </div>
 
               <div className="grid grid-cols-2 gap-1.5 border-t border-slate-200/70 pt-2.5">

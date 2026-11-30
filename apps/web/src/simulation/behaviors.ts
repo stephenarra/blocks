@@ -1,5 +1,23 @@
 import { createRegistry, DEFAULT_PART_KIND } from "@blocks/core";
-import type { PartBehavior } from "./types";
+import type { PartBehavior, SimulationPartContext } from "./types";
+
+const readParam = (
+  ctx: SimulationPartContext,
+  key: string,
+  fallback: unknown
+): unknown => {
+  if (ctx.config && key in ctx.config && ctx.config[key] !== undefined) {
+    return ctx.config[key];
+  }
+  if (
+    ctx.part.props &&
+    key in ctx.part.props &&
+    ctx.part.props[key] !== undefined
+  ) {
+    return ctx.part.props[key];
+  }
+  return fallback;
+};
 
 interface PatrolState {
   heading: number;
@@ -7,7 +25,7 @@ interface PatrolState {
   stuckTime: number;
 }
 
-const createPatrolBotBehavior = (): PartBehavior => {
+const createPatrolBehavior = (): PartBehavior => {
   const states = new WeakMap<object, PatrolState>();
 
   const getState = (part: object, indexSeed: number): PatrolState => {
@@ -24,17 +42,13 @@ const createPatrolBotBehavior = (): PartBehavior => {
   };
 
   return {
-    kind: "patrol_bot",
+    kind: "patrol",
     onTick: (dt, _input, ctx) => {
       const seed =
         Math.abs(ctx.part.position[0] * 13 + ctx.part.position[2] * 31) + 1;
       const st = getState(ctx.part, seed);
-      const speed =
-        typeof ctx.part.props?.speed === "number" ? ctx.part.props.speed : 4.5;
-      const turnInterval =
-        typeof ctx.part.props?.turnInterval === "number"
-          ? ctx.part.props.turnInterval
-          : 2.4;
+      const speed = Number(readParam(ctx, "speed", 4.5)) || 4.5;
+      const turnInterval = Number(readParam(ctx, "turnInterval", 2.4)) || 2.4;
 
       st.elapsed += dt;
       const [vx, vy, vz] = ctx.getLinvel();
@@ -79,12 +93,10 @@ const createBumperBehavior = (): PartBehavior => {
         }
       }
 
-      const boost =
-        typeof ctx.part.props?.bounceBoost === "number"
-          ? ctx.part.props.bounceBoost
-          : 12;
+      const boost = Number(readParam(ctx, "bounceBoost", 12)) || 12;
+      const radius = Number(readParam(ctx, "radius", 1.45)) || 1.45;
       const [bx, by, bz] = ctx.getTranslation();
-      const nearby = ctx.queryNearbyBodies(1.45);
+      const nearby = ctx.queryNearbyBodies(radius);
 
       for (const other of nearby) {
         if (other.physicsMode !== "dynamic" || map.has(other.id)) continue;
@@ -109,13 +121,11 @@ const createTurretBehavior = (): PartBehavior => {
   return {
     kind: "turret",
     onTick: (dt, _input, ctx) => {
-      const needsSignal = ctx.part.props?.needsSignal === true;
+      const needsSignal = readParam(ctx, "needsSignal", false) === true;
       if (needsSignal && !ctx.isSignaled()) return;
 
-      const fireRate =
-        typeof ctx.part.props?.fireRate === "number" && ctx.part.props.fireRate > 0
-          ? ctx.part.props.fireRate
-          : 0.9;
+      const rawFireRate = Number(readParam(ctx, "fireRate", 0.9));
+      const fireRate = rawFireRate > 0 ? rawFireRate : 0.9;
       const interval = 1 / fireRate;
 
       const nextTimer = (timers.get(ctx.part) ?? 0) + dt;
@@ -124,14 +134,8 @@ const createTurretBehavior = (): PartBehavior => {
         return;
       }
 
-      const radius =
-        typeof ctx.part.props?.pulseRadius === "number"
-          ? ctx.part.props.pulseRadius
-          : 7;
-      const force =
-        typeof ctx.part.props?.pulseForce === "number"
-          ? ctx.part.props.pulseForce
-          : 11;
+      const radius = Number(readParam(ctx, "pulseRadius", 7)) || 7;
+      const force = Number(readParam(ctx, "pulseForce", 11)) || 11;
 
       const [tx, ty, tz] = ctx.getTranslation();
       const nearby = ctx
@@ -172,24 +176,59 @@ const createThrusterBehavior = (): PartBehavior => ({
   kind: "thruster",
   onTick: (dt, _input, ctx) => {
     // Switch-powered by default so rockets wait on the pad until activated via a Switch/Wire
-    const needsSignal = ctx.part.props?.needsSignal !== false;
+    const needsSignal = readParam(ctx, "needsSignal", true) !== false;
     if (needsSignal && !ctx.isSignaled()) return;
 
-    const thrustForce =
-      typeof ctx.part.props?.thrustForce === "number"
-        ? ctx.part.props.thrustForce
-        : 22;
-    ctx.applyImpulse([0, thrustForce * dt, 0]);
+    const thrustForce = Number(readParam(ctx, "thrustForce", 22)) || 22;
+    const rawDir = readParam(ctx, "thrustDir", [0, 1, 0]);
+    const dirArr = Array.isArray(rawDir) ? (rawDir as number[]) : [0, 1, 0];
+    const dx = Number(dirArr[0]) || 0;
+    const dy = Number(dirArr[1]) || 0;
+    const dz = Number(dirArr[2]) || 0;
+    const len = Math.hypot(dx, dy, dz) || 1;
+    const nx = dx / len;
+    const ny = dy / len;
+    const nz = dz / len;
+
+    // For mostly-horizontal vehicle boosters, drive target velocity cleanly past Rapier's
+    // floor static-friction threshold so multi-part cars launch smoothly on frame 1.
+    if (Math.hypot(nx, nz) > 0.5) {
+      const [vx, vy, vz] = ctx.getLinvel();
+      const maxSpeed = Math.min(18, Math.max(6, thrustForce * 0.04));
+      const alongDir = vx * nx + vz * nz;
+      const nextSpeed = Math.min(
+        maxSpeed,
+        Math.max(4.5, alongDir) + 14 * dt
+      );
+      ctx.setLinvel([nx * nextSpeed, vy, nz * nextSpeed]);
+    } else {
+      ctx.applyImpulse([
+        nx * thrustForce * dt,
+        ny * thrustForce * dt,
+        nz * thrustForce * dt,
+      ]);
+    }
   },
 });
 
-const createPressurePlateBehavior = (): PartBehavior => ({
-  kind: "pressure_plate",
+const createWheelBehavior = (): PartBehavior => ({
+  kind: "wheel",
+  onTick: (dt, input, ctx) => {
+    if (Math.abs(input.moveY) < 0.05 && Math.abs(input.moveX) < 0.05) return;
+    const driveSpeed = Number(readParam(ctx, "driveSpeed", 10)) || 10;
+    const [vx, vy, vz] = ctx.getLinvel();
+    const targetVx = vx + input.moveX * driveSpeed * dt * 2.5;
+    const targetVz = vz - input.moveY * driveSpeed * dt * 2.5;
+    const clampedVx = Math.max(-driveSpeed, Math.min(driveSpeed, targetVx));
+    const clampedVz = Math.max(-driveSpeed, Math.min(driveSpeed, targetVz));
+    ctx.setLinvel([clampedVx, vy, clampedVz]);
+  },
+});
+
+const createSensorBehavior = (): PartBehavior => ({
+  kind: "sensor",
   onTick: (_dt, _input, ctx) => {
-    const radius =
-      typeof ctx.part.props?.triggerRadius === "number"
-        ? ctx.part.props.triggerRadius
-        : 1.4;
+    const radius = Number(readParam(ctx, "triggerRadius", 1.4)) || 1.4;
     const nearby = ctx
       .queryNearbyBodies(radius)
       .some((b) => b.physicsMode === "dynamic");
@@ -213,10 +252,7 @@ const createLauncherBehavior = (): PartBehavior => {
       cooldowns.set(ctx.part, cd);
       if (cd > 0 || !ctx.isSignaled()) return;
 
-      const force =
-        typeof ctx.part.props?.launchForce === "number"
-          ? ctx.part.props.launchForce
-          : 15;
+      const force = Number(readParam(ctx, "launchForce", 15)) || 15;
       const nearby = ctx
         .queryNearbyBodies(2.6)
         .filter((b) => b.physicsMode === "dynamic");
@@ -250,42 +286,37 @@ const createSpawnerBehavior = (): PartBehavior => {
         const [x, y, z] = ctx.getTranslation();
         const color = colors[colorIdx % colors.length]!;
         colorIdx += 1;
-        ctx.spawnLiveBody("sphere", [x, Math.max(0.5, y - 0.9), z], color);
+        const spawnKind =
+          readParam(ctx, "spawnKind", "sphere") === "patrol_bot"
+            ? "patrol_bot"
+            : "sphere";
+        ctx.spawnLiveBody(spawnKind, [x, Math.max(0.5, y - 0.9), z], color);
         cooldowns.set(ctx.part, 0.4);
       }
     },
   };
 };
 
-const createAndGateBehavior = (): PartBehavior => ({
-  kind: "and_gate",
+const createLogicGateBehavior = (): PartBehavior => ({
+  kind: "logic_gate",
   onTick: (_dt, _input, ctx) => {
+    const gate = String(readParam(ctx, "gate", "and")).toLowerCase();
+    if (gate === "or") {
+      ctx.emitSignal(ctx.getInputSignals().active > 0);
+      return;
+    }
+    if (gate === "not") {
+      ctx.emitSignal(!ctx.isSignaled());
+      return;
+    }
+    if (gate === "xor") {
+      ctx.emitSignal(ctx.getInputSignals().active % 2 === 1);
+      return;
+    }
+    // Default: AND — HIGH when all connected inputs are HIGH (and at least 2 inputs)
     const sig = ctx.getInputSignals();
-    // HIGH when all connected inputs are HIGH (and at least 2 inputs, or all connected inputs if 1)
     const required = Math.max(2, sig.total);
     ctx.emitSignal(sig.total > 0 && sig.active >= required);
-  },
-});
-
-const createOrGateBehavior = (): PartBehavior => ({
-  kind: "or_gate",
-  onTick: (_dt, _input, ctx) => {
-    ctx.emitSignal(ctx.getInputSignals().active > 0);
-  },
-});
-
-const createNotGateBehavior = (): PartBehavior => ({
-  kind: "not_gate",
-  onTick: (_dt, _input, ctx) => {
-    ctx.emitSignal(!ctx.isSignaled());
-  },
-});
-
-const createXorGateBehavior = (): PartBehavior => ({
-  kind: "xor_gate",
-  onTick: (_dt, _input, ctx) => {
-    const sig = ctx.getInputSignals();
-    ctx.emitSignal(sig.active % 2 === 1);
   },
 });
 
@@ -294,11 +325,8 @@ const createClockBehavior = (): PartBehavior => {
   return {
     kind: "clock",
     onTick: (dt, _input, ctx) => {
-      const freq =
-        typeof ctx.part.props?.frequency === "number" &&
-        ctx.part.props.frequency > 0
-          ? ctx.part.props.frequency
-          : 1;
+      const rawFreq = Number(readParam(ctx, "frequency", 1));
+      const freq = rawFreq > 0 ? rawFreq : 1;
       const period = 1 / freq;
       const elapsed = ((clocks.get(ctx.part) ?? 0) + dt) % period;
       clocks.set(ctx.part, elapsed);
@@ -310,16 +338,18 @@ const createClockBehavior = (): PartBehavior => {
 const createDelayBehavior = (): PartBehavior => {
   const queues = new WeakMap<
     object,
-    { time: number; events: Array<{ at: number; value: boolean }>; lastIn: boolean; out: boolean }
+    {
+      time: number;
+      events: Array<{ at: number; value: boolean }>;
+      lastIn: boolean;
+      out: boolean;
+    }
   >();
   return {
     kind: "delay",
     onTick: (dt, _input, ctx) => {
-      const delaySec =
-        typeof ctx.part.props?.delaySec === "number" &&
-        ctx.part.props.delaySec >= 0
-          ? ctx.part.props.delaySec
-          : 0.5;
+      const rawDelay = Number(readParam(ctx, "delaySec", 0.5));
+      const delaySec = rawDelay >= 0 ? rawDelay : 0.5;
       let st = queues.get(ctx.part);
       if (!st) {
         st = { time: 0, events: [], lastIn: false, out: false };
@@ -348,56 +378,116 @@ const createPistonBehavior = (): PartBehavior => {
       cooldowns.set(ctx.part, cd);
       if (cd > 0 || !ctx.isSignaled()) return;
 
-      const pushForce =
-        typeof ctx.part.props?.pushForce === "number"
-          ? ctx.part.props.pushForce
-          : 14;
+      const pushForce = Number(readParam(ctx, "pushForce", 14)) || 14;
+      const rawDir = readParam(ctx, "pushDir", [0, 1, 0]);
+      const dirArr = Array.isArray(rawDir) ? (rawDir as number[]) : [0, 1, 0];
+      const dx = Number(dirArr[0]) || 0;
+      const dy = Number(dirArr[1]) || 0;
+      const dz = Number(dirArr[2]) || 0;
+      const len = Math.hypot(dx, dy, dz) || 1;
       const nearby = ctx
-        .queryNearbyBodies(2.2)
+        .queryNearbyBodies(2.4)
         .filter((b) => b.physicsMode === "dynamic");
       if (nearby.length === 0) return;
 
       for (const other of nearby) {
-        other.applyImpulse([0, pushForce, 0]);
+        other.applyImpulse([
+          (dx / len) * pushForce,
+          (dy / len) * pushForce,
+          (dz / len) * pushForce,
+        ]);
       }
       cooldowns.set(ctx.part, 0.35);
     },
   };
 };
 
-const BUILTIN_BEHAVIORS: readonly PartBehavior[] = [
-  {
-    kind: DEFAULT_PART_KIND,
+const createSpinnerBehavior = (): PartBehavior => ({
+  kind: "spinner",
+  onTick: (dt, _input, ctx) => {
+    const needsSignal = readParam(ctx, "needsSignal", true) !== false;
+    if (needsSignal && !ctx.isSignaled()) return;
+
+    const spinTorque = Number(readParam(ctx, "spinTorque", 12)) || 12;
+    const axis = String(readParam(ctx, "axis", "y")).toLowerCase();
+
+    // Spin own rigid body if dynamic, and impart tangential swirl to nearby dynamic bodies
+    if (axis === "x") {
+      ctx.applyTorqueImpulse([spinTorque * dt, 0, 0]);
+    } else if (axis === "z") {
+      ctx.applyTorqueImpulse([0, 0, spinTorque * dt]);
+    } else {
+      ctx.applyTorqueImpulse([0, spinTorque * dt, 0]);
+    }
+
+    const [mx, , mz] = ctx.getTranslation();
+    const nearby = ctx
+      .queryNearbyBodies(2.4)
+      .filter((b) => b.physicsMode === "dynamic");
+    for (const other of nearby) {
+      const dx = other.position[0] - mx;
+      const dz = other.position[2] - mz;
+      const dist = Math.hypot(dx, dz) || 1;
+      // Tangential impulse around Y axis
+      other.applyImpulse([
+        (-dz / dist) * spinTorque * dt * 1.4,
+        0,
+        (dx / dist) * spinTorque * dt * 1.4,
+      ]);
+    }
   },
-  createPatrolBotBehavior(),
+});
+
+const BUILTIN_BEHAVIOR_EXECUTORS: readonly PartBehavior[] = [
+  { kind: DEFAULT_PART_KIND },
+  createPatrolBehavior(),
+  createSpinnerBehavior(),
+  createThrusterBehavior(),
+  createWheelBehavior(),
   createBumperBehavior(),
   createTurretBehavior(),
-  createThrusterBehavior(),
-  createPressurePlateBehavior(),
+  createSensorBehavior(),
   createSwitchBehavior(),
   createLauncherBehavior(),
   createSpawnerBehavior(),
-  createAndGateBehavior(),
-  createOrGateBehavior(),
-  createNotGateBehavior(),
-  createXorGateBehavior(),
+  createLogicGateBehavior(),
   createClockBehavior(),
   createDelayBehavior(),
   createPistonBehavior(),
 ];
 
+/** Maps legacy PartKind identifiers to their canonical composable Behavior type */
+const LEGACY_PART_KIND_BEHAVIOR_ALIAS: Record<string, string> = {
+  patrol_bot: "patrol",
+  motor: "spinner",
+  pressure_plate: "sensor",
+  and_gate: "logic_gate",
+  or_gate: "logic_gate",
+  not_gate: "logic_gate",
+  xor_gate: "logic_gate",
+};
+
 export const partBehaviorRegistry = createRegistry<PartBehavior>(
-  BUILTIN_BEHAVIORS,
+  BUILTIN_BEHAVIOR_EXECUTORS,
   (b) => b.kind,
   DEFAULT_PART_KIND
 );
 
 /**
- * Registers a pluggable PartBehavior for Play Mode physics ticks and collisions.
+ * Registers a pluggable Behavior executor for Play Mode physics ticks and collisions.
  * Returns an unregister disposer.
  */
 export const registerPartBehavior = (behavior: PartBehavior): (() => void) =>
   partBehaviorRegistry.register(behavior);
 
-export const getPartBehavior = (kind?: string): PartBehavior =>
-  partBehaviorRegistry.get(kind);
+export const getPartBehavior = (typeOrPartKind?: string): PartBehavior => {
+  if (!typeOrPartKind) return partBehaviorRegistry.get(DEFAULT_PART_KIND);
+  if (partBehaviorRegistry.has(typeOrPartKind)) {
+    return partBehaviorRegistry.get(typeOrPartKind);
+  }
+  const alias = LEGACY_PART_KIND_BEHAVIOR_ALIAS[typeOrPartKind];
+  if (alias && partBehaviorRegistry.has(alias)) {
+    return partBehaviorRegistry.get(alias);
+  }
+  return partBehaviorRegistry.get(DEFAULT_PART_KIND);
+};

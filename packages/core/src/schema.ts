@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BehaviorInstanceSchema } from "./behaviors";
 import { DEFAULT_MATERIAL_ID, MaterialIdSchema } from "./materials";
 import {
   DEFAULT_PART_KIND,
@@ -134,6 +135,8 @@ export const PartSchema = z.object({
   label: z.string().optional(),
   /** Optional LEGO-style studded top surface hint */
   studs: z.boolean().optional(),
+  /** Optional composable runtime behaviors attached to this part (Unity-style components) */
+  behaviors: z.array(BehaviorInstanceSchema).optional(),
   props: z.record(z.string(), z.unknown()).optional(),
 });
 export type Part = z.infer<typeof PartSchema>;
@@ -162,6 +165,8 @@ export const AssemblySchema = z.object({
   physicsMode: PhysicsModeSchema,
   ownerId: z.string().optional(),
   tags: z.array(z.string()).optional(),
+  /** Optional composable runtime behaviors attached to the entire assembly */
+  behaviors: z.array(BehaviorInstanceSchema).optional(),
 });
 export type Assembly = z.infer<typeof AssemblySchema>;
 
@@ -242,6 +247,9 @@ export const createDefaultPart = (
     : {}),
   ...(partial.label ? { label: partial.label } : {}),
   ...(partial.studs ? { studs: true } : {}),
+  ...(partial.behaviors && partial.behaviors.length > 0
+    ? { behaviors: partial.behaviors.map((b) => ({ ...b })) }
+    : {}),
   ...(partial.props && Object.keys(partial.props).length > 0
     ? { props: { ...partial.props } }
     : {}),

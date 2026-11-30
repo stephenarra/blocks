@@ -1,0 +1,722 @@
+import { coordKey } from "./math";
+import type { MaterialId } from "./materials";
+import {
+  DEFAULT_ROTATION,
+  mirrorQuarterTurnX,
+  rotateVectorByQuarterTurn,
+  type QuarterTurn,
+} from "./parts";
+import {
+  DEFAULT_LAYER_ID,
+  type Part,
+  type Position,
+} from "./schema";
+
+/**
+ * Studio Lite — 3D Contraption Proving Ground
+ *
+ * A deliberately minimal, mobile-first 3D interaction grammar:
+ *  - 6 functional parts with unmistakable 3D physical roles
+ *  - Full-3D magnetic socket snapping (no rotation menus, no wires)
+ *  - Live 3D Center-of-Mass & balance feedback
+ *  - Short 10–15s physics trials where 3D geometry IS the strategy
+ */
+
+export const LITE_PART_KINDS = [
+  "cockpit",
+  "cube",
+  "wedge",
+  "wheel",
+  "thruster",
+  "bumper",
+] as const;
+
+export type LitePartKind = (typeof LITE_PART_KINDS)[number];
+
+export interface LitePartSpec {
+  kind: LitePartKind;
+  label: string;
+  shortHint: string;
+  color: string;
+  material: MaterialId;
+  mass: number;
+  friction: number;
+  restitution: number;
+  /** Cannot be placed directly from the dock or deleted */
+  isCore?: boolean;
+  /** Max count per build (undefined = unlimited within build budget) */
+  maxCount?: number;
+}
+
+export const LITE_PART_SPECS: Record<LitePartKind, LitePartSpec> = {
+  cockpit: {
+    kind: "cockpit",
+    label: "Core",
+    shortHint: "Precious pilot core — keep it safe!",
+    color: "#38BDF8",
+    material: "glossy",
+    mass: 2.2,
+    friction: 0.55,
+    restitution: 0.15,
+    isCore: true,
+    maxCount: 1,
+  },
+  cube: {
+    kind: "cube",
+    label: "Frame",
+    shortHint: "Light 3D chassis block — build cages, towers, axles",
+    color: "#E2E8F0",
+    material: "matte",
+    mass: 0.85,
+    friction: 0.5,
+    restitution: 0.1,
+  },
+  wedge: {
+    kind: "wedge",
+    label: "Armor",
+    shortHint: "Heavy sloped plow — lowers CG & deflects hits",
+    color: "#475569",
+    material: "metallic",
+    mass: 2.1,
+    friction: 0.4,
+    restitution: 0.12,
+  },
+  wheel: {
+    kind: "wheel",
+    label: "Wheel",
+    shortHint: "Powered grip wheel — wide base stops tipping",
+    color: "#1E293B",
+    material: "matte",
+    mass: 1.1,
+    friction: 0.12,
+    restitution: 0.18,
+  },
+  thruster: {
+    kind: "thruster",
+    label: "Thruster",
+    shortHint: "3D rocket — pushes opposite the nozzle (back=go, bottom=lift)",
+    color: "#F97316",
+    material: "glossy",
+    mass: 0.9,
+    friction: 0.45,
+    restitution: 0.15,
+  },
+  bumper: {
+    kind: "bumper",
+    label: "Bumper",
+    shortHint: "Bouncy shock pad — cushions drops & impacts",
+    color: "#EC4899",
+    material: "glossy",
+    mass: 0.7,
+    friction: 0.35,
+    restitution: 0.88,
+  },
+};
+
+export const LITE_PLACEABLE_PARTS: readonly LitePartKind[] = [
+  "cube",
+  "wedge",
+  "wheel",
+  "thruster",
+  "bumper",
+];
+
+export const LITE_MAX_PARTS = 28;
+
+/** Shared thruster force constants (Newtons) used by both diagnostics and Rapier sim */
+export const THRUSTER_BASE_FORCE = 45;
+export const THRUSTER_BOOST_FORCE = 68;
+
+export interface TrialEnvironment {
+  /** Vertical gravity acceleration in m/s² (negative = downward, e.g. -9.8 Earth, -4.5 Moon, -16 Heavy) */
+  gravity: number;
+  /** 3D wind velocity vector in m/s (e.g. [9, 0, 0] = strong crosswind blowing +X) */
+  wind: Position;
+  /** Atmospheric air density multiplier (0.1 = Vacuum/Mars, 1.0 = Earth, 2.6 = Thick/Parachute) */
+  airDensity: number;
+  /** Arena surface friction (0.12 = Ice, 0.65 = Standard, 0.95 = High-Grip) */
+  surfaceFriction: number;
+}
+
+export const GRAVITY_PRESETS = [
+  { id: "moon", label: "Moon 0.4g", value: -4.5 },
+  { id: "earth", label: "Earth 1g", value: -10.5 },
+  { id: "heavy", label: "Heavy 1.5g", value: -16.0 },
+] as const;
+
+export const WIND_PRESETS = [
+  { id: "calm", label: "Calm", value: [0, 0, 0] as Position },
+  { id: "breeze", label: "Crosswind", value: [8.5, 0, 0] as Position },
+  { id: "gale", label: "Gale +X", value: [16, 0, 0] as Position },
+  { id: "headwind", label: "Headwind", value: [0, 0, 12] as Position },
+] as const;
+
+export const AIR_PRESETS = [
+  { id: "thin", label: "Thin Air", value: 0.15 },
+  { id: "normal", label: "Normal Air", value: 1.0 },
+  { id: "thick", label: "Thick Air", value: 2.8 },
+] as const;
+
+export const GRIP_PRESETS = [
+  { id: "ice", label: "Icy Deck", value: 0.1 },
+  { id: "normal", label: "Standard", value: 0.65 },
+  { id: "sticky", label: "High Grip", value: 0.98 },
+] as const;
+
+export interface LiteBuildBounds {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export const LITE_BUILD_BOUNDS: LiteBuildBounds = {
+  minX: -3,
+  maxX: 3,
+  minY: 0,
+  maxY: 4,
+  minZ: -3,
+  maxZ: 3,
+};
+
+export interface LiteSocket {
+  id: string;
+  position: Position;
+  hostPartId: string;
+  normal: readonly [number, number, number];
+  autoRotation: QuarterTurn;
+  mirrorPosition?: Position;
+  mirrorRotation?: QuarterTurn;
+}
+
+const CARDINAL_NORMALS: readonly (readonly [number, number, number])[] = [
+  [0, 1, 0],
+  [0, -1, 0],
+  [0, 0, -1],
+  [0, 0, 1],
+  [1, 0, 0],
+  [-1, 0, 0],
+];
+
+const isWithinBounds = (pos: Position, bounds: LiteBuildBounds): boolean =>
+  pos[0] >= bounds.minX &&
+  pos[0] <= bounds.maxX &&
+  pos[1] >= bounds.minY &&
+  pos[1] <= bounds.maxY &&
+  pos[2] >= bounds.minZ &&
+  pos[2] <= bounds.maxZ;
+
+/**
+ * Compute an intuitive 3D orientation when snapping `kind` onto a host face
+ * whose outward normal is `normal`.
+ *
+ * - `thruster`: local +Z exhaust nozzle points ALONG `normal`, so thrust pushes
+ *   INTO the contraption (-normal). Back face -> forward thrust; bottom -> lift.
+ * - `wedge`: slope faces outward along `normal` (front = plow, side = fender).
+ * - `wheel`: keeps axle along X so all wheels roll forward (-Z).
+ */
+export const getLiteAutoRotation = (
+  kind: LitePartKind,
+  normal: readonly [number, number, number]
+): QuarterTurn => {
+  const [nx, ny, nz] = normal;
+
+  if (kind === "thruster") {
+    if (nz === 1) return [0, 0, 0]; // exhaust +Z -> thrust forward (-Z)
+    if (nz === -1) return [0, 2, 0]; // exhaust -Z -> retro brake (+Z)
+    if (nx === 1) return [0, 1, 0]; // exhaust +X -> thrust -X
+    if (nx === -1) return [0, 3, 0]; // exhaust -X -> thrust +X
+    if (ny === -1) return [1, 0, 0]; // exhaust -Y -> upward lift (+Y)
+    if (ny === 1) return [3, 0, 0]; // exhaust +Y -> downforce (-Y)
+    return DEFAULT_ROTATION;
+  }
+
+  if (kind === "wedge") {
+    if (nz === -1) return [0, 0, 0]; // front plow
+    if (nz === 1) return [0, 2, 0]; // rear slope
+    if (nx === 1) return [0, 3, 0]; // right fender
+    if (nx === -1) return [0, 1, 0]; // left fender
+    if (ny === -1) return [2, 0, 0]; // inverted under-slope
+    return [0, 0, 0];
+  }
+
+  return DEFAULT_ROTATION;
+};
+
+/**
+ * Returns the world-space thrust direction vector for a thruster part.
+ * Local thruster exhaust is +Z, so thrust pushes along local -Z.
+ */
+export const getThrusterForceDirection = (
+  rotation: QuarterTurn
+): [number, number, number] => rotateVectorByQuarterTurn([0, 0, -1], rotation);
+
+/**
+ * Generate all open 3D magnetic sockets around the current contraption.
+ */
+export const getLiteSockets = (
+  parts: Record<string, Part>,
+  candidateKind: LitePartKind,
+  mirrorX: boolean,
+  bounds: LiteBuildBounds = LITE_BUILD_BOUNDS
+): LiteSocket[] => {
+  const occupied = new Set<string>();
+  for (const part of Object.values(parts)) {
+    occupied.add(coordKey(part.position));
+  }
+
+  const socketsByCoord = new Map<string, LiteSocket>();
+
+  for (const [hostId, hostPart] of Object.entries(parts)) {
+    // Don't allow building out of the exhaust end of a thruster or spinning wheel treads
+    if (hostPart.kind === "thruster" || hostPart.kind === "wheel") {
+      continue;
+    }
+
+    for (const normal of CARDINAL_NORMALS) {
+      const targetPos: Position = [
+        hostPart.position[0] + normal[0],
+        hostPart.position[1] + normal[1],
+        hostPart.position[2] + normal[2],
+      ];
+
+      if (!isWithinBounds(targetPos, bounds)) continue;
+      const key = coordKey(targetPos);
+      if (occupied.has(key) || socketsByCoord.has(key)) continue;
+
+      const autoRotation = getLiteAutoRotation(candidateKind, normal);
+      let mirrorPosition: Position | undefined;
+      let mirrorRotation: QuarterTurn | undefined;
+
+      if (mirrorX && targetPos[0] !== 0) {
+        const mPos: Position = [-targetPos[0], targetPos[1], targetPos[2]];
+        const mKey = coordKey(mPos);
+        if (isWithinBounds(mPos, bounds) && !occupied.has(mKey)) {
+          mirrorPosition = mPos;
+          const mirroredNormal: [number, number, number] = [
+            -normal[0],
+            normal[1],
+            normal[2],
+          ];
+          mirrorRotation =
+            candidateKind === "thruster" || candidateKind === "wedge"
+              ? getLiteAutoRotation(candidateKind, mirroredNormal)
+              : mirrorQuarterTurnX(autoRotation);
+        }
+      }
+
+      socketsByCoord.set(key, {
+        id: key,
+        position: targetPos,
+        hostPartId: hostId,
+        normal,
+        autoRotation,
+        mirrorPosition,
+        mirrorRotation,
+      });
+    }
+  }
+
+  return Array.from(socketsByCoord.values());
+};
+
+/**
+ * Remove a part and prune any parts that become disconnected from the Core.
+ */
+export const removeLitePartAndPrune = (
+  parts: Record<string, Part>,
+  partId: string
+): Record<string, Part> => {
+  const target = parts[partId];
+  if (!target || target.kind === "cockpit") return parts;
+
+  const remaining: Record<string, Part> = {};
+  for (const [id, part] of Object.entries(parts)) {
+    if (id !== partId) remaining[id] = part;
+  }
+
+  // BFS from cockpit to keep only connected parts
+  const coreEntry = Object.entries(remaining).find(
+    ([, p]) => p.kind === "cockpit"
+  );
+  if (!coreEntry) return remaining;
+
+  const byCoord = new Map<string, string>();
+  for (const [id, part] of Object.entries(remaining)) {
+    byCoord.set(coordKey(part.position), id);
+  }
+
+  const visited = new Set<string>([coreEntry[0]]);
+  const queue: string[] = [coreEntry[0]];
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const current = remaining[currentId];
+    if (!current) continue;
+    for (const [dx, dy, dz] of CARDINAL_NORMALS) {
+      const neighborId = byCoord.get(
+        coordKey([
+          current.position[0] + dx,
+          current.position[1] + dy,
+          current.position[2] + dz,
+        ])
+      );
+      if (neighborId && !visited.has(neighborId)) {
+        visited.add(neighborId);
+        queue.push(neighborId);
+      }
+    }
+  }
+
+  const connected: Record<string, Part> = {};
+  for (const id of visited) {
+    const p = remaining[id];
+    if (p) connected[id] = p;
+  }
+  return connected;
+};
+
+export interface ContraptionDiagnostics {
+  partCount: number;
+  totalMass: number;
+  centerOfMass: Position;
+  minY: number;
+  maxY: number;
+  widthX: number;
+  lengthZ: number;
+  heightY: number;
+  /** Projected 3D silhouette areas (in grid cells) for real wind & aero drag */
+  areaX: number;
+  areaY: number;
+  areaZ: number;
+  wheelCount: number;
+  thrusterCount: number;
+  forwardThrustCount: number;
+  liftThrustCount: number;
+  /** Lift Thrust-to-Weight Ratio against current gravity (>1.0 can hover/climb!) */
+  liftTwr: number;
+  armorCount: number;
+  bumperCount: number;
+  /** 0..1 stability rating based on wheelbase vs CG height */
+  stability: number;
+  tip: string;
+}
+
+export const analyzeContraption = (
+  parts: Record<string, Part>,
+  env?: Partial<TrialEnvironment>
+): ContraptionDiagnostics => {
+  const gravityMag = Math.abs(env?.gravity ?? -10.5);
+  const list = Object.values(parts);
+  if (list.length === 0) {
+    return {
+      partCount: 0,
+      totalMass: 0,
+      centerOfMass: [0, 0, 0],
+      minY: 0,
+      maxY: 0,
+      widthX: 1,
+      lengthZ: 1,
+      heightY: 1,
+      areaX: 1,
+      areaY: 1,
+      areaZ: 1,
+      wheelCount: 0,
+      thrusterCount: 0,
+      forwardThrustCount: 0,
+      liftThrustCount: 0,
+      liftTwr: 0,
+      armorCount: 0,
+      bumperCount: 0,
+      stability: 1,
+      tip: "Add parts around the Core",
+    };
+  }
+
+  let totalMass = 0;
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  let wheelCount = 0;
+  let thrusterCount = 0;
+  let forwardThrustCount = 0;
+  let liftThrustCount = 0;
+  let armorCount = 0;
+  let bumperCount = 0;
+
+  // Projected 3D silhouettes (unique cell projections onto YZ, XZ, XY planes)
+  const projX = new Set<string>();
+  const projY = new Set<string>();
+  const projZ = new Set<string>();
+
+  for (const part of list) {
+    const spec =
+      LITE_PART_SPECS[part.kind as LitePartKind] ?? LITE_PART_SPECS.cube;
+    const m = spec.mass;
+    totalMass += m;
+    cx += part.position[0] * m;
+    cy += part.position[1] * m;
+    cz += part.position[2] * m;
+
+    const [px, py, pz] = part.position;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+
+    projX.add(`${py},${pz}`);
+    projY.add(`${px},${pz}`);
+    projZ.add(`${px},${py}`);
+
+    if (part.kind === "wheel") wheelCount++;
+    if (part.kind === "wedge") armorCount++;
+    if (part.kind === "bumper") bumperCount++;
+    if (part.kind === "thruster") {
+      thrusterCount++;
+      const dir = getThrusterForceDirection(part.rotation);
+      if (dir[2] < -0.5) forwardThrustCount++;
+      if (dir[1] > 0.5) liftThrustCount++;
+    }
+  }
+
+  const centerOfMass: Position = [
+    Number((cx / totalMass).toFixed(2)),
+    Number((cy / totalMass).toFixed(2)),
+    Number((cz / totalMass).toFixed(2)),
+  ];
+
+  const widthX = maxX - minX + 1;
+  const heightY = maxY - minY + 1;
+  const lengthZ = maxZ - minZ + 1;
+  const cgAboveBase = Math.max(0.25, centerOfMass[1] - minY + 0.5);
+  const footprint = Math.min(widthX, lengthZ);
+  const stability = Math.max(
+    0,
+    Math.min(1, footprint / (cgAboveBase * 1.4))
+  );
+
+  const weightN = Math.max(0.1, totalMass * gravityMag);
+  const liftTwr = Number(
+    ((liftThrustCount * THRUSTER_BASE_FORCE) / weightN).toFixed(2)
+  );
+
+  let tip = "Balanced & ready — hit GO!";
+  if (Math.abs(centerOfMass[0]) > 0.45) {
+    tip = "Lopsided weight — balance left & right";
+  } else if (liftThrustCount > 0 && liftTwr >= 1.05) {
+    tip = `Hover-capable! Lift ${liftTwr}× weight`;
+  } else if (stability < 0.55) {
+    tip = "Top-heavy — widen the base or add low Armor";
+  } else if (wheelCount === 0 && thrusterCount === 0 && bumperCount === 0) {
+    tip = "Static block — add Wheels, Thrusters, or Bumpers";
+  }
+
+  return {
+    partCount: list.length,
+    totalMass: Number(totalMass.toFixed(1)),
+    centerOfMass,
+    minY,
+    maxY,
+    widthX,
+    lengthZ,
+    heightY,
+    areaX: Math.max(1, projX.size),
+    areaY: Math.max(1, projY.size),
+    areaZ: Math.max(1, projZ.size),
+    wheelCount,
+    thrusterCount,
+    forwardThrustCount,
+    liftThrustCount,
+    liftTwr,
+    armorCount,
+    bumperCount,
+    stability: Number(stability.toFixed(2)),
+    tip,
+  };
+};
+
+// ── 4 Short, Punchy 3D Physics Trials ───────────────────────────────────────
+
+export type ProvingTrialId =
+  | "canyon_jump"
+  | "wrecking_ball"
+  | "egg_drop"
+  | "boulder_push";
+
+export interface ProvingTrialDefinition {
+  id: ProvingTrialId;
+  name: string;
+  tagline: string;
+  goalText: string;
+  hintText: string;
+  durationSec: number;
+  /** World spawn position for the bottom of the contraption */
+  spawnPosition: Position;
+  /** Default camera position in Build Mode */
+  buildCameraPos: Position;
+  /** Default environmental conditions for this course */
+  environment: TrialEnvironment;
+  /** Default starter blueprint */
+  starterParts: () => Record<string, Part>;
+}
+
+const makePart = (
+  kind: LitePartKind,
+  position: Position,
+  rotation: QuarterTurn = DEFAULT_ROTATION
+): Part => {
+  const spec = LITE_PART_SPECS[kind];
+  return {
+    kind,
+    position,
+    rotation,
+    color: spec.color,
+    material: spec.material,
+    layer: DEFAULT_LAYER_ID,
+  };
+};
+
+export const createBlankCoreParts = (): Record<string, Part> => ({
+  core: makePart("cockpit", [0, 0, 0]),
+});
+
+export const createTrialStarterParts = (
+  trialId: ProvingTrialId
+): Record<string, Part> => {
+  switch (trialId) {
+    case "canyon_jump":
+      // Simple starter buggy with 4 wheels + 1 frame — needs thrusters or balance to clear the gap!
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        f_front: makePart("cube", [0, 1, -1]),
+        f_back: makePart("cube", [0, 1, 1]),
+        w_fl: makePart("wheel", [-1, 0, -1]),
+        w_fr: makePart("wheel", [1, 0, -1]),
+        w_bl: makePart("wheel", [-1, 0, 1]),
+        w_br: makePart("wheel", [1, 0, 1]),
+        t_back: makePart("thruster", [0, 1, 2], [0, 0, 0]),
+      };
+
+    case "wrecking_ball":
+      // Bare core on a narrow base — immediately shows why you need a wide armored brace!
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        base_c: makePart("cube", [0, 0, 0]),
+        armor_l: makePart("wedge", [-1, 0, 0], [0, 1, 0]),
+        armor_r: makePart("wedge", [1, 0, 0], [0, 3, 0]),
+      };
+
+    case "egg_drop":
+      // Core with 4 corner bumpers underneath — ready to drop 12m, tweakable with more cage or lift thrusters!
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        frame_l: makePart("cube", [-1, 1, 0]),
+        frame_r: makePart("cube", [1, 1, 0]),
+        bmp_l: makePart("bumper", [-1, 0, 0]),
+        bmp_r: makePart("bumper", [1, 0, 0]),
+      };
+
+    case "boulder_push":
+      // Compact pusher with front wedge plow & rear thruster
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        f_front: makePart("cube", [0, 1, -1]),
+        plow_c: makePart("wedge", [0, 1, -2], [0, 0, 0]),
+        plow_l: makePart("wedge", [-1, 1, -2], [0, 0, 0]),
+        plow_r: makePart("wedge", [1, 1, -2], [0, 0, 0]),
+        w_fl: makePart("wheel", [-1, 0, -1]),
+        w_fr: makePart("wheel", [1, 0, -1]),
+        w_bl: makePart("wheel", [-1, 0, 1]),
+        w_br: makePart("wheel", [1, 0, 1]),
+        f_back: makePart("cube", [0, 1, 1]),
+        t_back: makePart("thruster", [0, 1, 2], [0, 0, 0]),
+      };
+  }
+};
+
+export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
+  {
+    id: "canyon_jump",
+    name: "Canyon Jump",
+    tagline: "Launch off the 3D ramp through a live crosswind",
+    goalText: "Reach the green mesa across the gap",
+    hintText: "Crosswind pushes tall builds sideways — stay low & add rear Thrusters!",
+    durationSec: 12,
+    spawnPosition: [0, 0.6, 8],
+    buildCameraPos: [7.5, 5.5, 8.5],
+    environment: {
+      gravity: -10.5,
+      wind: [8.5, 0, 0],
+      airDensity: 1.0,
+      surfaceFriction: 0.65,
+    },
+    starterParts: () => createTrialStarterParts("canyon_jump"),
+  },
+  {
+    id: "wrecking_ball",
+    name: "Wrecking Ball",
+    tagline: "Hold an icy deck against a swinging steel pendulum",
+    goalText: "Stay on the platform for 9 seconds",
+    hintText: "Icy deck = low grip! Add heavy low Armor or top downforce Thrusters.",
+    durationSec: 9,
+    spawnPosition: [0, 0.6, 0],
+    buildCameraPos: [7.5, 5.5, 8.5],
+    environment: {
+      gravity: -10.5,
+      wind: [0, 0, 0],
+      airDensity: 1.0,
+      surfaceFriction: 0.25,
+    },
+    starterParts: () => createTrialStarterParts("wrecking_ball"),
+  },
+  {
+    id: "egg_drop",
+    name: "16m Drop Test",
+    tagline: "Drop from 16m in thin air & protect the Core",
+    goalText: "Keep Core off the ground & settle upright",
+    hintText: "Thin air = fast fall! Add bottom retro-Thrusters or a wide Bumper cage (or switch to Thick Air to parachute!).",
+    durationSec: 10,
+    spawnPosition: [0, 16, 0],
+    buildCameraPos: [7.5, 5.5, 8.5],
+    environment: {
+      gravity: -9.8,
+      wind: [0, 0, 0],
+      airDensity: 0.25,
+      surfaceFriction: 0.7,
+    },
+    starterParts: () => createTrialStarterParts("egg_drop"),
+  },
+  {
+    id: "boulder_push",
+    name: "Boulder Shove",
+    tagline: "Shove a heavy boulder off a high-gravity arena",
+    goalText: "Push the boulder off the arena edge",
+    hintText: "Heavy gravity boosts traction — build a wide Armor plow + rear Thrusters!",
+    durationSec: 12,
+    spawnPosition: [0, 0.6, 5.5],
+    buildCameraPos: [7.5, 5.5, 8.5],
+    environment: {
+      gravity: -14.5,
+      wind: [0, 0, 0],
+      airDensity: 1.0,
+      surfaceFriction: 0.75,
+    },
+    starterParts: () => createTrialStarterParts("boulder_push"),
+  },
+];
+
+export const getProvingTrial = (
+  id: ProvingTrialId
+): ProvingTrialDefinition =>
+  PROVING_TRIALS.find((t) => t.id === id) ?? PROVING_TRIALS[0]!;

@@ -1,14 +1,17 @@
 import {
   DEFAULT_GRID_SIZE,
+  getBehaviorDefinition,
   getPartDefinition,
   getVisibleParts,
+  resolveActiveBehaviors,
+  type BehaviorInstance,
   type PhysicsMode,
   type Position,
   type Quaternion,
   type SceneState,
 } from "@blocks/core";
 import * as THREE from "three";
-import { getPartBehavior } from "./behaviors";
+import { getPartBehavior, partBehaviorRegistry } from "./behaviors";
 import { partitionConnectedComponents } from "./components";
 import {
   EMPTY_PLAYER_INPUT,
@@ -54,6 +57,7 @@ const STATIC_ARENA_PART_KINDS = new Set([
   "clock",
   "delay",
   "piston",
+  "motor",
 ]);
 
 const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boolean => {
@@ -238,7 +242,8 @@ export const createSimulationRuntime = async (
     position: Position,
     quaternion: Quaternion,
     scale: number,
-    parts: SimulatedPart[]
+    parts: SimulatedPart[],
+    assemblyBehaviors?: readonly BehaviorInstance[]
   ) => {
     if (parts.length === 0) return;
 
@@ -260,11 +265,26 @@ export const createSimulationRuntime = async (
 
     const rigidBody = world.createRigidBody(rbDesc);
 
-    // Keep autonomous patrol bots upright so they glide cleanly across the arena
-    if (
+    const activeAssemblyBehaviors = resolveActiveBehaviors(assemblyBehaviors);
+    const resolvedPartBehaviors = parts.map((part) => {
+      const def = getPartDefinition(part.kind);
+      const list = resolveActiveBehaviors(part.behaviors, def.defaultBehaviors);
+      if (list.length === 0 && partBehaviorRegistry.has(part.kind)) {
+        return [{ type: part.kind } as BehaviorInstance];
+      }
+      return list;
+    });
+
+    // Keep autonomous patrol / path-following bodies upright so they glide cleanly
+    const shouldLockUpright =
       physicsMode === "dynamic" &&
-      parts.some((p) => p.kind === "patrol_bot")
-    ) {
+      (activeAssemblyBehaviors.some(
+        (b) => getBehaviorDefinition(b.type).lockUpright
+      ) ||
+        resolvedPartBehaviors.some((list) =>
+          list.some((b) => getBehaviorDefinition(b.type).lockUpright)
+        ));
+    if (shouldLockUpright) {
       rigidBody.setEnabledRotations(false, true, false, true);
     }
 
@@ -280,103 +300,125 @@ export const createSimulationRuntime = async (
 
     const behaviors: InternalBodyEntry["behaviors"] = [];
 
-    for (const part of parts) {
+    const createPartContext = (
+      part: SimulatedPart,
+      config?: Record<string, unknown>
+    ): SimulationPartContext => ({
+      bodyId: id,
+      part,
+      config,
+      applyImpulse: (impulse, localOffset) => {
+        if (localOffset) {
+          const t = rigidBody.translation();
+          rigidBody.applyImpulseAtPoint(
+            { x: impulse[0], y: impulse[1], z: impulse[2] },
+            {
+              x: t.x + localOffset[0],
+              y: t.y + localOffset[1],
+              z: t.z + localOffset[2],
+            },
+            true
+          );
+        } else {
+          rigidBody.applyImpulse(
+            { x: impulse[0], y: impulse[1], z: impulse[2] },
+            true
+          );
+        }
+      },
+      applyTorqueImpulse: (torque) => {
+        rigidBody.applyTorqueImpulse(
+          { x: torque[0], y: torque[1], z: torque[2] },
+          true
+        );
+      },
+      getTranslation: () => {
+        const t = rigidBody.translation();
+        return [t.x, t.y, t.z];
+      },
+      getRotation: () => {
+        const r = rigidBody.rotation();
+        return [r.x, r.y, r.z, r.w];
+      },
+      getLinvel: () => {
+        const v = rigidBody.linvel();
+        return [v.x, v.y, v.z];
+      },
+      setLinvel: (vel) => {
+        rigidBody.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
+      },
+      queryNearbyBodies: (radius): NearbyBodyHandle[] => {
+        const origin = rigidBody.translation();
+        const rSq = radius * radius;
+        const results: NearbyBodyHandle[] = [];
+        for (const [otherId, other] of entries.entries()) {
+          if (otherId === id) continue;
+          const ot = other.rigidBody.translation();
+          const dx = ot.x - origin.x;
+          const dy = ot.y - origin.y;
+          const dz = ot.z - origin.z;
+          if (dx * dx + dy * dy + dz * dz <= rSq) {
+            results.push({
+              id: otherId,
+              position: [ot.x, ot.y, ot.z],
+              physicsMode: other.body.physicsMode,
+              applyImpulse: (imp) => {
+                other.rigidBody.applyImpulse(
+                  { x: imp[0], y: imp[1], z: imp[2] },
+                  true
+                );
+              },
+            });
+          }
+        }
+        return results;
+      },
+      emitSignal: (active) => {
+        if (active) {
+          emittedSignals.add(part.id);
+        } else {
+          emittedSignals.delete(part.id);
+        }
+      },
+      isSignaled: () => incomingSignals.has(part.id),
+      getInputSignals: () =>
+        incomingWireStats.get(part.id) ?? {
+          total: 0,
+          active: 0,
+          byPort: {},
+        },
+      isToggled: () => toggledParts.has(part.id),
+      spawnLiveBody,
+    });
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
       const colDescs = createColliderDescs(RAPIER, part, scale);
       for (const colDesc of colDescs) {
         world.createCollider(colDesc, rigidBody);
       }
 
-      const behavior = getPartBehavior(part.kind);
-      const ctx: SimulationPartContext = {
-        bodyId: id,
-        part,
-        applyImpulse: (impulse, localOffset) => {
-          if (localOffset) {
-            const t = rigidBody.translation();
-            rigidBody.applyImpulseAtPoint(
-              { x: impulse[0], y: impulse[1], z: impulse[2] },
-              {
-                x: t.x + localOffset[0],
-                y: t.y + localOffset[1],
-                z: t.z + localOffset[2],
-              },
-              true
-            );
-          } else {
-            rigidBody.applyImpulse(
-              { x: impulse[0], y: impulse[1], z: impulse[2] },
-              true
-            );
-          }
-        },
-        applyTorqueImpulse: (torque) => {
-          rigidBody.applyTorqueImpulse(
-            { x: torque[0], y: torque[1], z: torque[2] },
-            true
-          );
-        },
-        getTranslation: () => {
-          const t = rigidBody.translation();
-          return [t.x, t.y, t.z];
-        },
-        getRotation: () => {
-          const r = rigidBody.rotation();
-          return [r.x, r.y, r.z, r.w];
-        },
-        getLinvel: () => {
-          const v = rigidBody.linvel();
-          return [v.x, v.y, v.z];
-        },
-        setLinvel: (vel) => {
-          rigidBody.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
-        },
-        queryNearbyBodies: (radius): NearbyBodyHandle[] => {
-          const origin = rigidBody.translation();
-          const rSq = radius * radius;
-          const results: NearbyBodyHandle[] = [];
-          for (const [otherId, other] of entries.entries()) {
-            if (otherId === id) continue;
-            const ot = other.rigidBody.translation();
-            const dx = ot.x - origin.x;
-            const dy = ot.y - origin.y;
-            const dz = ot.z - origin.z;
-            if (dx * dx + dy * dy + dz * dz <= rSq) {
-              results.push({
-                id: otherId,
-                position: [ot.x, ot.y, ot.z],
-                physicsMode: other.body.physicsMode,
-                applyImpulse: (imp) => {
-                  other.rigidBody.applyImpulse(
-                    { x: imp[0], y: imp[1], z: imp[2] },
-                    true
-                  );
-                },
-              });
-            }
-          }
-          return results;
-        },
-        emitSignal: (active) => {
-          if (active) {
-            emittedSignals.add(part.id);
-          } else {
-            emittedSignals.delete(part.id);
-          }
-        },
-        isSignaled: () => incomingSignals.has(part.id),
-        getInputSignals: () =>
-          incomingWireStats.get(part.id) ?? {
-            total: 0,
-            active: 0,
-            byPort: {},
-          },
-        isToggled: () => toggledParts.has(part.id),
-        spawnLiveBody,
-      };
+      const partBehaviorInstances = resolvedPartBehaviors[i] ?? [];
+      for (const instance of partBehaviorInstances) {
+        const behavior = getPartBehavior(instance.type);
+        const ctx = createPartContext(part, instance.config);
+        behavior.onAttach?.(ctx);
+        if (behavior.onTick || behavior.onCollision) {
+          behaviors.push({ behavior, ctx });
+        }
+      }
+    }
 
-      behavior.onAttach?.(ctx);
-      if (behavior.onTick || behavior.onCollision) {
-        behaviors.push({ behavior, ctx });
+    // Attach assembly-level composable behaviors to the assembly's root part
+    if (activeAssemblyBehaviors.length > 0 && parts[0]) {
+      const rootPart = parts[0];
+      for (const instance of activeAssemblyBehaviors) {
+        const behavior = getPartBehavior(instance.type);
+        const ctx = createPartContext(rootPart, instance.config);
+        behavior.onAttach?.(ctx);
+        if (behavior.onTick || behavior.onCollision) {
+          behaviors.push({ behavior, ctx });
+        }
       }
     }
 
@@ -419,7 +461,8 @@ export const createSimulationRuntime = async (
       assembly.transform.position,
       assembly.transform.quaternion,
       assembly.transform.scale,
-      parts
+      parts,
+      assembly.behaviors
     );
   }
 
@@ -505,14 +548,39 @@ export const createSimulationRuntime = async (
       return toggledAny;
     },
 
-    activateBodyControl: (bodyId: string): boolean => {
+    activateBodyControl: (bodyId: string, worldPoint?: Position): boolean => {
       if (disposed) return false;
       const entry = entries.get(bodyId);
       if (!entry) return false;
       let activated = false;
       const t = entry.rigidBody.translation();
 
-      for (const part of entry.body.parts) {
+      // If the user clicked a specific point on a multi-control body (e.g. two switches on one PCB),
+      // target only the closest interactive control part so SW_A and SW_B toggle independently.
+      let targetParts = entry.body.parts.filter(
+        (p) =>
+          p.kind === "switch" || p.kind === "spawner" || p.kind === "launcher"
+      );
+      if (worldPoint && targetParts.length > 1) {
+        let best = targetParts[0]!;
+        let bestDist = Infinity;
+        for (const p of targetParts) {
+          const wx = t.x + p.localPosition[0];
+          const wy = t.y + p.localPosition[1];
+          const wz = t.z + p.localPosition[2];
+          const d =
+            (wx - worldPoint[0]) ** 2 +
+            (wy - worldPoint[1]) ** 2 +
+            (wz - worldPoint[2]) ** 2;
+          if (d < bestDist) {
+            bestDist = d;
+            best = p;
+          }
+        }
+        targetParts = [best];
+      }
+
+      for (const part of targetParts) {
         if (part.kind === "switch") {
           if (toggledParts.has(part.id)) {
             toggledParts.delete(part.id);

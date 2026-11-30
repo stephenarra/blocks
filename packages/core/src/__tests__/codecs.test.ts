@@ -154,7 +154,7 @@ describe("LDraw (.ldr / .mpd) codec", () => {
     expect(cone?.material).toBe("glass");
 
     const beam = parts.find((p) => p.label === "3701");
-    expect(beam?.kind).toBe("beam");
+    expect(beam?.kind).toBe("cube");
     expect(beam?.scale).toEqual([4, 1, 1]);
   });
 });

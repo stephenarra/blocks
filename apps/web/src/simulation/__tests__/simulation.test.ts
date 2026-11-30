@@ -4,6 +4,7 @@ import {
   createDefaultPart,
   createDefaultSceneState,
   DEFAULT_LAYER_ID,
+  getStampDefinition,
   IDENTITY_TRANSFORM,
 } from "@blocks/core";
 import {
@@ -383,6 +384,112 @@ describe("Simulation runtime (Rapier WASM)", () => {
     } finally {
       hostRuntime.dispose();
       peerRuntime.dispose();
+    }
+  });
+
+  it("welds Studded Brick Racer into 1 dynamic body and rockets forward when boosted", async () => {
+    const state = createDefaultSceneState();
+    const racer = getStampDefinition("chassis_brick_racer");
+    applyCommand(state, {
+      type: "stamp_parts",
+      origin: [0, 0, 0],
+      parts: [...racer.parts],
+      wires: racer.wires ? [...racer.wires] : undefined,
+      color: "#EF4444",
+      layer: DEFAULT_LAYER_ID,
+    });
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      // All 13 parts (4 wheels, chassis, canopy, switch, thruster) weld into 1 dynamic vehicle!
+      expect(runtime.bodies).toHaveLength(1);
+      const car = runtime.bodies[0]!;
+      expect(car.physicsMode).toBe("dynamic");
+      expect(car.parts).toHaveLength(racer.parts.length);
+
+      const startX = car.position[0];
+      // Click the boost switch on top of the car -> rockets forward along +X
+      expect(runtime.activateBodyControl(car.id, [0, 2, 0])).toBe(true);
+      for (let i = 0; i < 40; i++) runtime.step(1 / 60);
+      expect(car.position[0]).toBeGreaterThan(startX + 1.5);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("evaluates Logic Half-Adder binary truth table via independent switch clicks", async () => {
+    const state = createDefaultSceneState();
+    const adder = getStampDefinition("chassis_half_adder");
+    applyCommand(state, {
+      type: "stamp_parts",
+      origin: [0, 0, 0],
+      parts: [...adder.parts],
+      wires: adder.wires ? [...adder.wires] : undefined,
+      color: "#15803D",
+      layer: DEFAULT_LAYER_ID,
+    });
+
+    const sumLampId = Object.entries(state.parts).find(
+      ([, p]) => p.label === "LED_SUM"
+    )![0];
+    const carryLampId = Object.entries(state.parts).find(
+      ([, p]) => p.label === "LED_CARRY"
+    )![0];
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      const board = runtime.bodies[0]!;
+      // 0 + 0 = SUM 0, CARRY 0
+      for (let i = 0; i < 5; i++) runtime.step(1 / 60);
+      expect(runtime.activeSignals.has(sumLampId)).toBe(false);
+      expect(runtime.activeSignals.has(carryLampId)).toBe(false);
+
+      // Click SW_A at (-4, 1, -2): 1 + 0 = SUM 1, CARRY 0
+      runtime.activateBodyControl(board.id, [-4, 1, -2]);
+      for (let i = 0; i < 5; i++) runtime.step(1 / 60);
+      expect(runtime.activeSignals.has(sumLampId)).toBe(true);
+      expect(runtime.activeSignals.has(carryLampId)).toBe(false);
+
+      // Click SW_B at (-4, 1, 2): 1 + 1 = SUM 0, CARRY 1
+      runtime.activateBodyControl(board.id, [-4, 1, 2]);
+      for (let i = 0; i < 5; i++) runtime.step(1 / 60);
+      expect(runtime.activeSignals.has(sumLampId)).toBe(false);
+      expect(runtime.activeSignals.has(carryLampId)).toBe(true);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("executes composable Behaviors attached directly to any plain Part or Assembly", async () => {
+    const state = createDefaultSceneState();
+    state.parts.custom_patrol_cube = {
+      position: [0, 0, 0],
+      color: "#38BDF8",
+      layer: DEFAULT_LAYER_ID,
+      kind: "cube",
+      material: "matte",
+      rotation: [0, 0, 0],
+      behaviors: [{ type: "patrol", config: { speed: 6 } }],
+    };
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      const body = runtime.bodies.find((b) =>
+        b.parts.some((p) => p.id === "custom_patrol_cube")
+      )!;
+      expect(body).toBeDefined();
+
+      const startX = body.position[0];
+      const startZ = body.position[2];
+      for (let i = 0; i < 30; i++) runtime.step(1 / 60);
+
+      const moved = Math.hypot(
+        body.position[0] - startX,
+        body.position[2] - startZ
+      );
+      expect(moved).toBeGreaterThan(1.0);
+    } finally {
+      runtime.dispose();
     }
   });
 });

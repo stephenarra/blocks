@@ -57,6 +57,8 @@ export interface InputSignalSummary {
 export interface SimulationPartContext {
   bodyId: string;
   part: SimulatedPart;
+  /** Merged per-instance behavior config (from BehaviorInstance.config) */
+  config?: Record<string, unknown>;
   applyImpulse: (impulse: Position, localOffset?: Position) => void;
   applyTorqueImpulse: (torque: Position) => void;
   getTranslation: () => Position;
@@ -107,8 +109,8 @@ export interface SimulationRuntime {
   step: (dt: number, input?: PlayerInputState) => void;
   pokeBody: (bodyId: string, impulse?: Position) => void;
   toggleBodySwitches: (bodyId: string) => boolean;
-  /** Activates real interactive mechanisms on a body (toggles switches, triggers spawners/launchers) */
-  activateBodyControl: (bodyId: string) => boolean;
+  /** Activates real interactive mechanisms on a body (toggles clicked switch, triggers spawners/launchers) */
+  activateBodyControl: (bodyId: string, worldPoint?: Position) => boolean;
   spawnLiveBody: (
     kind: "sphere" | "patrol_bot",
     position: Position,

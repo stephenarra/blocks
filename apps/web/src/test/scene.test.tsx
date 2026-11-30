@@ -124,12 +124,12 @@ describe("Parts & Assemblies", () => {
     expect(wedgeParts[0]?.rotation).toEqual([0, 1, 0]);
   });
 
-  it("supports Toybox/Studio UI mode and turntable camera controls", () => {
+  it("supports Lite/Studio UI mode and turntable camera controls", () => {
     const { store } = renderWithProviders(<Scene />);
     expect(store.localState.turntableMode).toBe(true);
 
-    store.actions.setUiMode("toybox");
-    expect(store.localState.uiMode).toBe("toybox");
+    store.actions.setUiMode("lite");
+    expect(store.localState.uiMode).toBe("lite");
 
     store.actions.setTurntableMode(false);
     expect(store.localState.turntableMode).toBe(false);
@@ -420,16 +420,19 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
     expect(store.localState.material).toBe("metallic");
   });
 
-  it("switches cleanly between Toybox and Studio editor profiles", () => {
+  it("switches cleanly between Lite and Studio editor profiles", () => {
     const { store } = renderWithProviders(<Scene />);
 
     const profiles = listEditorProfiles();
-    expect(profiles.map((p) => p.id)).toEqual(["toybox", "studio"]);
-    expect(getEditorProfile("toybox").allowSubGrid).toBe(true);
+    expect(profiles.map((p) => p.id)).toEqual(["lite", "studio"]);
+    expect(getEditorProfile("lite").allowSubGrid).toBe(false);
     expect(getEditorProfile("studio").allowLayers).toBe(true);
 
-    store.actions.setUiMode("toybox");
-    expect(store.localState.uiMode).toBe("toybox");
+    store.actions.setDetailScale(0.25);
+    store.actions.setUiMode("lite");
+    expect(store.localState.uiMode).toBe("lite");
+    expect(store.localState.detailScale).toBe(1);
+
     store.actions.setUiMode("studio");
     expect(store.localState.uiMode).toBe("studio");
   });

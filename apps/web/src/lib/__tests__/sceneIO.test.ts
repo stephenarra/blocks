@@ -9,6 +9,7 @@ import {
   exportSceneToObj,
   findMissingGltfBuffers,
   importObjToScene,
+  smoothVoxelsWithWedges,
   voxelizeThreeObject,
 } from "../sceneIO";
 
@@ -62,5 +63,28 @@ describe("sceneIO — OBJ export & mesh voxelizer", () => {
     expect(findMissingGltfBuffers(gltf, [])).toEqual(["scene.bin"]);
     const binFile = new File([new Uint8Array(16)], "scene.bin");
     expect(findMissingGltfBuffers(gltf, [binFile])).toEqual([]);
+  });
+
+  it("upgrades clean 45-degree voxel stair steps into oriented wedge slopes", () => {
+    const scene = createDefaultSceneState();
+    // Base row at y=0, step at x=0 y=1, and upper step at x=-1 y=2 -> (0,1,0) becomes a wedge sloping +X
+    const coords: Array<[number, number, number]> = [
+      [-1, 0, 0],
+      [0, 0, 0],
+      [-1, 1, 0],
+      [0, 1, 0],
+      [-1, 2, 0],
+    ];
+    coords.forEach((pos, i) => {
+      scene.parts[`c${i}`] = createDefaultPart({
+        position: pos,
+        color: "#EF4444",
+        layer: DEFAULT_LAYER_ID,
+      });
+    });
+
+    smoothVoxelsWithWedges(scene);
+    expect(scene.parts["c3"]?.kind).toBe("wedge");
+    expect(scene.parts["c3"]?.rotation).toEqual([0, 0, 0]);
   });
 });

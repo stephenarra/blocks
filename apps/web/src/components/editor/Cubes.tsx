@@ -26,6 +26,7 @@ export interface CubeRenderItem {
   kind?: string;
   rotation?: readonly [number, number, number] | QuarterTurn;
   scale?: readonly [number, number, number];
+  studs?: boolean;
 }
 
 const dummy = new THREE.Object3D();
@@ -202,6 +203,75 @@ const PartMaterialInstancedGroup = memo(
 
 PartMaterialInstancedGroup.displayName = "PartMaterialInstancedGroup";
 
+const studGeometry = new THREE.CylinderGeometry(0.28, 0.28, 0.16, 12);
+
+const StudsInstancedOverlay = memo(
+  ({ items }: { items: CubeRenderItem[] }) => {
+    const meshRef = useRef<THREE.InstancedMesh>(null);
+
+    const studInstances = useMemo(() => {
+      const list: Array<{ x: number; y: number; z: number; color: string }> = [];
+      for (const item of items) {
+        if (!item.studs) continue;
+        const sx = Math.max(1, Math.round(item.scale?.[0] ?? 1));
+        const sy = item.scale?.[1] ?? 1;
+        const sz = Math.max(1, Math.round(item.scale?.[2] ?? 1));
+        const topOffset = item.kind === "plate" ? -0.17 : sy * 0.5 + 0.08;
+        const startX = -(sx - 1) * 0.5;
+        const startZ = -(sz - 1) * 0.5;
+        for (let ix = 0; ix < sx; ix++) {
+          for (let iz = 0; iz < sz; iz++) {
+            list.push({
+              x: item.position[0] + startX + ix,
+              y: item.position[1] + topOffset,
+              z: item.position[2] + startZ + iz,
+              color: item.color,
+            });
+          }
+        }
+      }
+      return list;
+    }, [items]);
+
+    const capacity = nextCapacity(studInstances.length);
+
+    useLayoutEffect(() => {
+      const mesh = meshRef.current;
+      if (!mesh) return;
+      mesh.count = studInstances.length;
+      for (let i = 0; i < studInstances.length; i++) {
+        const s = studInstances[i]!;
+        dummy.position.set(s.x, s.y, s.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        tempColor.set(s.color);
+        mesh.setColorAt(i, tempColor);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }, [studInstances, capacity]);
+
+    if (studInstances.length === 0) return null;
+
+    return (
+      <instancedMesh
+        ref={meshRef}
+        key={`studs-${capacity}`}
+        args={[studGeometry, undefined, capacity]}
+        castShadow
+        receiveShadow
+        raycast={() => null}
+      >
+        <meshStandardMaterial roughness={0.2} metalness={0.05} />
+      </instancedMesh>
+    );
+  }
+);
+
+StudsInstancedOverlay.displayName = "StudsInstancedOverlay";
+
 export const CubesRenderer = ({
   data,
   chunkCoords,
@@ -261,6 +331,7 @@ export const CubesRenderer = ({
           phaseSeed={idx * 1.37}
         />
       ))}
+      <StudsInstancedOverlay items={data} />
     </>
   );
 };

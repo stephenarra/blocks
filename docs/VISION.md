@@ -52,19 +52,48 @@ Generative AI video and 3D models produce **raster** outputs — pixels you cann
 
 ---
 
-## Three Editor Profiles on One Modular Engine
+## The Complexity Dial & Composable Experience SDK
 
-Rather than building separate apps, Blocks runs **3 thin Editor Profiles** over the exact same `@blocks/core` + `Simulation` + `ModelRoom` engine:
+Inspired by both **LDraw’s open ecosystem** (where one tiny scene format powers wildly different apps from LeoCAD to BrickLink Studio to LDCad) and **`@ui-sdk/core`** (headless primitives + composable behaviors projected into thin UI shells), Blocks is **not one monolithic CAD app** — it is a **combinatoric library of 3D primitives and behaviors** that humans and AI agents compose into distinct experiences:
 
-| Profile | Audience & Context | Active Surface |
+```text
+  Party Rush / Lite   ──▶   Toybox / Play    ──▶   Full Studio       ──▶   Engineering / Logic Lab
+  (1× grid, 6 parts,        (1×/½×, stamps,        (1×/½×/¼×, stretch,     (sockets, wires/signals,
+   budget, 15s trial)        free physics)          layers, materials)      sensors, motors, gates)
+```
+
+- **Lossless Upward & Downward Projection**: Every level reads and writes the exact same canonical `@blocks/core` `SceneState` (`version: 3`). Opening a detailed Studio sculpture in **Lite** or **Party Rush** preserves fine `¼×` trim, wires, and layers intact; opening a 15-second **Lite** contraption in **Studio** or **Engineering Lab** unlocks sculpting, materials, and logic wiring with zero data loss.
+- **Zero-Tedium Boundaries (What We Steal vs. Reject from CAD / LDraw)**:
+  - **Steal**: Typed magnetic sockets (`sockets.ts`), 1-tap Stability / Balance X-Ray, Command-history build-along instructions, nested reusable `Assembly` symbols, and lossless `.ldr` / `.vox` / glTF interop.
+  - **Reject**: 15,000-part catalogs, sub-millimeter coordinate dialogs, 4-pane orthographic CAD viewports, and manual PDF layout.
+- **Combinatoric Experiences for Humans & Agents**: Blocks uses a strict, Unity-inspired vocabulary so humans and AI agents never mix up object mechanics with editor tools:
+  - **`Part` & `Assembly`** — Form & structure (`cube`, `wing`, `wheel`, or a player-built Rocket / Tower / Mech).
+  - **`Behavior`** — Attachable runtime mechanics on *any* `Part` or `Assembly` (`patrol`, `spinner`, `thruster`, `wheel`, `bumper`, `turret`, `path_follow`, `health`, `logic_gate`, `spawner`).
+  - **`Rig`** — Procedural visual joint animation (`spin`, `swing`, `bob`, `tilt`).
+  - **`Capability`** — Workspace tools & engine systems enabled by an experience across 5 categories: **Input** (`face_snap`, `socket_snap`, `push_pull_extrude`, `radial_symmetry`, `wire_connect`), **Simulation** (`rapier_physics`, `environment_forces`, `object_behaviors`, `signal_graph`, `stability_xray`), **Multiplayer** (`yjs_cobuild`, `two_channel_arena`, `role_permissions`, `budget_enforcer`), **Camera** (`potters_wheel_camera`, `follow_rig_camera`, `arena_broadcast_camera`), and **Agent** (`command_tools`, `scene_inspector`).
+  - **`Experience`** — A declarative `ExperienceProfile` combining `Capabilities` + allowed `Parts`/`Behaviors` + thin UI/rules.
+
+| Experience Profile | Audience & Context | Active Capabilities & Behaviors |
 | :--- | :--- | :--- |
-| **Party Rush** | 60–90s live multiplayer rounds on phones (Jackbox / BattleBots / Obstacle Course). | Starter chassis, `1×` & `½×` scale, Magnetic Auto-Orient, Mirror & 4× Radial Symmetry, Functional Toy Parts, Part Budget bar. |
-| **Toybox** | Kids & casual mobile building. | Full-bleed canvas, chunky bottom dock, `1×` & `½×` scale, Curated Palettes, Kitbash Stamps, 1-tap **Play** physics. |
-| **Studio** | Detailed 3D art, dioramas & worlds on desktop/tablet. | Full-bleed canvas + collapsible floating inspector, `1×`/`½×`/`¼×` + Pull-to-Stretch, Layers, Materials, Custom Colors, Unbounded canvas, Export. |
+| **Studio Lite** (`/lite`) | Instant 15s 3D physics trials on any device. | `1×` functional parts (`wheel`, `thruster`, `bumper`), `budget_enforcer`, `mirror_symmetry`, `rapier_physics`, `environment_forces` (Gravity/Wind/Drag/Grip), 1-click handoff to Studio. |
+| **Shipyard** (`/shipyard`) | Socket-snapping starship workshop & flight test. | `SHIP_PART_KINDS`, `socket_snap`, `mirror_symmetry`, `stability_xray`, `thruster`/`turret`/`health` behaviors. |
+| **Tower Defense** (`/defense`) | Co-op 3D voxel tower defense. | `face_snap`, `turret`/`path_follow`/`health` behaviors, `two_channel_arena`, `budget_enforcer`. |
+| **Party Rush** (`/play/[code]`) | 60–90s live multiplayer rounds on phones (Jackbox / BattleBots / Obstacle Course). | Starter chassis, `socket_snap`, Mirror & 4× Radial Symmetry, `two_channel_arena`, `role_permissions`, `budget_enforcer`. |
+| **Toybox** | Kids & casual mobile building. | Full-bleed canvas, chunky bottom dock, `1×` & `½×` scale, Curated Palettes, Kitbash Stamps, 1-tap **Play** physics (`object_behaviors`). |
+| **Studio** (`/m/[id]/edit`) | Detailed 3D art, dioramas & worlds on desktop/tablet. | Full-bleed canvas + collapsible inspector, `1×`/`½×`/`¼×` + Pull-to-Stretch, Layers, Materials, Custom Colors, Unbounded canvas, `yjs_cobuild`, Export. |
+| **Engineering / Logic Lab** | Kids' programming, robotics & contraption logic. | Typed `PartPort` sockets, `Wire` connections (`signal`/`power`/`mechanical`), `signal_graph`, sensors/gates/actuators, netlist export, live physics + multiplayer co-building. |
 
 ---
 
 ## Core Product Wedges & Unified Loop
+
+> **Design Rule — "Earn the Third Dimension"**:
+> Every game mode or builder experience must either **genuinely benefit from 3D space** (center-of-mass tipping, 3D armor cages, vertical drops, crosswind sail area, overhangs, multi-axis thrust) OR simplify the interaction to a cleaner 2D/planar interface. Flat 2D games wrapped in a 3D camera (e.g., planar shooters or flat tower defense) add control friction without strategic payoff.
+>
+> **Studio Lite — 3D Proving Ground (`/lite`)** is our dedicated testbed for this principle:
+> - **Short, expressive 10–15s physics trials** instead of long endless arcade loops.
+> - **Environmental design factors** (Gravity, 3D Wind, Atmospheric Drag, Surface Grip) that force real 3D design trade-offs (e.g., wide canopy = parachute in Thick Air, low compact silhouette = resists Crosswind, heavy low Armor = holds an Icy Deck).
+> - **Future Multiplayer Direction (after core mechanics are locked)**: Competitive & **opposing-goal** shared-arena trials — e.g., two contraptions simultaneously trying to shove the same boulder off *opposite* edges, racing across a narrow crosswind ramp while colliding, or one player sculpting/triggering hazards while others design contraptions to survive them.
 
 Rather than shipping disconnected modes, **Blocks** connects **Studio** (build & publish), **Playable 3D Postcards** (share, play, demolish, fly, remix), and **Games** (instant multiplayer party rooms) over one shared `@blocks/core` + Rapier + Durable Object engine:
 

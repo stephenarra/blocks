@@ -364,7 +364,101 @@ export const PATROL_BOT_RIG: RigDefinition = {
   ],
 };
 
-export const BUILTIN_RIGS: readonly RigDefinition[] = [PATROL_BOT_RIG];
+export const MOTOR_RIG: RigDefinition = {
+  id: "motor",
+  label: "Rotary Motor",
+  referenceSpeed: 1,
+  faceVelocity: false,
+  nodes: [
+    {
+      id: "housing",
+      parentId: null,
+      pivot: [0, -0.18, 0],
+      offset: [0, 0, 0],
+      partKind: "cylinder",
+      material: "metallic",
+      scale: [0.84, 0.56, 0.84],
+    },
+    {
+      id: "rotor_hub",
+      parentId: "housing",
+      pivot: [0, 0.34, 0],
+      offset: [0, 0, 0],
+      partKind: "cylinder",
+      color: "#F59E0B",
+      material: "glossy",
+      scale: [0.36, 0.26, 0.36],
+      motion: {
+        type: "spin",
+        axis: "y",
+        rate: 0,
+        speedFactor: 5.5,
+      },
+    },
+    {
+      id: "rotor_bar",
+      parentId: "rotor_hub",
+      pivot: [0, 0.08, 0],
+      offset: [0, 0, 0],
+      partKind: "cube",
+      color: "#E2E8F0",
+      material: "metallic",
+      scale: [0.92, 0.12, 0.18],
+    },
+  ],
+};
+
+export const PISTON_RIG: RigDefinition = {
+  id: "piston",
+  label: "Linear Piston",
+  referenceSpeed: 1,
+  faceVelocity: false,
+  nodes: [
+    {
+      id: "base",
+      parentId: null,
+      pivot: [0, -0.22, 0],
+      offset: [0, 0, 0],
+      partKind: "cube",
+      material: "metallic",
+      scale: [0.9, 0.52, 0.9],
+    },
+    {
+      id: "shaft",
+      parentId: "base",
+      pivot: [0, 0.25, 0],
+      offset: [0, 0.14, 0],
+      partKind: "cylinder",
+      color: "#CBD5E1",
+      material: "metallic",
+      scale: [0.3, 0.44, 0.3],
+      motion: {
+        type: "bob",
+        axis: "y",
+        amplitude: 0.22,
+        frequency: 1.8,
+        speedScaled: true,
+        idleFactor: 0,
+      },
+    },
+    {
+      id: "head",
+      parentId: "shaft",
+      pivot: [0, 0.34, 0],
+      offset: [0, 0, 0],
+      partKind: "plate",
+      color: "#F97316",
+      material: "glossy",
+      scale: [0.88, 0.45, 0.88],
+    },
+  ],
+};
+
+export const BUILTIN_RIGS: readonly RigDefinition[] = [
+  PATROL_BOT_RIG,
+  MOTOR_RIG,
+  PISTON_RIG,
+];
 
 export const rigRegistry = createRegistry<RigDefinition>(
   BUILTIN_RIGS,

@@ -1,6 +1,9 @@
 import {
   createRegistry,
+  experienceHasCapability,
+  getExperienceProfile,
   type DetailScale,
+  type ExperienceProfile,
   type SymmetryAxes,
 } from "@blocks/core";
 import type { EditorUiMode } from "@/stores/editor/types";
@@ -9,7 +12,9 @@ export interface EditorProfileDefinition {
   id: EditorUiMode;
   label: string;
   description: string;
-  chrome: "toybox" | "studio";
+  /** Backing canonical ExperienceProfile from @blocks/core */
+  experience: ExperienceProfile;
+  chrome: "lite" | "studio";
   defaultSymmetry: Partial<SymmetryAxes>;
   defaultDetailScale: DetailScale;
   allowSubGrid: boolean;
@@ -20,32 +25,35 @@ export interface EditorProfileDefinition {
   showChassisQuickStart: boolean;
 }
 
+const liteExperience = getExperienceProfile("lite");
+const studioExperience = getExperienceProfile("studio");
+
 export const BUILTIN_EDITOR_PROFILES: readonly EditorProfileDefinition[] = [
   {
-    id: "toybox",
-    label: "Toybox",
-    description:
-      "Kid-friendly, touch-first 3D sandbox with big buttons, stamps, and 1×/½×/¼× detail.",
-    chrome: "toybox",
-    defaultSymmetry: {},
+    id: "lite",
+    label: "Lite",
+    description: liteExperience.summary,
+    experience: liteExperience,
+    chrome: "lite",
+    defaultSymmetry: { x: true },
     defaultDetailScale: 1,
-    allowSubGrid: true,
-    allowLayers: false,
+    allowSubGrid: experienceHasCapability(liteExperience, "multi_scale"),
+    allowLayers: liteExperience.allowLayers,
     allowAdvancedTools: false,
     allowExperimentalTools: false,
     showPromptTimer: false,
-    showChassisQuickStart: false,
+    showChassisQuickStart: true,
   },
   {
     id: "studio",
-    label: "Studio",
-    description:
-      "Full-bleed precision workspace with layers, advanced tools, symmetry, and Labs.",
+    label: studioExperience.label,
+    description: studioExperience.summary,
+    experience: studioExperience,
     chrome: "studio",
     defaultSymmetry: {},
     defaultDetailScale: 1,
-    allowSubGrid: true,
-    allowLayers: true,
+    allowSubGrid: experienceHasCapability(studioExperience, "multi_scale"),
+    allowLayers: studioExperience.allowLayers,
     allowAdvancedTools: true,
     allowExperimentalTools: true,
     showPromptTimer: false,

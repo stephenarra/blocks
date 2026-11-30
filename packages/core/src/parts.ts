@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BehaviorInstance } from "./behaviors";
 import type { MaterialId } from "./materials";
 import { createRegistry } from "./registry";
 
@@ -61,7 +62,6 @@ export const SHAPED_PART_KINDS = [
   "sphere",
   "capsule",
   "wedge",
-  "inverted_wedge",
   "corner_wedge",
   "pyramid",
   "cone",
@@ -70,12 +70,8 @@ export const SHAPED_PART_KINDS = [
   "arch",
   "dome",
   "plate",
-  "tile",
-  "bevel",
   "stairs",
   "ring",
-  "pipe",
-  "beam",
 ] as const;
 
 export type ShapedPartKind = (typeof SHAPED_PART_KINDS)[number];
@@ -88,6 +84,7 @@ export const CIRCUIT_PART_KINDS = [
   "clock",
   "delay",
   "piston",
+  "motor",
 ] as const;
 
 export type CircuitPartKind = (typeof CIRCUIT_PART_KINDS)[number];
@@ -135,6 +132,8 @@ export interface PartDefinition {
   ports?: readonly PartPort[];
   /** Optional contraption / ship functional properties */
   ship?: PartShipStats;
+  /** Default composable runtime behaviors attached to instances of this part */
+  defaultBehaviors?: readonly BehaviorInstance[];
   defaultProps?: Record<string, unknown>;
   /** Cost in budget-limited party games (default 1) */
   budgetCost?: number;
@@ -235,13 +234,6 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     budgetCost: 1,
   },
   {
-    kind: "inverted_wedge",
-    label: "Inv. Slope",
-    category: "shape",
-    physics: { ...DEFAULT_PHYSICS, mass: 0.5, collider: "convex_hull" },
-    budgetCost: 1,
-  },
-  {
     kind: "pyramid",
     label: "Pyramid",
     category: "shape",
@@ -256,50 +248,12 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     budgetCost: 1,
   },
   {
-    kind: "tile",
-    label: "Tile",
-    category: "shape",
-    physics: { mass: 0.35, friction: 0.15, restitution: 0.1, collider: "box" },
-    budgetCost: 1,
-  },
-  {
-    kind: "bevel",
-    label: "Bevel",
-    category: "shape",
-    physics: { ...DEFAULT_PHYSICS, mass: 0.85, collider: "convex_hull" },
-    budgetCost: 1,
-  },
-  {
     kind: "ring",
     label: "Ring",
     category: "shape",
-    physics: { ...DEFAULT_PHYSICS, mass: 0.6, collider: "cylinder" },
+    physics: { ...DEFAULT_PHYSICS, mass: 0.6, friction: 0.12, collider: "cylinder" },
     ports: [
       { id: "center", normal: [0, 1, 0], kind: "axle", accepts: ["axle", "pin"] },
-    ],
-    budgetCost: 1,
-  },
-  {
-    kind: "pipe",
-    label: "Pipe",
-    category: "shape",
-    physics: { ...DEFAULT_PHYSICS, mass: 0.65, collider: "cylinder" },
-    ports: [
-      { id: "top", normal: [0, 1, 0], kind: "structural", accepts: ["structural", "axle"] },
-      { id: "bottom", normal: [0, -1, 0], kind: "structural", accepts: ["structural", "axle"] },
-    ],
-    budgetCost: 1,
-  },
-  {
-    kind: "beam",
-    label: "Beam",
-    category: "shape",
-    physics: { ...DEFAULT_PHYSICS, mass: 0.75, collider: "box" },
-    ports: [
-      { id: "left", normal: [-1, 0, 0], kind: "pin", accepts: ["pin", "axle", "structural"] },
-      { id: "right", normal: [1, 0, 0], kind: "pin", accepts: ["pin", "axle", "structural"] },
-      { id: "front", normal: [0, 0, -1], kind: "pin", accepts: ["pin", "axle", "structural"] },
-      { id: "back", normal: [0, 0, 1], kind: "pin", accepts: ["pin", "axle", "structural"] },
     ],
     budgetCost: 1,
   },
@@ -372,6 +326,19 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       defaultMaterial: "metallic",
       hint: "Main booster — keep rear exhaust clear",
     },
+    defaultBehaviors: [{ type: "thruster" }],
+    budgetCost: 2,
+  },
+  {
+    kind: "wheel",
+    label: "Wheel",
+    category: "functional",
+    physics: { mass: 1.1, friction: 0.12, restitution: 0.18, collider: "cylinder" },
+    ports: [
+      { id: "mount", normal: [0, 0, -1], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "axle", normal: [0, 1, 0], kind: "axle", accepts: ["axle", "pin", "structural"] },
+    ],
+    defaultBehaviors: [{ type: "wheel" }],
     budgetCost: 2,
   },
   {
@@ -433,6 +400,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Bumper",
     category: "functional",
     physics: { mass: 2.0, friction: 0.1, restitution: 1.35, collider: "cylinder" },
+    defaultBehaviors: [{ type: "bumper" }],
     defaultProps: { staticBody: true, bounceBoost: 14 },
     budgetCost: 2,
   },
@@ -441,6 +409,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Patrol Bot",
     category: "functional",
     physics: { mass: 1.2, friction: 0.25, restitution: 0.3, collider: "cylinder" },
+    defaultBehaviors: [{ type: "patrol" }],
     defaultProps: { speed: 5, turnInterval: 2.4 },
     budgetCost: 3,
   },
@@ -449,6 +418,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Guard Turret",
     category: "functional",
     physics: { mass: 2.5, friction: 0.6, restitution: 0.2, collider: "cylinder" },
+    defaultBehaviors: [{ type: "turret" }],
     defaultProps: { staticBody: true, pulseRadius: 7, pulseForce: 11 },
     budgetCost: 3,
   },
@@ -458,6 +428,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Sensor Pad",
     category: "functional",
     physics: { mass: 1.0, friction: 0.3, restitution: 0.1, collider: "box" },
+    defaultBehaviors: [{ type: "sensor" }],
     defaultProps: { staticBody: true, signalRole: "output", triggerRadius: 1.35 },
     budgetCost: 2,
   },
@@ -466,6 +437,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Switch",
     category: "functional",
     physics: { mass: 1.0, friction: 0.5, restitution: 0.1, collider: "box" },
+    defaultBehaviors: [{ type: "switch" }],
     defaultProps: { staticBody: true, signalRole: "output" },
     budgetCost: 1,
   },
@@ -482,6 +454,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     label: "Launcher",
     category: "functional",
     physics: { mass: 1.5, friction: 0.2, restitution: 0.4, collider: "box" },
+    defaultBehaviors: [{ type: "launcher" }],
     defaultProps: { staticBody: true, signalRole: "input", launchForce: 15 },
     budgetCost: 2,
   },
@@ -493,6 +466,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     ports: [
       { id: "in", label: "TRIG", normal: [0, 0, 1], kind: "signal_in", accepts: ["signal_out"] },
     ],
+    defaultBehaviors: [{ type: "spawner" }],
     defaultProps: { staticBody: true, signalRole: "input" },
     budgetCost: 2,
   },
@@ -507,6 +481,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       { id: "in_b", label: "B", normal: [-1, 0, 0], offset: [-0.45, 0, 0.22], kind: "signal_in", accepts: ["signal_out"] },
       { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
     ],
+    defaultBehaviors: [{ type: "logic_gate", config: { gate: "and" } }],
     defaultProps: { staticBody: true, signalRole: "logic", gate: "and" },
     budgetCost: 1,
   },
@@ -520,6 +495,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       { id: "in_b", label: "B", normal: [-1, 0, 0], offset: [-0.45, 0, 0.22], kind: "signal_in", accepts: ["signal_out"] },
       { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
     ],
+    defaultBehaviors: [{ type: "logic_gate", config: { gate: "or" } }],
     defaultProps: { staticBody: true, signalRole: "logic", gate: "or" },
     budgetCost: 1,
   },
@@ -532,6 +508,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       { id: "in", label: "IN", normal: [-1, 0, 0], offset: [-0.45, 0, 0], kind: "signal_in", accepts: ["signal_out"] },
       { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
     ],
+    defaultBehaviors: [{ type: "logic_gate", config: { gate: "not" } }],
     defaultProps: { staticBody: true, signalRole: "logic", gate: "not" },
     budgetCost: 1,
   },
@@ -545,6 +522,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       { id: "in_b", label: "B", normal: [-1, 0, 0], offset: [-0.45, 0, 0.22], kind: "signal_in", accepts: ["signal_out"] },
       { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
     ],
+    defaultBehaviors: [{ type: "logic_gate", config: { gate: "xor" } }],
     defaultProps: { staticBody: true, signalRole: "logic", gate: "xor" },
     budgetCost: 1,
   },
@@ -556,6 +534,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     ports: [
       { id: "out", label: "CLK", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
     ],
+    defaultBehaviors: [{ type: "clock" }],
     defaultProps: { staticBody: true, signalRole: "output", frequency: 1 },
     budgetCost: 1,
   },
@@ -568,6 +547,7 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       { id: "in", label: "IN", normal: [-1, 0, 0], offset: [-0.45, 0, 0], kind: "signal_in", accepts: ["signal_out"] },
       { id: "out", label: "OUT", normal: [1, 0, 0], offset: [0.45, 0, 0], kind: "signal_out", accepts: ["signal_in"] },
     ],
+    defaultBehaviors: [{ type: "delay" }],
     defaultProps: { staticBody: true, signalRole: "logic", delaySec: 0.5 },
     budgetCost: 1,
   },
@@ -579,7 +559,21 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     ports: [
       { id: "in", label: "TRIG", normal: [0, 0, 1], kind: "signal_in", accepts: ["signal_out"] },
     ],
+    defaultBehaviors: [{ type: "piston" }],
     defaultProps: { staticBody: true, signalRole: "input", pushForce: 14 },
+    budgetCost: 2,
+  },
+  {
+    kind: "motor",
+    label: "Motor",
+    category: "circuit",
+    physics: { mass: 1.6, friction: 0.4, restitution: 0.15, collider: "cylinder" },
+    ports: [
+      { id: "in", label: "PWR", normal: [0, 0, 1], offset: [0, -0.1, 0.45], kind: "signal_in", accepts: ["signal_out", "power"] },
+      { id: "axle", label: "AXLE", normal: [0, 1, 0], offset: [0, 0.48, 0], kind: "axle", accepts: ["axle", "pin", "structural"] },
+    ],
+    defaultBehaviors: [{ type: "spinner" }],
+    defaultProps: { staticBody: true, signalRole: "input", spinTorque: 12 },
     budgetCost: 2,
   },
 ];
