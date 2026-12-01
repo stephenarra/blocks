@@ -1,0 +1,66 @@
+import { Hammer, Shield, Swords, Users, type LucideIcon } from "lucide-react";
+import {
+  PARTY_GAMES,
+  TOWER_DEFENSE_MODE_ID,
+  CONTRAPTION_ARENA_MODE_ID,
+  type GameModeDefinition,
+} from "@blocks/core";
+
+interface PartyGameStyle {
+  icon: LucideIcon;
+  /** Tailwind classes for the icon tile */
+  tile: string;
+}
+
+const STYLES: Record<string, PartyGameStyle> = {
+  [CONTRAPTION_ARENA_MODE_ID]: {
+    icon: Swords,
+    tile: "bg-amber-500/20 text-amber-300",
+  },
+  architect_vs_runner: { icon: Hammer, tile: "bg-sky-500/20 text-sky-300" },
+  coop_bridge: { icon: Users, tile: "bg-emerald-500/20 text-emerald-300" },
+  [TOWER_DEFENSE_MODE_ID]: {
+    icon: Shield,
+    tile: "bg-purple-500/20 text-purple-300",
+  },
+};
+
+const FALLBACK: PartyGameStyle = {
+  icon: Users,
+  tile: "bg-slate-500/20 text-slate-300",
+};
+
+export const getPartyGameStyle = (id: string): PartyGameStyle =>
+  STYLES[id] ?? FALLBACK;
+
+export const partyGameList: readonly GameModeDefinition[] = PARTY_GAMES;
+
+export const formatPlayers = (mode: GameModeDefinition): string =>
+  mode.minPlayers === mode.maxPlayers
+    ? `${mode.maxPlayers} players`
+    : `${mode.minPlayers}–${mode.maxPlayers} players`;
+
+export const SOLO_GAMES: ReadonlyArray<{
+  href: string;
+  name: string;
+  tagline: string;
+}> = [
+  {
+    href: "/lite",
+    name: "Stage Runner",
+    tagline: "Build a contraption, beat the course",
+  },
+  {
+    href: "/sandbox",
+    name: "Live Sandbox",
+    tagline: "Stack, ramp and spawn in a live physics toybox",
+  },
+  {
+    href: "/shipyard",
+    name: "Shipyard",
+    tagline: "Build a ship and fly it through asteroids",
+  },
+];
+
+/** localStorage key remembering the last party so it can be rejoined in one tap. */
+export const LAST_PARTY_KEY = "blocks:lastParty";

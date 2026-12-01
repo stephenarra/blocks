@@ -10,9 +10,7 @@ import {
   FlipVertical2,
   Layers as LayersIcon,
   Orbit,
-  Pause,
   Play,
-  Radio,
   Redo2,
   RotateCcw,
   Search,
@@ -20,7 +18,6 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import type { ExecutionMode } from "@blocks/core";
 import { Button } from "@ui-sdk/react/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 
@@ -190,76 +187,7 @@ const Editor = () => {
           </Tooltip>
         </div>
 
-        {/* Top-Center Capsule: 3-State Execution Mode (Edit | Test | Live) */}
-        <div
-          role="group"
-          aria-label="Execution mode"
-          className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-slate-200/90 bg-white/92 p-1 shadow-lg backdrop-blur-xl"
-        >
-          {(
-            [
-              {
-                id: "edit" as ExecutionMode,
-                label: "Edit",
-                tip: "Paused blueprint — fast, deterministic sculpting",
-                activeClass: "bg-slate-900 text-white shadow-xs",
-                Icon: Pause,
-              },
-              {
-                id: "test" as ExecutionMode,
-                label: "Test",
-                tip: "Snapshot physics run — 1-tap reset back to blueprint",
-                activeClass: "bg-emerald-600 text-white shadow-xs",
-                Icon: Play,
-              },
-              {
-                id: "live" as ExecutionMode,
-                label: "Live",
-                tip: "Live Sandbox — build and tweak while physics runs continuously",
-                activeClass: "bg-amber-500 text-slate-950 shadow-xs",
-                Icon: Radio,
-              },
-            ] as const
-          ).map(({ id: execId, label, tip, activeClass, Icon }) => {
-            const active = executionMode === execId;
-            return (
-              <Tooltip key={execId}>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      data-testid={
-                        execId === "test" ? "play-toggle" : `exec-mode-${execId}`
-                      }
-                      aria-pressed={active}
-                      onClick={() => setExecutionMode(execId)}
-                      className={cn(
-                        "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-all",
-                        active
-                          ? activeClass
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                      )}
-                    />
-                  }
-                >
-                  <Icon
-                    className={cn(
-                      "h-3.5 w-3.5",
-                      execId === "live" && active && "animate-pulse"
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span>{label}</span>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={8}>
-                  {tip}
-                </TooltipContent>
-              </Tooltip>
-            );
-          })}
-        </div>
-
-        {/* Top-Right Capsule: Undo/Redo + Mode Action + Collab */}
+        {/* Top-Right Capsule: Undo/Redo + Search + Test Physics + Collab */}
         <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/92 p-1 shadow-lg backdrop-blur-xl">
           <div className="flex items-center gap-0.5">
             <Tooltip>
@@ -311,24 +239,56 @@ const Editor = () => {
             </kbd>
           </Button>
 
-          {executionMode !== "edit" && (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    aria-label="Restart physics run"
-                    onClick={() => resetPhysics()}
-                    className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
-                  />
-                }
-              >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom" sideOffset={8}>
-                Restart physics run
-              </TooltipContent>
-            </Tooltip>
-          )}
+          <div className="flex items-center gap-1">
+            <Button
+              data-testid="play-toggle"
+              aria-label={
+                executionMode === "test"
+                  ? "Stop test and return to blueprint"
+                  : "Test with live physics"
+              }
+              onClick={() =>
+                setExecutionMode(executionMode === "test" ? "edit" : "test")
+              }
+              className={cn(
+                "inline-flex h-8 items-center gap-1.5 rounded-full border-none px-3.5 text-xs font-bold text-white shadow-sm transition-all active:scale-95",
+                executionMode === "test"
+                  ? "bg-rose-600 hover:bg-rose-700"
+                  : "bg-emerald-600 hover:bg-emerald-700"
+              )}
+            >
+              {executionMode === "test" ? (
+                <>
+                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                  <span>Test</span>
+                </>
+              )}
+            </Button>
+
+            {executionMode !== "edit" && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      aria-label="Restart physics run"
+                      onClick={() => resetPhysics()}
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                    />
+                  }
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipContent side="bottom" sideOffset={8}>
+                  Restart physics run
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </div>
 
           <div className="hidden items-center gap-2 pl-1 sm:flex">
             <Users />

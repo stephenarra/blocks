@@ -6,6 +6,10 @@ import {
   DEFAULT_LAYER_ID,
   ServerMessageSchema,
   gameModeRegistry,
+  getGameEngine,
+  PARTY_GAMES,
+  PARTY_HUB_MODE_ID,
+  TOWER_DEFENSE_MODE_ID,
   generateRoomCode,
   getArenaSpawnSlot,
   getGameMode,
@@ -48,6 +52,18 @@ describe("@blocks/core multiplayer primitives", () => {
     const slot2 = getArenaSpawnSlot(2, 4);
     expect(slot0.position[2]).toBeGreaterThan(0);
     expect(slot2.position[2]).toBeLessThan(0);
+  });
+
+  it("separates the party hub from playable party games", () => {
+    const hub = getGameMode(PARTY_HUB_MODE_ID);
+    expect(getGameEngine(hub)).toBe("hub");
+    expect(PARTY_GAMES.some((g) => g.id === PARTY_HUB_MODE_ID)).toBe(false);
+    expect(PARTY_GAMES.map((g) => g.id)).toContain(TOWER_DEFENSE_MODE_ID);
+    expect(getGameEngine(getGameMode(TOWER_DEFENSE_MODE_ID))).toBe("defense");
+    expect(getGameEngine(getGameMode(CONTRAPTION_ARENA_MODE_ID))).toBe("voxel");
+    for (const g of PARTY_GAMES) {
+      expect(g.maxPlayers).toBeGreaterThanOrEqual(g.minPlayers);
+    }
   });
 
   it("enforces role permissions and build budgets deterministically", () => {

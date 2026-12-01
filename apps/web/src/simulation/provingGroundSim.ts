@@ -55,6 +55,7 @@ export interface ProvingSimSnapshot {
   status: "running" | "won" | "failed";
   outcomeReason: string | null;
   contraption: ProvingBodyPose;
+  rival: ProvingBodyPose | null;
   boulder: ProvingBodyPose | null;
   wreckingBall: {
     pivot: Position;
@@ -95,6 +96,7 @@ export class ProvingGroundSimulation {
   private environment: TrialEnvironment;
   private durationSec: number;
   private contraptionBody: InstanceType<RapierModule["RigidBody"]>;
+  private rivalBody: InstanceType<RapierModule["RigidBody"]> | null = null;
   private boulderBody: InstanceType<RapierModule["RigidBody"]> | null = null;
   private wreckingBody: InstanceType<RapierModule["RigidBody"]> | null = null;
   private windmillEntries: Array<{
@@ -299,6 +301,47 @@ export class ProvingGroundSimulation {
   private buildArena(trialId: ProvingTrialId) {
     const f = this.environment.surfaceFriction;
     switch (trialId) {
+      case "battle_bots": {
+        // Raised 18x18 BattleBots Sumo Ring with 4 bouncy corner bollards
+        this.addStaticBox(0, -1, 0, 9.0, 1.0, 9.0, 0, f, 0.14);
+        const corners: Position[] = [
+          [-7.6, 0.7, -7.6],
+          [7.6, 0.7, -7.6],
+          [-7.6, 0.7, 7.6],
+          [7.6, 0.7, 7.6],
+        ];
+        for (const [cx, cy, cz] of corners) {
+          this.addStaticBox(cx, cy, cz, 0.75, 0.7, 0.75, 0, 0.2, 0.9);
+        }
+
+        // Spawn AI Rival BattleBot at [0, 0.8, -6.0] facing +Z (toward the player!)
+        const rDesc = this.RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(0, 0.85, -6.0)
+          .setLinearDamping(0.25)
+          .setAngularDamping(0.65)
+          .setCcdEnabled(true);
+        this.rivalBody = this.world.createRigidBody(rDesc);
+        // Compound chassis + front plow + wide wheelbase
+        this.world.createCollider(
+          this.RAPIER.ColliderDesc.cuboid(1.35, 0.65, 1.85)
+            .setTranslation(0, 0.8, 0)
+            .setMass(13.5)
+            .setFriction(Math.max(0.25, f * 0.75))
+            .setRestitution(0.45),
+          this.rivalBody
+        );
+        // Front ramming wedge bumper facing +Z
+        this.world.createCollider(
+          this.RAPIER.ColliderDesc.cuboid(1.45, 0.35, 0.55)
+            .setTranslation(0, 0.45, 2.0)
+            .setMass(3.2)
+            .setFriction(0.22)
+            .setRestitution(0.65),
+          this.rivalBody
+        );
+        break;
+      }
+
       case "sky_hoops": {
         // High cliff takeoff runway at y = 8 + distant landing mesa
         this.addStaticBox(0, 7.0, 10.5, 4.5, 1, 6.5, 0, f, 0.1);
@@ -310,27 +353,27 @@ export class ProvingGroundSimulation {
       case "harbor_crossing": {
         // Start dock at z = 12, sloped launch apron into water (y = 0), rock hazards, and sloped island ramp at z = -18
         this.addStaticBox(0, 0.2, 12.5, 5.0, 1.0, 4.5, 0, f, 0.12);
-        this.addStaticBox(0, -0.45, 6.6, 5.0, 0.6, 2.6, -0.26, f, 0.12);
+        this.addStaticBox(0, -0.45, 6.6, 5.0, 0.6, 2.6, -0.24, f, 0.12);
         // Seafloor so sinking builds hit bottom clearly
         this.addStaticBox(0, -4.5, -5, 24, 0.6, 26, 0, 0.7, 0.1);
         // Two rocky harbor pillars to steer around
         this.addStaticBox(-3.5, 0.5, -2.5, 1.5, 2.5, 1.5, 0, 0.5, 0.3);
         this.addStaticBox(4.2, 0.5, -9.0, 1.6, 2.5, 1.6, 0, 0.5, 0.3);
-        // Sloped beach ramp leading up onto the green target island
-        this.addStaticBox(0, -0.35, -15.0, 6.5, 0.6, 3.4, 0.25, f, 0.12);
-        this.addStaticBox(0, 0.45, -22.0, 7.0, 1.0, 5.0, 0, f, 0.12);
+        // Gentler sloped beach ramp leading up onto the green target island
+        this.addStaticBox(0, -0.35, -15.0, 7.5, 0.6, 3.8, 0.18, f * 0.65, 0.12);
+        this.addStaticBox(0, 0.45, -22.0, 8.0, 1.0, 5.0, 0, f, 0.12);
         break;
       }
 
       case "windmill_gauntlet": {
-        // Elevated track with two giant kinematic spinning windmill sweepers
-        this.addStaticBox(0, -1, 13.5, 5.5, 1, 4.5, 0, f, 0.1);
-        this.addStaticBox(0, -1, 0.0, 5.2, 1, 9.5, 0, f, 0.1);
-        this.addStaticBox(0, -1, -15.5, 6.0, 1, 6.5, 0, f, 0.1);
-        // Two spinning windmill blade bars sweeping across the track
+        // Elevated track with two staggered kinematic spinning windmill sweepers & navigable lanes
+        this.addStaticBox(0, -1, 13.5, 6.2, 1, 4.5, 0, f, 0.1);
+        this.addStaticBox(0, -1, 0.0, 6.2, 1, 9.5, 0, f, 0.1);
+        this.addStaticBox(0, -1, -15.5, 6.5, 1, 6.5, 0, f, 0.1);
+        // Two staggered spinning windmill blade bars sweeping across the track
         const defs: Array<{ pos: Position; speed: number; phase: number; length: number }> = [
-          { pos: [0, 1.4, 3.5], speed: 1.65, phase: 0, length: 9.2 },
-          { pos: [0, 1.4, -5.5], speed: -1.95, phase: 1.1, length: 9.2 },
+          { pos: [-2.2, 1.4, 4.5], speed: 1.15, phase: 0, length: 5.8 },
+          { pos: [2.2, 1.4, -5.5], speed: -1.3, phase: 1.1, length: 5.8 },
         ];
         for (const d of defs) {
           const wb = this.world.createRigidBody(
@@ -342,8 +385,8 @@ export class ProvingGroundSimulation {
           );
           this.world.createCollider(
             this.RAPIER.ColliderDesc.cuboid(d.length * 0.5, 0.55, 0.45)
-              .setFriction(0.35)
-              .setRestitution(0.55),
+              .setFriction(0.25)
+              .setRestitution(0.32),
             wb
           );
           this.windmillEntries.push({
@@ -375,16 +418,19 @@ export class ProvingGroundSimulation {
 
       case "wrecking_ball": {
         this.addStaticBox(0, -1, 0, 3.75, 1, 3.75, 0, f, 0.12);
-        const wbDesc = this.RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(
-          -6.2,
-          2.2,
-          0
-        );
+        // Dynamic steel pendulum ball (finite mass so heavy armored builds can physically resist it!)
+        const wbDesc = this.RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(-6.2, 2.2, 0)
+          .setGravityScale(0)
+          .setLinearDamping(0.35)
+          .setAngularDamping(0.5)
+          .setCcdEnabled(true);
         this.wreckingBody = this.world.createRigidBody(wbDesc);
         this.world.createCollider(
           this.RAPIER.ColliderDesc.ball(1.45)
-            .setFriction(0.4)
-            .setRestitution(0.55),
+            .setMass(16.0)
+            .setFriction(0.35)
+            .setRestitution(0.45),
           this.wreckingBody
         );
         break;
@@ -458,15 +504,26 @@ export class ProvingGroundSimulation {
 
     this.elapsed += dt;
 
-    // 1. Update wrecking ball pendulum & spinning windmill sweepers
+    // 1. Update wrecking ball pendulum (spring-driven dynamic mass) & spinning windmill sweepers
     if (this.wreckingBody) {
       const pivotY = 9.5;
       const ropeLen = 8.0;
       const phase = this.elapsed * 2.25 - Math.PI / 2;
       const angle = Math.sin(phase) * 0.92;
-      const wx = Math.sin(angle) * ropeLen;
-      const wy = pivotY - Math.cos(angle) * ropeLen;
-      this.wreckingBody.setNextKinematicTranslation({ x: wx, y: wy, z: 0 });
+      const targetX = Math.sin(angle) * ropeLen;
+      const targetY = pivotY - Math.cos(angle) * ropeLen;
+      const wPos = this.wreckingBody.translation();
+      const wVel = this.wreckingBody.linvel();
+      const kp = 58;
+      const kd = 12;
+      this.wreckingBody.applyImpulse(
+        {
+          x: ((targetX - wPos.x) * kp - wVel.x * kd) * dt,
+          y: ((targetY - wPos.y) * kp - wVel.y * kd) * dt,
+          z: ((0 - wPos.z) * kp - wVel.z * kd) * dt,
+        },
+        true
+      );
     }
 
     for (const wm of this.windmillEntries) {
@@ -478,6 +535,49 @@ export class ProvingGroundSimulation {
         z: tempQuat.z,
         w: tempQuat.w,
       });
+    }
+
+    // 1b. Update AI Rival BattleBot hunting & ramming behavior
+    if (this.rivalBody) {
+      const rPos = this.rivalBody.translation();
+      const rVel = this.rivalBody.linvel();
+      const pPos = this.contraptionBody.translation();
+      if (rPos.y > -0.8) {
+        // Steer toward player unless dangerously close to the ring edge, in which case pull back toward center
+        const nearEdge = Math.abs(rPos.x) > 7.4 || Math.abs(rPos.z) > 7.4;
+        const targetX = nearEdge ? 0 : pPos.x;
+        const targetZ = nearEdge ? 0 : pPos.z;
+        const dx = targetX - rPos.x;
+        const dz = targetZ - rPos.z;
+        const dist = Math.hypot(dx, dz) || 1;
+        const dirX = dx / dist;
+        const dirZ = dz / dist;
+
+        // Smoothly orient rival's +Z nose toward target
+        const desiredYaw = Math.atan2(dirX, dirZ);
+        const rRot = this.rivalBody.rotation();
+        tempQuat.set(rRot.x, rRot.y, rRot.z, rRot.w);
+        const currentForward = tempVec.set(0, 0, 1).applyQuaternion(tempQuat);
+        const currentYaw = Math.atan2(currentForward.x, currentForward.z);
+        let yawErr = desiredYaw - currentYaw;
+        while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+        while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+        this.rivalBody.applyTorqueImpulse(
+          { x: 0, y: Math.max(-18, Math.min(18, yawErr * 22)) * dt, z: 0 },
+          true
+        );
+
+        // Charge toward player with burst ramming when within 8m
+        const targetSpeed = dist < 7.5 ? 10.5 : 8.2;
+        const curSpeedAlong = rVel.x * dirX + rVel.z * dirZ;
+        if (curSpeedAlong < targetSpeed) {
+          const push = Math.min(targetSpeed - curSpeedAlong, 4.5) * 4.2 * dt;
+          this.rivalBody.applyImpulse(
+            { x: dirX * push * 5.2, y: 0, z: dirZ * push * 5.2 },
+            true
+          );
+        }
+      }
     }
 
     const pos = this.contraptionBody.translation();
@@ -518,19 +618,21 @@ export class ProvingGroundSimulation {
       );
     }
 
-    // 2b. Aerodynamic Wing Lift + Pitch/Bank Control
+    // 2b. Aerodynamic Wing Lift + Self-Leveling Flight Stability + Pitch/Bank Control
     if (this.wingOffsets.length > 0 && airDensity > 0.05) {
       const forward = tempVec.set(0, 0, -1).applyQuaternion(tempQuat);
       const up = tempVec2.set(0, 1, 0).applyQuaternion(tempQuat);
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
       const forwardAirspeed = Math.max(
         0,
         (linvel.x - localWindX) * forward.x +
           (linvel.y - localWindY) * forward.y +
           (linvel.z - localWindZ) * forward.z
       );
-      const liftPerWing = Math.min(19, forwardAirspeed * 1.65 * airDensity);
-      const totalLift = liftPerWing * this.wingOffsets.length;
-      const glideDamp = -linvel.y * 0.65 * this.wingOffsets.length * airDensity;
+      const liftPerWing = Math.min(28, forwardAirspeed * 2.15 * airDensity);
+      const pitchLiftBonus = controls.pitch * 9.5 * this.wingOffsets.length * airDensity;
+      const totalLift = liftPerWing * this.wingOffsets.length + pitchLiftBonus;
+      const glideDamp = -linvel.y * 0.95 * this.wingOffsets.length * airDensity;
       this.contraptionBody.applyImpulse(
         {
           x: up.x * totalLift * dt,
@@ -539,43 +641,68 @@ export class ProvingGroundSimulation {
         },
         true
       );
-      if (controls.pitch !== 0) {
-        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
-        const pitchTorque = controls.pitch * 18 * this.totalMass * 0.25 * dt;
-        this.contraptionBody.applyTorqueImpulse(
-          {
-            x: right.x * pitchTorque,
-            y: right.y * pitchTorque,
-            z: right.z * pitchTorque,
-          },
-          true
-        );
-      }
+
+      // Aerodynamic self-leveling + weathervane yaw damping (prevents uncontrolled spirals)
+      // Bank wings INTO the turn (+steer -> lift tilts +X right)
+      const desiredUp = new THREE.Vector3(
+        controls.steer * 0.22,
+        1,
+        controls.pitch * 0.16
+      ).normalize();
+      const alignTorque = up.clone().cross(desiredUp);
+      const angVel = this.contraptionBody.angvel();
+      const stabK = 28 * this.totalMass * 0.25;
+      const dampK = 5.5 * this.totalMass * 0.25;
+      // Weathervane gently aligns nose toward desired flight heading (-Z ± gentle bank angle)
+      const desiredHeading = -controls.steer * 0.22;
+      const currentHeading = -Math.atan2(forward.x, -forward.z);
+      const headingErr = desiredHeading - currentHeading;
+      const weathervaneYaw = headingErr * 22;
+      const yawDamp = -angVel.y * 10.5;
+      this.contraptionBody.applyTorqueImpulse(
+        {
+          x: (alignTorque.x * stabK - angVel.x * dampK) * dt,
+          y: (weathervaneYaw + yawDamp) * dt,
+          z: (alignTorque.z * stabK - angVel.z * dampK) * dt,
+        },
+        true
+      );
+
+      // Gentle sideslip damping so aircraft track where they point
+      const sideSpeed = linvel.x * right.x + linvel.y * right.y + linvel.z * right.z;
+      const sideDamp = -sideSpeed * 0.65 * this.totalMass * dt;
+      this.contraptionBody.applyImpulse(
+        { x: right.x * sideDamp, y: 0, z: right.z * sideDamp },
+        true
+      );
     }
 
-    // 2c. Per-part Water Buoyancy & Harbor Current (Pontoons float strongly, wide outriggers self-right!)
+    // 2c. Per-part Water Buoyancy, Hydrodynamic Keel & Harbor Current
     if (typeof waterLevel === "number") {
       const cur = waterCurrent ?? [0, 0, 0];
+      const partDragScale = 1 / Math.max(1, this.simParts.length * 0.35);
+      let submergedCount = 0;
       for (const sp of this.simParts) {
         const worldPt = tempVec
           .set(sp.localOffset[0], sp.localOffset[1], sp.localOffset[2])
           .applyQuaternion(tempQuat)
           .add(new THREE.Vector3(pos.x, pos.y, pos.z));
         if (worldPt.y < waterLevel + 0.45) {
+          submergedCount++;
           const submersion = Math.min(1.6, Math.max(0, waterLevel + 0.45 - worldPt.y));
           const kind = sp.part.kind as LitePartKind;
           const buoyCoeff =
             kind === "pontoon"
-              ? 28.5
+              ? 30.0
               : kind === "bumper"
                 ? 11.5
                 : kind === "wedge"
                   ? 4.5
                   : 8.5;
           const buoyForceY = buoyCoeff * submersion;
-          const dragX = (cur[0] - linvel.x) * 2.2 * submersion;
-          const dragY = -linvel.y * 3.4 * submersion;
-          const dragZ = (cur[2] - linvel.z) * 2.2 * submersion;
+          const dragX = (cur[0] - linvel.x) * 1.45 * submersion * partDragScale;
+          const dragY = -linvel.y * 3.6 * submersion * partDragScale;
+          const dragZ = (cur[2] - linvel.z) * 1.15 * submersion * partDragScale;
           this.contraptionBody.applyImpulseAtPoint(
             {
               x: dragX * dt,
@@ -587,35 +714,101 @@ export class ProvingGroundSimulation {
           );
         }
       }
+      // Hydrodynamic keel tracking + gentle upright buoyancy stabilization in water
+      if (submergedCount > 0) {
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
+        const sideSpeed = linvel.x * right.x + linvel.z * right.z;
+        const keelDamp = -sideSpeed * 1.9 * this.totalMass * dt;
+        this.contraptionBody.applyImpulse(
+          { x: right.x * keelDamp, y: 0, z: right.z * keelDamp },
+          true
+        );
+        if (this.floatOffsets.length > 0) {
+          const up = tempVec2.set(0, 1, 0).applyQuaternion(tempQuat);
+          const righting = up.clone().cross(new THREE.Vector3(0, 1, 0));
+          const angVel = this.contraptionBody.angvel();
+          this.contraptionBody.applyTorqueImpulse(
+            {
+              x: (righting.x * 16 - angVel.x * 4) * dt,
+              y: -angVel.y * 6.5 * dt,
+              z: (righting.z * 16 - angVel.z * 4) * dt,
+            },
+            true
+          );
+        }
+        // Gentle rudder lateral authority in water when steering
+        if (controls.steer !== 0) {
+          this.contraptionBody.applyImpulse(
+            {
+              x: right.x * controls.steer * this.totalMass * 4.5 * dt,
+              y: 0,
+              z: right.z * controls.steer * this.totalMass * 4.5 * dt,
+            },
+            true
+          );
+        }
+      }
     }
 
-    // 2d. Active Pilot Steering / Attitude Torque (A/D steer or bank, W/S rocket tilt)
-    if (controls.steer !== 0) {
-      const yawTorque = -controls.steer * (14 + this.totalMass * 1.4) * dt;
-      this.contraptionBody.applyTorqueImpulse({ x: 0, y: yawTorque, z: 0 }, true);
-      if (this.trialId === "sky_hoops" || this.trialId === "orbital_pad") {
-        // Gentle lateral/bank assist so 3D flight feels crisp and controllable
-        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
+    // 2d. Active Pilot Steering / Attitude Torque + Orbital SAS Stabilization
+    if (this.trialId === "orbital_pad") {
+      // Active SAS keeps lunar lander upright so bottom thrusters push cleanly upward
+      const up = tempVec2.set(0, 1, 0).applyQuaternion(tempQuat);
+      const desiredUp = new THREE.Vector3(
+        controls.steer * 0.14,
+        1,
+        -controls.pitch * 0.14
+      ).normalize();
+      const align = up.clone().cross(desiredUp);
+      const angVel = this.contraptionBody.angvel();
+      this.contraptionBody.applyTorqueImpulse(
+        {
+          x: (align.x * 26 - angVel.x * 6) * dt,
+          y: -angVel.y * 4 * dt,
+          z: (align.z * 26 - angVel.z * 6) * dt,
+        },
+        true
+      );
+      if (controls.steer !== 0 || controls.pitch !== 0) {
         this.contraptionBody.applyImpulse(
           {
-            x: right.x * controls.steer * this.totalMass * 6.5 * dt,
+            x: controls.steer * this.totalMass * 9.5 * dt,
             y: 0,
-            z: right.z * controls.steer * this.totalMass * 6.5 * dt,
+            z: -controls.pitch * this.totalMass * 9.5 * dt,
+          },
+          true
+        );
+      } else {
+        // Gentle RCS horizontal hover damping so landing on the elevated pad feels crisp
+        this.contraptionBody.applyImpulse(
+          {
+            x: -linvel.x * this.totalMass * 1.1 * dt,
+            y: 0,
+            z: -linvel.z * this.totalMass * 1.1 * dt,
           },
           true
         );
       }
-    }
-    if (this.trialId === "orbital_pad" && controls.pitch !== 0) {
-      const forward = tempVec.set(0, 0, -1).applyQuaternion(tempQuat);
-      this.contraptionBody.applyImpulse(
-        {
-          x: forward.x * controls.pitch * this.totalMass * 7.5 * dt,
-          y: 0,
-          z: forward.z * controls.pitch * this.totalMass * 7.5 * dt,
-        },
-        true
-      );
+    } else if (controls.steer !== 0) {
+      if (this.trialId === "sky_hoops") {
+        // Crisp lateral bank assist in Sky Hoops (heading is smoothly guided by weathervane above)
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
+        this.contraptionBody.applyImpulse(
+          {
+            x: right.x * controls.steer * this.totalMass * 5.5 * dt,
+            y: 0,
+            z: right.z * controls.steer * this.totalMass * 5.5 * dt,
+          },
+          true
+        );
+      } else {
+        const yawStrength =
+          this.trialId === "windmill_gauntlet"
+            ? 10 + this.totalMass * 0.85
+            : 16 + this.totalMass * 1.5;
+        const yawTorque = -controls.steer * yawStrength * dt;
+        this.contraptionBody.applyTorqueImpulse({ x: 0, y: yawTorque, z: 0 }, true);
+      }
     }
 
     // 3. Real 3D Thruster Forces (applied at each thruster's actual local offset!)
@@ -669,10 +862,11 @@ export class ProvingGroundSimulation {
     }
     this.thrustersFiring = firedAny;
 
-    // 4. Real Wheel Ground Drive (scales with surface grip!)
+    // 4. Real Wheel Ground Drive (scales with surface grip; supports active WASD in BattleBots!)
     if (
       this.wheelOffsets.length > 0 &&
-      (this.trialId === "canyon_jump" ||
+      (this.trialId === "battle_bots" ||
+        this.trialId === "canyon_jump" ||
         this.trialId === "boulder_push" ||
         this.trialId === "sky_hoops" ||
         this.trialId === "harbor_crossing" ||
@@ -693,12 +887,24 @@ export class ProvingGroundSimulation {
         const speedForward =
           linvel.x * forward.x + linvel.y * forward.y + linvel.z * forward.z;
         const gripFactor = Math.max(0.2, Math.min(1.25, this.environment.surfaceFriction * 1.4));
-        const targetSpeed = (8.5 + Math.min(4, groundedWheels * 0.9)) * gripFactor;
-        if (speedForward < targetSpeed) {
+        const throttle =
+          this.trialId === "battle_bots"
+            ? controls.pitch !== 0
+              ? controls.pitch
+              : controls.boost
+                ? 1
+                : 0.75
+            : 1;
+        const targetSpeed =
+          (this.trialId === "battle_bots" ? 11.5 : 8.5 + Math.min(4, groundedWheels * 0.9)) *
+          gripFactor *
+          throttle;
+        const deltaSpeed = targetSpeed - speedForward;
+        if (Math.abs(deltaSpeed) > 0.25) {
           const driveImpulse =
-            Math.min(targetSpeed - speedForward, 3.5) *
+            Math.max(-3.5, Math.min(3.5, deltaSpeed)) *
             this.totalMass *
-            0.22 *
+            (this.trialId === "battle_bots" ? 0.32 : 0.22) *
             gripFactor *
             (groundedWheels / this.wheelOffsets.length);
           this.contraptionBody.applyImpulse(
@@ -710,6 +916,23 @@ export class ProvingGroundSimulation {
             true
           );
         }
+        // Lateral tire grip + yaw damping so wheeled contraptions carve cleanly
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(tempQuat);
+        const lateralSpeed = linvel.x * right.x + linvel.z * right.z;
+        const lateralDamp = -lateralSpeed * this.totalMass * 0.28 * gripFactor;
+        this.contraptionBody.applyImpulse(
+          {
+            x: right.x * lateralDamp,
+            y: 0,
+            z: right.z * lateralDamp,
+          },
+          true
+        );
+        const angVel = this.contraptionBody.angvel();
+        this.contraptionBody.applyTorqueImpulse(
+          { x: 0, y: -angVel.y * 8.5 * dt, z: 0 },
+          true
+        );
       }
     }
 
@@ -753,6 +976,29 @@ export class ProvingGroundSimulation {
     }
 
     switch (this.trialId) {
+      case "battle_bots": {
+        if (this.rivalBody) {
+          const rPos = this.rivalBody.translation();
+          if (rPos.y < -2.0) {
+            this.status = "won";
+            this.outcomeReason = `KNOCKOUT! You shoved the Rival Bot out of the ring in ${this.elapsed.toFixed(1)}s!`;
+            return;
+          }
+        }
+        if (corePos.y < -2.0) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Ring-Out! Add a wider front Armor plow, side Bumpers, and rear Thrusters for more ramming power.";
+          return;
+        }
+        if (this.elapsed >= this.durationSec) {
+          this.status = "failed";
+          this.outcomeReason =
+            "Time's up! Hold Space to Boost-Ram the Rival Bot over the red edge!";
+        }
+        break;
+      }
+
       case "sky_hoops": {
         const totalHoops = trialDef.hoops?.length ?? 3;
         if (this.clearedHoops.size >= totalHoops) {
@@ -966,6 +1212,16 @@ export class ProvingGroundSimulation {
     const v = this.contraptionBody.linvel();
     const corePos = this.getCoreWorldPosition();
 
+    let rival: ProvingBodyPose | null = null;
+    if (this.rivalBody) {
+      const rt = this.rivalBody.translation();
+      const rr = this.rivalBody.rotation();
+      rival = {
+        position: [rt.x, rt.y, rt.z],
+        quaternion: [rr.x, rr.y, rr.z, rr.w],
+      };
+    }
+
     let boulder: ProvingBodyPose | null = null;
     if (this.boulderBody) {
       const bt = this.boulderBody.translation();
@@ -1009,6 +1265,7 @@ export class ProvingGroundSimulation {
         position: [t.x, t.y, t.z],
         quaternion: [r.x, r.y, r.z, r.w],
       },
+      rival,
       boulder,
       wreckingBall,
       windmills,

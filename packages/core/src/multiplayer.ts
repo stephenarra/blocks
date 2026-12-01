@@ -247,8 +247,17 @@ export type ServerMessage = z.infer<typeof ServerMessageSchema>;
 // Pluggable Game Mode Registry
 // ---------------------------------------------------------------------------
 
+/**
+ * How a party game is rendered/simulated:
+ *  - `voxel`: shared voxel scene + roles driven by the GameRoom (default).
+ *  - `defense`: authoritative Tower Defense loop (DefenseRoom, same room code).
+ *  - `hub`: the party lobby / game picker (no game running).
+ */
+export type GameEngine = "voxel" | "defense" | "hub";
+
 export interface GameModeDefinition {
   readonly id: string;
+  readonly engine?: GameEngine;
   readonly name: string;
   readonly tagline: string;
   readonly description: string;
@@ -416,6 +425,9 @@ export const getArenaSpawnSlot = (
   };
 };
 
+/** Tower Defense runs on the DefenseRoom DO using the party's room code. */
+export const TOWER_DEFENSE_MODE_ID = "tower_defense";
+
 export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
   {
     id: CONTRAPTION_ARENA_MODE_ID,
@@ -475,15 +487,67 @@ export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
     fallY: -7,
     createInitialScene: createCoopBridgeScene,
   },
+  {
+    id: TOWER_DEFENSE_MODE_ID,
+    engine: "defense",
+    name: "Tower Defense",
+    tagline: "Hold the core together across 10 waves",
+    description:
+      "Place and upgrade turrets together to defend the crystal core. Everyone shares one base.",
+    cooperative: true,
+    minPlayers: 1,
+    maxPlayers: 8,
+    roles: ["player", "spectator"],
+    roundDurationSec: 0,
+    countdownSec: 0,
+    buildBudget: 0,
+    spawnPosition: [0, 2, 0],
+    goalPosition: [0, 2, 0],
+    goalRadius: 1,
+    fallY: -100,
+    createInitialScene: () => createDefaultSceneState(),
+  },
 ];
 
 export const DEFAULT_GAME_MODE_ID = "architect_vs_runner";
 
+/**
+ * The party lobby: where a group lands after joining and returns to between games.
+ * It is not a game, so it is intentionally excluded from `BUILTIN_GAME_MODES`.
+ */
+export const PARTY_HUB_MODE_ID = "party_hub";
+
+export const PARTY_HUB_MODE: GameModeDefinition = {
+  id: PARTY_HUB_MODE_ID,
+  engine: "hub",
+  name: "Party Lobby",
+  tagline: "Pick a game for the group",
+  description: "Everyone in the party stays together while you switch games.",
+  cooperative: true,
+  minPlayers: 1,
+  maxPlayers: 8,
+  roles: ["player", "spectator"],
+  roundDurationSec: 0,
+  countdownSec: 0,
+  buildBudget: 0,
+  spawnPosition: [0, 2, 0],
+  goalPosition: [0, 2, 0],
+  goalRadius: 1,
+  fallY: -100,
+  createInitialScene: () => createDefaultSceneState(),
+};
+
 export const gameModeRegistry = createRegistry<GameModeDefinition>(
-  BUILTIN_GAME_MODES,
+  [...BUILTIN_GAME_MODES, PARTY_HUB_MODE],
   (mode) => mode.id,
   DEFAULT_GAME_MODE_ID
 );
+
+/** Games a party can play (everything except the hub). */
+export const PARTY_GAMES: readonly GameModeDefinition[] = BUILTIN_GAME_MODES;
+
+export const getGameEngine = (mode: GameModeDefinition): GameEngine =>
+  mode.engine ?? "voxel";
 
 export const getGameMode = (id?: string): GameModeDefinition =>
   gameModeRegistry.get(id);

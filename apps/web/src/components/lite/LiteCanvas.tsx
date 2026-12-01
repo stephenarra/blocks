@@ -49,6 +49,7 @@ const PartMesh: React.FC<{
   position: Position;
   ghost?: boolean;
   thrusterFiring?: boolean;
+  mergedWing?: boolean;
   onClick?: (e: ThreeEvent<MouseEvent>) => void;
   onContextMenu?: (e: ThreeEvent<MouseEvent>) => void;
 }> = ({
@@ -56,6 +57,7 @@ const PartMesh: React.FC<{
   position,
   ghost = false,
   thrusterFiring = false,
+  mergedWing = false,
   onClick,
   onContextMenu,
 }) => {
@@ -67,11 +69,14 @@ const PartMesh: React.FC<{
 
   const isMetallic = part.material === "metallic";
   const isGlossy = part.material === "glossy";
+  const wingScale: [number, number, number] =
+    part.kind === "wing" && mergedWing ? [1.22, 1, 1.04] : [1, 1, 1];
 
   return (
     <group position={position} rotation={rotation}>
       <mesh
         geometry={geometry}
+        scale={wingScale}
         castShadow={!ghost}
         receiveShadow={!ghost}
         onClick={onClick}
@@ -165,6 +170,7 @@ const TrialArenaVisuals: React.FC<{
   trialId: ProvingTrialId;
   environment: TrialEnvironment;
   phase: "build" | "run";
+  rivalPose?: { position: Position; quaternion: [number, number, number, number] } | null;
   boulderPose?: { position: Position; quaternion: [number, number, number, number] } | null;
   wreckingBall?: { pivot: Position; position: Position; radius: number } | null;
   windmills?: readonly WindmillPose[];
@@ -173,6 +179,7 @@ const TrialArenaVisuals: React.FC<{
   trialId,
   environment,
   phase,
+  rivalPose,
   boulderPose,
   wreckingBall,
   windmills,
@@ -190,8 +197,8 @@ const TrialArenaVisuals: React.FC<{
       ? windmills
       : trialId === "windmill_gauntlet"
         ? [
-            { position: [0, 1.4, 3.5], angle: 0.35, length: 9.2 },
-            { position: [0, 1.4, -5.5], angle: 1.45, length: 9.2 },
+            { position: [-2.2, 1.4, 4.5], angle: 0.35, length: 5.8 },
+            { position: [2.2, 1.4, -5.5], angle: 1.45, length: 5.8 },
           ]
         : [];
 
@@ -264,6 +271,73 @@ const TrialArenaVisuals: React.FC<{
         </mesh>
       )}
 
+      {trialId === "battle_bots" && (
+        <>
+          {/* Raised 18x18 BattleBots Sumo Ring */}
+          <mesh position={[0, -1, 0]} receiveShadow>
+            <boxGeometry args={[18, 2, 18]} />
+            <meshStandardMaterial color="#1E293B" roughness={0.62} />
+          </mesh>
+          {/* Glowing crimson hazard border */}
+          <mesh position={[0, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[8.1, 8.9, 4]} />
+            <meshBasicMaterial color="#EF4444" transparent opacity={0.75} />
+          </mesh>
+          {/* Center sumo circle */}
+          <mesh position={[0, 0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[2.8, 3.05, 40]} />
+            <meshBasicMaterial color="#F59E0B" transparent opacity={0.65} />
+          </mesh>
+          {/* 4 bouncy corner bollards */}
+          {(
+            [
+              [-7.6, 0.7, -7.6],
+              [7.6, 0.7, -7.6],
+              [-7.6, 0.7, 7.6],
+              [7.6, 0.7, 7.6],
+            ] as Position[]
+          ).map((c, idx) => (
+            <mesh key={idx} position={c} castShadow receiveShadow>
+              <boxGeometry args={[1.5, 1.4, 1.5]} />
+              <meshStandardMaterial color="#EC4899" roughness={0.28} metalness={0.2} />
+            </mesh>
+          ))}
+          {/* AI Rival BattleBot */}
+          <group
+            position={rivalPose?.position ?? [0, 0.85, -6.0]}
+            quaternion={rivalPose?.quaternion ?? [0, 0, 0, 1]}
+          >
+            {/* Armored obsidian body */}
+            <mesh position={[0, 0.8, 0]} castShadow receiveShadow>
+              <boxGeometry args={[2.6, 1.25, 3.5]} />
+              <meshStandardMaterial color="#334155" roughness={0.35} metalness={0.6} />
+            </mesh>
+            {/* Glowing crimson visor */}
+            <mesh position={[0, 1.45, 0.45]} castShadow>
+              <boxGeometry args={[1.5, 0.45, 1.2]} />
+              <meshStandardMaterial
+                color="#EF4444"
+                emissive="#DC2626"
+                emissiveIntensity={0.7}
+                roughness={0.2}
+              />
+            </mesh>
+            {/* Front ramming wedge plow facing +Z */}
+            <mesh position={[0, 0.48, 2.05]} rotation={[0.35, 0, 0]} castShadow>
+              <boxGeometry args={[2.8, 0.65, 1.1]} />
+              <meshStandardMaterial color="#F59E0B" roughness={0.28} metalness={0.65} />
+            </mesh>
+            {/* Rear thruster flame during run */}
+            {phase === "run" && (
+              <mesh position={[0, 0.85, -2.2]} rotation={[-Math.PI / 2, 0, 0]}>
+                <coneGeometry args={[0.38, 1.3, 10]} />
+                <meshBasicMaterial color="#FB923C" transparent opacity={0.85} />
+              </mesh>
+            )}
+          </group>
+        </>
+      )}
+
       {trialId === "sky_hoops" && (
         <>
           {/* High cliff takeoff runway */}
@@ -321,15 +395,15 @@ const TrialArenaVisuals: React.FC<{
       {trialId === "windmill_gauntlet" && (
         <>
           <mesh position={[0, -1, 13.5]} receiveShadow>
-            <boxGeometry args={[11, 2, 9]} />
+            <boxGeometry args={[12.4, 2, 9]} />
             <meshStandardMaterial color={deckColor} roughness={deckRoughness} />
           </mesh>
           <mesh position={[0, -1, 0.0]} receiveShadow>
-            <boxGeometry args={[10.4, 2, 19]} />
+            <boxGeometry args={[12.4, 2, 19]} />
             <meshStandardMaterial color={deckColor} roughness={deckRoughness} />
           </mesh>
           <mesh position={[0, -1, -15.5]} receiveShadow>
-            <boxGeometry args={[12, 2, 13]} />
+            <boxGeometry args={[13, 2, 13]} />
             <meshStandardMaterial color="#10B981" roughness={0.65} />
           </mesh>
           {displayWindmills.map((wm, idx) => (
@@ -638,6 +712,22 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
 
   const activeSpec = LITE_PART_SPECS[activePartKind];
 
+  // Track which wing positions have an adjacent wing along X so they visually merge into one continuous airfoil
+  const wingCoords = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of Object.values(parts)) {
+      if (p.kind === "wing") {
+        set.add(`${p.position[0]},${p.position[1]},${p.position[2]}`);
+      }
+    }
+    return set;
+  }, [parts]);
+
+  const isMergedWing = (p: Part): boolean =>
+    p.kind === "wing" &&
+    (wingCoords.has(`${p.position[0] - 1},${p.position[1]},${p.position[2]}`) ||
+      wingCoords.has(`${p.position[0] + 1},${p.position[1]},${p.position[2]}`));
+
   // Center of mass in build-pad space
   const comLocal: Position = [
     diagnostics.centerOfMass[0],
@@ -684,6 +774,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
         trialId={trialId}
         environment={environment}
         phase={phase}
+        rivalPose={simSnap?.rival}
         boulderPose={simSnap?.boulder}
         wreckingBall={simSnap?.wreckingBall}
         windmills={simSnap?.windmills}
@@ -708,6 +799,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
                 key={id}
                 part={part}
                 position={localPos}
+                mergedWing={isMergedWing(part)}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (removeMode) {
@@ -835,6 +927,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
                 part.position[1] - minY + 0.5,
                 part.position[2],
               ]}
+              mergedWing={isMergedWing(part)}
               thrusterFiring={Boolean(simSnap?.thrustersFiring)}
             />
           ))}

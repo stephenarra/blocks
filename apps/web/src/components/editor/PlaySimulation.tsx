@@ -130,9 +130,16 @@ export default function PlaySimulation({
   const awareness = (
     hasStore ? store.provider.awareness : null
   ) as unknown as SimAwarenessLike | null;
-  const fallbackLocalState = useMemo(() => ({ physicsResetSeq: 0 }), []);
+  const fallbackLocalState = useMemo(
+    () => ({
+      physicsResetSeq: 0,
+      liveDropRequest: null as { seq: number; kind: "sphere" | "patrol_bot" } | null,
+    }),
+    []
+  );
   const localSnap = useSnapshot(hasStore ? store.localState : fallbackLocalState);
   const physicsResetSeq = (localSnap.physicsResetSeq ?? 0) + resetSeq;
+  const liveDropRequest = localSnap.liveDropRequest;
   const setIsPhysicsHost = hasStore ? store.actions.setIsPhysicsHost : null;
 
   const runtimeRef = useRef<SimulationRuntime | null>(null);
@@ -179,6 +186,18 @@ export default function PlaySimulation({
     runtime.spawnLiveBody("sphere", [jitterX, 9.5, jitterZ], "#F97316");
     playRotateSound();
   }, [dropBallSeq]);
+
+  // Spawn a live marble or patrol bot when requested by Sandbox / Studio actions
+  useEffect(() => {
+    if (!liveDropRequest || liveDropRequest.seq <= 0) return;
+    const runtime = runtimeRef.current;
+    if (!runtime) return;
+    const jitterX = (Math.random() - 0.5) * 3.0;
+    const jitterZ = (Math.random() - 0.5) * 3.0;
+    const spawnY = liveDropRequest.kind === "sphere" ? 7.5 : 2.5;
+    runtime.spawnLiveBody(liveDropRequest.kind, [jitterX, spawnY, jitterZ]);
+    playRotateSound();
+  }, [liveDropRequest]);
 
   // Track Physics Host election & incoming peer control activations via Yjs Awareness
   useEffect(() => {

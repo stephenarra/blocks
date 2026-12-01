@@ -90,11 +90,11 @@ export const LiteWorkspace: React.FC = () => {
   const createModelMutation = api.model.create.useMutation();
   const [openingStudio, setOpeningStudio] = useState(false);
 
-  const [trialId, setTrialId] = useState<ProvingTrialId>("sky_hoops");
+  const [trialId, setTrialId] = useState<ProvingTrialId>("battle_bots");
   const [phase, setPhase] = useState<"build" | "run">("build");
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
   const [cameraView, setCameraView] = useState<LiteCameraView>("pad");
-  const [activePartKind, setActivePartKind] = useState<LitePartKind>("wing");
+  const [activePartKind, setActivePartKind] = useState<LitePartKind>("wedge");
   const [removeMode, setRemoveMode] = useState(false);
   const [mirrorX, setMirrorX] = useState(true);
   const [runNonce, setRunNonce] = useState(0);

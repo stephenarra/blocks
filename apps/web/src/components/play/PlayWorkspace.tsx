@@ -1,25 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import {
-  ArrowLeft,
-  Check,
-  Copy,
-  ExternalLink,
   Hammer,
   PersonStanding,
   Play,
   RefreshCw,
   RotateCcw,
-  Users,
-  Wifi,
 } from "lucide-react";
 import {
   applyCommand,
-  BUILTIN_GAME_MODES,
   CONTRAPTION_ARENA_MODE_ID,
-  DEFAULT_GAME_MODE_ID,
+  getGameEngine,
   getGameMode,
+  PARTY_HUB_MODE_ID,
   type BoltEvent,
   type Command,
   type CursorPose,
@@ -31,6 +24,23 @@ import {
   type ServerMessage,
 } from "@blocks/core";
 import { GameClient, type ConnectionStatus } from "@/lib/gameClient";
+import {
+  createLocalPartySession,
+  LOCAL_PARTY_PLAYER_ID,
+  localApplyWorldCommand,
+  localResetRound,
+  localSetMode,
+  localSetRole,
+  localStartRound,
+  localSubmitAssembly,
+  localSwapRoles,
+  localTickTimers,
+  localTriggerEvent,
+  type LocalPartySession,
+} from "@/lib/localPartyRoom";
+import PartyBar, { type PartyBarProps } from "@/components/party/PartyBar";
+import { LAST_PARTY_KEY } from "@/components/party/partyGames";
+import PartyLobby from "@/components/party/PartyLobby";
 import type { RunnerInputState } from "./PlayArenaCanvas";
 import type {
   ArenaControlInput,
@@ -42,6 +52,10 @@ const PlayArenaCanvas = dynamic(() => import("./PlayArenaCanvas"), {
 });
 const ContraptionArenaCanvas = dynamic(
   () => import("./ContraptionArenaCanvas"),
+  { ssr: false }
+);
+const DefenseArena = dynamic(
+  () => import("@/components/defense/DefenseArena"),
   { ssr: false }
 );
 const ContraptionWorkshop = dynamic(() => import("./ContraptionWorkshop"), {
@@ -66,14 +80,17 @@ export default function PlayWorkspace({
   initialMode?: string;
 }) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
+  const [isLocalMode, setIsLocalMode] = useState(false);
   const [rttMs, setRttMs] = useState<number | null>(null);
   const [selfId, setSelfId] = useState<string | null>(null);
   const [room, setRoom] = useState<RoomState | null>(null);
   const [scene, setScene] = useState<SceneState>(() =>
-    getGameMode(initialMode ?? DEFAULT_GAME_MODE_ID).createInitialScene()
+    getGameMode(initialMode ?? PARTY_HUB_MODE_ID).createInitialScene()
   );
+  const localSessionRef = useRef<LocalPartySession | null>(null);
+  const isLocalModeRef = useRef(false);
+  const connectedRef = useRef(false);
   const [activeColor, setActiveColor] = useState<string>(ARCHITECT_COLORS[0]!);
-  const [copied, setCopied] = useState(false);
   const [errorToast, setErrorToast] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [arenaHud, setArenaHud] = useState<ArenaHudState>({
@@ -103,16 +120,56 @@ export default function PlayWorkspace({
   });
   const appliedInitialModeRef = useRef(false);
 
-  // 250ms UI clock for smooth countdown/round timer display
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 250);
-    return () => clearInterval(id);
+  const syncLocalSession = useCallback((next: LocalPartySession) => {
+    localSessionRef.current = next;
+    isLocalModeRef.current = true;
+    setIsLocalMode(true);
+    setSelfId(LOCAL_PARTY_PLAYER_ID);
+    setRoom(next.room);
+    setScene(next.scene);
   }, []);
 
+  const ensureLocalSession = useCallback((): LocalPartySession => {
+    if (!localSessionRef.current) {
+      localSessionRef.current = createLocalPartySession(code, initialMode);
+    }
+    return localSessionRef.current;
+  }, [code, initialMode]);
+
+  // 250ms UI clock for smooth countdown/round timer display + local fallback phase timers
   useEffect(() => {
+    const id = setInterval(() => {
+      const now = Date.now();
+      setNowMs(now);
+      if (isLocalModeRef.current && localSessionRef.current) {
+        const next = localTickTimers(localSessionRef.current, now);
+        if (next !== localSessionRef.current) {
+          syncLocalSession(next);
+        }
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [syncLocalSession]);
+
+  useEffect(() => {
+    connectedRef.current = false;
+    isLocalModeRef.current = false;
+    localSessionRef.current = null;
+    setIsLocalMode(false);
+
+    const fallbackTimer = setTimeout(() => {
+      if (!connectedRef.current && !isLocalModeRef.current) {
+        syncLocalSession(createLocalPartySession(code, initialMode));
+      }
+    }, 1500);
+
     const handleMessage = (msg: ServerMessage) => {
       switch (msg.type) {
         case "welcome": {
+          clearTimeout(fallbackTimer);
+          connectedRef.current = true;
+          isLocalModeRef.current = false;
+          setIsLocalMode(false);
           setSelfId(msg.playerId);
           setRoom(msg.room);
           setScene(msg.scene);
@@ -186,19 +243,35 @@ export default function PlayWorkspace({
 
     const client = new GameClient(code, {
       onMessage: handleMessage,
-      onStatusChange: setStatus,
+      onStatusChange: (nextStatus) => {
+        setStatus(nextStatus);
+        if (nextStatus === "reconnecting" && !connectedRef.current && !isLocalModeRef.current) {
+          clearTimeout(fallbackTimer);
+          syncLocalSession(createLocalPartySession(code, initialMode));
+        }
+      },
       onRttChange: setRttMs,
     });
     clientRef.current = client;
 
     return () => {
+      clearTimeout(fallbackTimer);
       client.destroy();
       clientRef.current = null;
     };
+  }, [code, initialMode, syncLocalSession]);
+
+  // Remember the party so /games can offer a one-tap rejoin
+  useEffect(() => {
+    try {
+      localStorage.setItem(LAST_PARTY_KEY, code);
+    } catch {
+      // storage unavailable — rejoin shortcut is a nicety only
+    }
   }, [code]);
 
   const mode = useMemo(
-    () => getGameMode(room?.modeId ?? initialMode ?? DEFAULT_GAME_MODE_ID),
+    () => getGameMode(room?.modeId ?? initialMode ?? PARTY_HUB_MODE_ID),
     [room?.modeId, initialMode]
   );
   const isContraptionMode = mode.id === CONTRAPTION_ARENA_MODE_ID;
@@ -249,51 +322,159 @@ export default function PlayWorkspace({
       ? Math.max(0, Math.ceil((room.phaseEndsAt - nowMs) / 1000))
       : null;
 
-  const handleCopyLink = () => {
-    if (typeof window === "undefined") return;
-    void navigator.clipboard?.writeText(window.location.href);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
-  };
+  const handleSetRole = useCallback(
+    (nextRole: PlayerRole) => {
+      if (connectedRef.current && !isLocalModeRef.current) {
+        clientRef.current?.sendSetRole(nextRole);
+        return;
+      }
+      syncLocalSession(localSetRole(ensureLocalSession(), nextRole));
+    },
+    [ensureLocalSession, syncLocalSession]
+  );
 
-  const handleWorldCommand = useCallback((cmd: Command) => {
-    clientRef.current?.sendWorldCommand(cmd);
-  }, []);
+  const handleSwapRoles = useCallback(() => {
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendSwapRoles();
+      return;
+    }
+    syncLocalSession(localSwapRoles(ensureLocalSession()));
+  }, [ensureLocalSession, syncLocalSession]);
+
+  const handleSetMode = useCallback(
+    (modeId: string) => {
+      if (connectedRef.current && !isLocalModeRef.current) {
+        clientRef.current?.sendSetMode(modeId);
+        return;
+      }
+      syncLocalSession(localSetMode(ensureLocalSession(), modeId));
+    },
+    [ensureLocalSession, syncLocalSession]
+  );
+
+  const handleStartRound = useCallback(() => {
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendStartRound();
+      return;
+    }
+    syncLocalSession(localStartRound(ensureLocalSession()));
+  }, [ensureLocalSession, syncLocalSession]);
+
+  const handleResetRound = useCallback(() => {
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendResetRound();
+      return;
+    }
+    syncLocalSession(localResetRound(ensureLocalSession()));
+  }, [ensureLocalSession, syncLocalSession]);
+
+  const handleWorldCommand = useCallback(
+    (cmd: Command) => {
+      if (connectedRef.current && !isLocalModeRef.current) {
+        clientRef.current?.sendWorldCommand(cmd);
+        return;
+      }
+      const { session: next, error } = localApplyWorldCommand(
+        ensureLocalSession(),
+        cmd
+      );
+      if (error) {
+        setErrorToast(error);
+        setTimeout(() => setErrorToast(null), 2600);
+        return;
+      }
+      syncLocalSession(next);
+    },
+    [ensureLocalSession, syncLocalSession]
+  );
 
   const handleEntityPose = useCallback((pose: EntityPose) => {
-    clientRef.current?.sendEntityPose(pose);
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendEntityPose(pose);
+    }
   }, []);
 
   const handleCursorPose = useCallback((cursor: CursorPose) => {
-    clientRef.current?.sendCursorPose(cursor);
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendCursorPose(cursor);
+    }
   }, []);
 
   const handleFireBolt = useCallback((bolt: BoltEvent) => {
-    clientRef.current?.sendFireBolt(bolt);
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendFireBolt(bolt);
+    }
   }, []);
 
   const handleSubmitAssembly = useCallback(
     (name: string, parts: Record<string, Part>) => {
-      clientRef.current?.sendSubmitAssembly(name, parts);
+      if (connectedRef.current && !isLocalModeRef.current) {
+        clientRef.current?.sendSubmitAssembly(name, parts);
+        return;
+      }
+      syncLocalSession(localSubmitAssembly(ensureLocalSession(), name, parts));
     },
-    []
+    [ensureLocalSession, syncLocalSession]
   );
 
   const handleEliminated = useCallback(() => {
-    clientRef.current?.sendTriggerEvent("eliminated");
-  }, []);
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendTriggerEvent("eliminated");
+      return;
+    }
+    syncLocalSession(localTriggerEvent(ensureLocalSession(), "eliminated"));
+  }, [ensureLocalSession, syncLocalSession]);
 
   const handleGoalReached = useCallback(() => {
-    clientRef.current?.sendTriggerEvent("goal_reached");
-  }, []);
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendTriggerEvent("goal_reached");
+      return;
+    }
+    syncLocalSession(localTriggerEvent(ensureLocalSession(), "goal_reached"));
+  }, [ensureLocalSession, syncLocalSession]);
 
   const handlePlayerFell = useCallback(() => {
-    clientRef.current?.sendTriggerEvent("player_fell");
-  }, []);
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendTriggerEvent("player_fell");
+      return;
+    }
+    syncLocalSession(localTriggerEvent(ensureLocalSession(), "player_fell"));
+  }, [ensureLocalSession, syncLocalSession]);
 
   const setTouchInput = (key: keyof RunnerInputState, pressed: boolean) => {
     runnerInputRef.current[key] = pressed;
   };
+
+  const barProps: PartyBarProps = {
+    code: room?.code ?? code,
+    members: playerList.filter((p) => p.connected),
+    selfId,
+    activeModeId: mode.id,
+    connection: isLocalMode
+      ? "solo"
+      : status === "connected"
+        ? "live"
+        : "connecting",
+    rttMs,
+    onSwitchGame: handleSetMode,
+  };
+  const engine = getGameEngine(mode);
+
+  if (engine === "hub") {
+    return (
+      <PartyLobby
+        bar={barProps}
+        members={barProps.members}
+        onPickGame={handleSetMode}
+      />
+    );
+  }
+
+  if (engine === "defense") {
+    return (
+      <DefenseArena code={code} leading={<PartyBar {...barProps} />} />
+    );
+  }
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
@@ -345,68 +526,53 @@ export default function PlayWorkspace({
         />
       )}
 
-      {/* Top HUD Bar */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4">
-        {/* Left: Back + Room Code + Share */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <Link
-            href="/play"
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-slate-900/80 text-slate-200 backdrop-blur-md transition hover:bg-slate-800"
-            title="Back to Party Lobby"
-          >
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-
-          <div className="flex items-center gap-2 rounded-xl border border-white/15 bg-slate-900/85 px-3 py-1.5 backdrop-blur-md">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Room
-            </span>
-            <span className="font-mono text-sm font-black tracking-widest text-sky-400">
-              {room?.code ?? code}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="ml-1 rounded-md p-1 text-slate-300 transition hover:bg-white/10 hover:text-white"
-              title="Copy Invite Link"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-            </button>
-            <a
-              href={`/play/${room?.code ?? code}`}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-md p-1 text-slate-300 transition hover:bg-white/10 hover:text-white"
-              title="Open 2nd Tab to test multiplayer solo"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+      {/* Top HUD: party bar (group + game switcher), phase/timer, role switcher */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-3 sm:p-4">
+        <div className="pointer-events-none flex flex-col items-start gap-2">
+          <div className="pointer-events-auto">
+            <PartyBar {...barProps} />
           </div>
 
-          {/* Mode Toggle */}
-          <div className="hidden items-center rounded-xl border border-white/15 bg-slate-900/85 p-0.5 backdrop-blur-md md:flex">
-            {BUILTIN_GAME_MODES.map((m) => (
+          {/* Role Switcher Pill (only for asymmetric Architect/Runner modes) */}
+          {!isContraptionMode && (
+            <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/15 bg-slate-900/85 p-1 backdrop-blur-md">
               <button
-                key={m.id}
                 type="button"
-                onClick={() => clientRef.current?.sendSetMode(m.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-                  mode.id === m.id
+                onClick={() => handleSetRole("architect")}
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  role === "architect"
                     ? "bg-sky-500 text-slate-950"
-                    : "text-slate-300 hover:text-white"
+                    : "text-slate-300 hover:bg-white/10"
                 }`}
               >
-                {m.name}
+                <Hammer className="h-3.5 w-3.5" />
+                Architect
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => handleSetRole("runner")}
+                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                  role === "runner"
+                    ? "bg-emerald-500 text-slate-950"
+                    : "text-slate-300 hover:bg-white/10"
+                }`}
+              >
+                <PersonStanding className="h-3.5 w-3.5" />
+                Runner
+              </button>
+              <button
+                type="button"
+                onClick={handleSwapRoles}
+                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
+                title="Swap everyone's roles"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Center: Phase / Timer */}
+        {/* Phase / Timer */}
         <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-slate-900/85 px-3.5 py-1.5 backdrop-blur-md">
           {phase === "lobby" && (
             <>
@@ -415,7 +581,7 @@ export default function PlayWorkspace({
               </span>
               <button
                 type="button"
-                onClick={() => clientRef.current?.sendStartRound()}
+                onClick={handleStartRound}
                 className="ml-1 inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
@@ -441,7 +607,7 @@ export default function PlayWorkspace({
               </span>
               <button
                 type="button"
-                onClick={() => clientRef.current?.sendResetRound()}
+                onClick={handleResetRound}
                 className="ml-1 rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white"
                 title="Reset to Lobby"
               >
@@ -455,75 +621,7 @@ export default function PlayWorkspace({
             </span>
           )}
         </div>
-
-        {/* Right: Players + Live RTT Telemetry */}
-        <div className="pointer-events-auto flex items-center gap-2">
-          <div className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900/85 px-2.5 py-1.5 text-xs backdrop-blur-md">
-            <Users className="h-3.5 w-3.5 text-slate-400" />
-            <span className="font-bold">{playerList.length}</span>
-          </div>
-
-          <div
-            className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900/85 px-2.5 py-1.5 font-mono text-xs backdrop-blur-md"
-            title="Live WebSocket round-trip latency to Cloudflare Edge"
-          >
-            <Wifi
-              className={`h-3.5 w-3.5 ${
-                status === "connected"
-                  ? "text-emerald-400"
-                  : status === "reconnecting"
-                    ? "text-amber-400"
-                    : "text-rose-400"
-              }`}
-            />
-            <span>
-              {status === "connected"
-                ? rttMs !== null
-                  ? `${rttMs}ms`
-                  : "Live"
-                : status}
-            </span>
-          </div>
-        </div>
       </div>
-
-      {/* Role Switcher Pill (Top-Left below header, only for asymmetric Architect/Runner modes) */}
-      {!isContraptionMode && (
-        <div className="pointer-events-auto fixed left-3 top-16 z-20 flex items-center gap-1 rounded-xl border border-white/15 bg-slate-900/85 p-1 backdrop-blur-md sm:left-4">
-          <button
-            type="button"
-            onClick={() => clientRef.current?.sendSetRole("architect")}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-              role === "architect"
-                ? "bg-sky-500 text-slate-950"
-                : "text-slate-300 hover:bg-white/10"
-            }`}
-          >
-            <Hammer className="h-3.5 w-3.5" />
-            Architect
-          </button>
-          <button
-            type="button"
-            onClick={() => clientRef.current?.sendSetRole("runner")}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-              role === "runner"
-                ? "bg-emerald-500 text-slate-950"
-                : "text-slate-300 hover:bg-white/10"
-            }`}
-          >
-            <PersonStanding className="h-3.5 w-3.5" />
-            Runner
-          </button>
-          <button
-            type="button"
-            onClick={() => clientRef.current?.sendSwapRoles()}
-            className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
-            title="Swap everyone's roles"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
 
       {/* Contraption Arena Live Battle HUD */}
       {isContraptionMode && phase === "playing" && (
@@ -698,7 +796,7 @@ export default function PlayWorkspace({
             <div className="mt-5 flex items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => clientRef.current?.sendSwapRoles()}
+                onClick={handleSwapRoles}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -706,7 +804,7 @@ export default function PlayWorkspace({
               </button>
               <button
                 type="button"
-                onClick={() => clientRef.current?.sendStartRound()}
+                onClick={handleStartRound}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-black text-slate-950 hover:bg-emerald-400"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />

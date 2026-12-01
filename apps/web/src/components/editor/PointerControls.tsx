@@ -76,6 +76,8 @@ interface PullDragInfo {
 type DragInfo = BoxDragInfo | StrokeDragInfo | PullDragInfo;
 
 const tempNormal = new THREE.Vector3();
+const tempWorldPos = new THREE.Vector3();
+const tempWorldQuat = new THREE.Quaternion();
 const tempEuler = new THREE.Euler();
 const tempIntersect = new THREE.Vector3();
 const tempRaycaster = new THREE.Raycaster();
@@ -83,13 +85,17 @@ const tempNdc = new THREE.Vector2();
 
 const getDominantDirection = (
   normal: THREE.Vector3,
-  rotation?: readonly [number, number, number]
+  rotation?: readonly [number, number, number],
+  worldQuat?: THREE.Quaternion
 ): Position => {
   tempNormal.copy(normal);
   if (rotation) {
     const [rx, ry, rz] = quarterTurnToRadians(rotation);
     tempEuler.set(rx, ry, rz, "XYZ");
     tempNormal.applyEuler(tempEuler);
+  }
+  if (worldQuat) {
+    tempNormal.applyQuaternion(worldQuat);
   }
   const ax = Math.abs(tempNormal.x);
   const ay = Math.abs(tempNormal.y);
@@ -139,7 +145,7 @@ const resolveHit = (
 
     const cubeId =
       instancedCube?.id ?? (evt.object.userData?.id as string | undefined);
-    const cubePosition: Position = instancedCube
+    const localCubePos: Position = instancedCube
       ? [
           instancedCube.position[0],
           instancedCube.position[1],
@@ -147,14 +153,43 @@ const resolveHit = (
         ]
       : [evt.object.position.x, evt.object.position.y, evt.object.position.z];
 
+    // Transform local part coords into world space (critical in Live Sandbox where
+    // parts render inside moving/positioned `sim_body:*` groups!)
+    evt.object.updateWorldMatrix(true, false);
+    const hasParentTransform =
+      evt.object.matrixWorld.elements[12] !== 0 ||
+      evt.object.matrixWorld.elements[13] !== 0 ||
+      evt.object.matrixWorld.elements[14] !== 0 ||
+      evt.object.matrixWorld.elements[0] !== 1 ||
+      evt.object.matrixWorld.elements[5] !== 1 ||
+      evt.object.matrixWorld.elements[10] !== 1;
+
+    let cubePosition: Position = localCubePos;
+    if (hasParentTransform) {
+      tempWorldPos
+        .set(localCubePos[0], localCubePos[1], localCubePos[2])
+        .applyMatrix4(evt.object.matrixWorld);
+      cubePosition = snapPosition(
+        [tempWorldPos.x, tempWorldPos.y, tempWorldPos.z],
+        bounds,
+        detailScale
+      );
+      evt.object.getWorldQuaternion(tempWorldQuat);
+    }
+
     const isPlainUnrotatedCube =
+      !hasParentTransform &&
       (!instancedCube?.kind || instancedCube.kind === DEFAULT_PART_KIND) &&
       !instancedCube?.rotation;
 
     const faceDirection = isPlainUnrotatedCube
       ? getFaceDirection(evt.faceIndex)
       : evt.face?.normal
-        ? getDominantDirection(evt.face.normal, instancedCube?.rotation)
+        ? getDominantDirection(
+            evt.face.normal,
+            instancedCube?.rotation,
+            hasParentTransform ? tempWorldQuat : undefined
+          )
         : getFaceDirection(evt.faceIndex);
 
     let targetPos: Position | null;

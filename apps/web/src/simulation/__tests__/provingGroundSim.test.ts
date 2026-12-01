@@ -155,4 +155,19 @@ describe("ProvingGroundSimulation (Rapier 3D)", () => {
     expect(afterSnap.windmills[0]!.angle).not.toBe(beforeAngle);
     wmSim.dispose();
   });
+
+  it("spawns an active hunting AI Rival Bot in BattleBots Arena", async () => {
+    const botParts = createTrialStarterParts("battle_bots");
+    const sim = await ProvingGroundSimulation.create("battle_bots", botParts);
+    const startRivalZ = sim.getSnapshot().rival?.position[2] ?? -6;
+
+    // Step 0.5s before head-on collision: Rival Bot actively charges forward toward the player (+Z)
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 30; i++) {
+      snap = sim.step(1 / 60, { boost: false, steer: 0, pitch: 0 });
+    }
+    expect(snap.rival).not.toBeNull();
+    expect(snap.rival!.position[2]).toBeGreaterThan(startRivalZ + 0.5);
+    sim.dispose();
+  });
 });

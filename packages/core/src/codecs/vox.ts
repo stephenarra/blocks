@@ -15,6 +15,10 @@ export interface VoxImportOptions {
   center?: boolean;
   /** Layer ID to import parts into (default: DEFAULT_LAYER_ID) */
   layer?: string;
+  /** Strip completely buried interior voxels on large models (> 2,000 voxels) to save 4-5× parts (default: true) */
+  hollow?: boolean;
+  /** Automatically downsample massive .vox files (e.g. 50k+ voxels) to stay responsive (default: 12000; pass null for unlimited) */
+  maxParts?: number | null;
 }
 
 interface VoxModel {
@@ -149,7 +153,12 @@ export const importVoxToScene = (
   bytes: Uint8Array,
   options: VoxImportOptions = {}
 ): SceneState => {
-  const { center = true, layer = DEFAULT_LAYER_ID } = options;
+  const {
+    center = true,
+    layer = DEFAULT_LAYER_ID,
+    hollow = true,
+    maxParts = 12000,
+  } = options;
 
   if (bytes.byteLength < 20 || readAscii(bytes, 0, 4) !== "VOX ") {
     throw new Error("Invalid .vox file: missing VOX header");
@@ -274,19 +283,47 @@ export const importVoxToScene = (
     return createDefaultSceneState();
   }
 
-  const offsetX = center ? Math.floor((minX + maxX) / 2) : 0;
-  const offsetY = center ? minY : 0;
-  const offsetZ = center ? Math.floor((minZ + maxZ) / 2) : 0;
+  // Optional hollowing for large solid .vox models: drop invisible interior voxels surrounded on all 6 sides
+  let filteredPoints = rawPoints;
+  if (hollow && rawPoints.length > 2000) {
+    const occupied = new Set<string>();
+    for (const pt of rawPoints) {
+      occupied.add(`${pt.x},${pt.y},${pt.z}`);
+    }
+    filteredPoints = rawPoints.filter(
+      (pt) =>
+        !(
+          occupied.has(`${pt.x + 1},${pt.y},${pt.z}`) &&
+          occupied.has(`${pt.x - 1},${pt.y},${pt.z}`) &&
+          occupied.has(`${pt.x},${pt.y + 1},${pt.z}`) &&
+          occupied.has(`${pt.x},${pt.y - 1},${pt.z}`) &&
+          occupied.has(`${pt.x},${pt.y},${pt.z + 1}`) &&
+          occupied.has(`${pt.x},${pt.y},${pt.z - 1}`)
+        )
+    );
+  }
 
-  const span = Math.max(maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1);
+  // Automatic integer downsampling if a huge 50k+ .vox shell still exceeds maxParts
+  let stride = 1;
+  if (maxParts !== null && filteredPoints.length > maxParts) {
+    stride = Math.max(2, Math.ceil(Math.cbrt(filteredPoints.length / maxParts)));
+  }
+
+  const offsetX = center ? Math.floor((minX + maxX) / (2 * stride)) : 0;
+  const offsetY = center ? Math.floor(minY / stride) : 0;
+  const offsetZ = center ? Math.floor((minZ + maxZ) / (2 * stride)) : 0;
+
+  const span = Math.ceil(
+    Math.max(maxX - minX + 1, maxY - minY + 1, maxZ - minZ + 1) / stride
+  );
   const state = createDefaultSceneState(chooseBoundsForSpan(span), "sculpt");
   const seen = new Set<string>();
   let idx = 0;
 
-  for (const pt of rawPoints) {
-    const px = pt.x - offsetX;
-    const py = pt.y - offsetY;
-    const pz = pt.z - offsetZ;
+  for (const pt of filteredPoints) {
+    const px = Math.floor(pt.x / stride) - offsetX;
+    const py = Math.floor(pt.y / stride) - offsetY;
+    const pz = Math.floor(pt.z / stride) - offsetZ;
     const key = `${px},${py},${pz}`;
     if (seen.has(key)) continue;
     seen.add(key);

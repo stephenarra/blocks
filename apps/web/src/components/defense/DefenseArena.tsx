@@ -33,9 +33,14 @@ import { useDefenseSession } from "./useDefenseSession";
 
 interface DefenseArenaProps {
   code: string;
+  /**
+   * When embedded in a party, the party bar replaces the standalone back link,
+   * room chip and connection pill (the group and its code are owned by the party).
+   */
+  leading?: React.ReactNode;
 }
 
-export default function DefenseArena({ code }: DefenseArenaProps) {
+export default function DefenseArena({ code, leading }: DefenseArenaProps) {
   const { data: session } = useSession();
   const playerName = session?.user?.name || "Defender";
 
@@ -104,51 +109,55 @@ export default function DefenseArena({ code }: DefenseArenaProps) {
 
       {/* Top HUD Bar */}
       <header className="pointer-events-none absolute inset-x-0 top-3 z-20 flex items-center justify-between gap-2 px-3">
-        {/* Top-Left: Back + Room Code + Authoritative Connection Pill */}
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 p-1 pr-3 shadow-xl backdrop-blur-xl">
-          <Link
-            href="/defense"
-            aria-label="Back to Tower Defense lobby"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-slate-300 hover:bg-slate-800 hover:text-white"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          </Link>
-          <button
-            type="button"
-            onClick={handleCopyInvite}
-            className="flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-1 text-xs font-bold tracking-wider text-white hover:bg-slate-700"
-          >
-            <Shield className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
-            <span>{code}</span>
-            <Copy className="h-3 w-3 text-slate-400" aria-hidden="true" />
-          </button>
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold",
-              connectionMode === "authoritative"
-                ? "bg-emerald-500/15 text-emerald-300"
-                : connectionMode === "local"
-                  ? "bg-amber-500/15 text-amber-300"
-                  : "bg-slate-700/60 text-slate-300"
-            )}
-          >
+        {/* Top-Left: party bar when embedded, else Back + Room Code + Connection Pill */}
+        {leading ? (
+          <div className="pointer-events-auto">{leading}</div>
+        ) : (
+          <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 p-1 pr-3 shadow-xl backdrop-blur-xl">
+            <Link
+              href="/defense"
+              aria-label="Back to Tower Defense lobby"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </Link>
+            <button
+              type="button"
+              onClick={handleCopyInvite}
+              className="flex items-center gap-1.5 rounded-full bg-slate-800 px-2.5 py-1 text-xs font-bold tracking-wider text-white hover:bg-slate-700"
+            >
+              <Shield className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              <span>{code}</span>
+              <Copy className="h-3 w-3 text-slate-400" aria-hidden="true" />
+            </button>
             <span
               className={cn(
-                "h-1.5 w-1.5 rounded-full",
+                "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold",
                 connectionMode === "authoritative"
-                  ? "bg-emerald-400"
+                  ? "bg-emerald-500/15 text-emerald-300"
                   : connectionMode === "local"
-                    ? "bg-amber-400"
-                    : "animate-pulse bg-slate-400"
+                    ? "bg-amber-500/15 text-amber-300"
+                    : "bg-slate-700/60 text-slate-300"
               )}
-            />
-            {connectionMode === "authoritative"
-              ? "Server Authoritative"
-              : connectionMode === "local"
-                ? "Solo Local"
-                : "Connecting…"}
-          </span>
-        </div>
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  connectionMode === "authoritative"
+                    ? "bg-emerald-400"
+                    : connectionMode === "local"
+                      ? "bg-amber-400"
+                      : "animate-pulse bg-slate-400"
+                )}
+              />
+              {connectionMode === "authoritative"
+                ? "Server Authoritative"
+                : connectionMode === "local"
+                  ? "Solo Local"
+                  : "Connecting…"}
+            </span>
+          </div>
+        )}
 
         {/* Top-Center: Match Stats (Wave, Base HP, Energy, Send Wave) */}
         <div className="pointer-events-auto flex items-center gap-3 rounded-full border border-slate-700/80 bg-slate-900/90 px-4 py-1.5 shadow-xl backdrop-blur-xl">

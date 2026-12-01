@@ -5,9 +5,7 @@ import {
   Box,
   FlipHorizontal2,
   Orbit,
-  Pause,
   Play,
-  Radio,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -16,11 +14,7 @@ import {
   Stamp,
   Sun,
 } from "lucide-react";
-import {
-  listPartDefinitions,
-  listStampDefinitions,
-  type ExecutionMode,
-} from "@blocks/core";
+import { listPartDefinitions, listStampDefinitions } from "@blocks/core";
 import {
   Command,
   CommandEmpty,
@@ -70,7 +64,6 @@ export const CommandPalette = ({
     togglePlayMode,
     toggleSymmetry,
     setEnvironment,
-    setExecutionMode,
   } = useActions();
   const { playMode } = useLocalState();
 
@@ -103,9 +96,6 @@ export const CommandPalette = ({
     } else if (value.startsWith("env:")) {
       const id = value.slice("env:".length) as "studio" | "toybox" | "night";
       setEnvironment(id);
-    } else if (value.startsWith("exec:")) {
-      const id = value.slice("exec:".length) as ExecutionMode;
-      setExecutionMode(id);
     } else if (value === "action:play") {
       togglePlayMode();
     } else if (value === "action:recenter") {
@@ -178,32 +168,6 @@ export const CommandPalette = ({
                   <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                 </CommandItemIcon>
                 <span>Open Studio &amp; More Drawer</span>
-              </CommandItem>
-            </CommandGroup>
-
-            <CommandSeparator />
-
-            <CommandGroup>
-              <CommandGroupLabel className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Execution Mode
-              </CommandGroupLabel>
-              <CommandItem value="exec:edit">
-                <CommandItemIcon>
-                  <Pause className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />
-                </CommandItemIcon>
-                <span>Edit Mode (Paused Blueprint)</span>
-              </CommandItem>
-              <CommandItem value="exec:test">
-                <CommandItemIcon>
-                  <Play className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                </CommandItemIcon>
-                <span>Test Run (Snapshot Physics)</span>
-              </CommandItem>
-              <CommandItem value="exec:live">
-                <CommandItemIcon>
-                  <Radio className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-                </CommandItemIcon>
-                <span>Live Sandbox (Build While Running)</span>
               </CommandItem>
             </CommandGroup>
 

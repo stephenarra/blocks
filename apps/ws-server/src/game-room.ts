@@ -3,8 +3,9 @@ import {
   ClientMessageSchema,
   CONTRAPTION_ARENA_MODE_ID,
   createShipSceneFromBlueprint,
-  DEFAULT_GAME_MODE_ID,
+  PARTY_HUB_MODE_ID,
   getArenaSpawnSlot,
+  getGameEngine,
   getGameMode,
   normalizeRoomCode,
   validateWorldCommandForSession,
@@ -62,7 +63,7 @@ export class GameRoom {
 
   constructor(ctx: DurableObjectState) {
     this.ctx = ctx;
-    const mode = getGameMode(DEFAULT_GAME_MODE_ID);
+    const mode = getGameMode(PARTY_HUB_MODE_ID);
     this.scene = mode.createInitialScene();
     this.room = {
       code: "ROOM",
@@ -455,6 +456,8 @@ export class GameRoom {
       }
 
       case "start_round": {
+        // The hub and engine-backed games (e.g. Tower Defense) have no GameRoom round.
+        if (getGameEngine(getGameMode(this.room.modeId)) !== "voxel") break;
         await this.startRound();
         break;
       }
@@ -687,7 +690,17 @@ export class GameRoom {
     if (remainingSockets.length === 0) {
       // Cancel pending alarms so the Durable Object hibernates at $0 idle cost
       await this.setPhaseAlarm(null);
+      // An empty party starts fresh at the lobby for whoever joins next.
+      const hub = getGameMode(PARTY_HUB_MODE_ID);
+      this.room.modeId = hub.id;
       this.room.phase = "lobby";
+      this.room.phaseEndsAt = null;
+      this.room.roundNumber = 0;
+      this.room.lastResult = null;
+      this.room.eliminatedIds = [];
+      this.room.buildBudgetRemaining = hub.buildBudget;
+      this.room.buildBudgetMax = hub.buildBudget;
+      this.scene = hub.createInitialScene();
       return;
     }
 

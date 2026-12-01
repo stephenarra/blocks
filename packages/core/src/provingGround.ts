@@ -285,7 +285,43 @@ export const getLiteAutoRotation = (
     return [0, 0, 0];
   }
 
+  if (kind === "bumper") {
+    // Bumper pad faces local +Y; rotate so the shock pad always points outward along `normal`
+    if (ny === 1) return [0, 0, 0]; // top pad
+    if (ny === -1) return [2, 0, 0]; // bottom landing pad
+    if (nz === -1) return [3, 0, 0]; // front ramming bumper
+    if (nz === 1) return [1, 0, 0]; // rear bumper
+    if (nx === 1) return [0, 0, 3]; // right fender bumper
+    if (nx === -1) return [0, 0, 1]; // left fender bumper
+    return DEFAULT_ROTATION;
+  }
+
   return DEFAULT_ROTATION;
+};
+
+/**
+ * Enforces physical attachment grammar so functional parts only snap onto
+ * orientations that make mechanical sense (e.g. wheels/floats on sides/bottom,
+ * wings extending out left/right, armor as plows/skirts/roofs).
+ */
+const isValidLiteMountNormal = (
+  kind: LitePartKind,
+  normal: readonly [number, number, number]
+): boolean => {
+  const [nx, ny] = normal;
+  if (kind === "wheel") {
+    return ny === -1 || nx !== 0;
+  }
+  if (kind === "wing") {
+    return nx !== 0;
+  }
+  if (kind === "pontoon") {
+    return ny === -1 || nx !== 0;
+  }
+  if (kind === "wedge") {
+    return ny !== -1;
+  }
+  return true;
 };
 
 /**
@@ -319,6 +355,7 @@ export const getLiteSockets = (
     }
 
     for (const normal of CARDINAL_NORMALS) {
+      if (!isValidLiteMountNormal(candidateKind, normal)) continue;
       const targetPos: Position = [
         hostPart.position[0] + normal[0],
         hostPart.position[1] + normal[1],
@@ -344,7 +381,9 @@ export const getLiteSockets = (
             normal[2],
           ];
           mirrorRotation =
-            candidateKind === "thruster" || candidateKind === "wedge"
+            candidateKind === "thruster" ||
+            candidateKind === "wedge" ||
+            candidateKind === "bumper"
               ? getLiteAutoRotation(candidateKind, mirroredNormal)
               : mirrorQuarterTurnX(autoRotation);
         }
@@ -592,6 +631,7 @@ export const analyzeContraption = (
 // ── 3D Physics Stages ───────────────────────────────────────────────────────
 
 export type ProvingTrialId =
+  | "battle_bots"
   | "sky_hoops"
   | "harbor_crossing"
   | "windmill_gauntlet"
@@ -648,6 +688,22 @@ export const createTrialStarterParts = (
   trialId: ProvingTrialId
 ): Record<string, Part> => {
   switch (trialId) {
+    case "battle_bots":
+      // Fast ramming BattleBot with front wedge plow, outward side bumpers, 4 wheels & rear thruster
+      return {
+        core: makePart("cockpit", [0, 1, 0]),
+        f_front: makePart("cube", [0, 1, -1]),
+        plow_c: makePart("wedge", [0, 1, -2], [0, 0, 0]),
+        bmp_l: makePart("bumper", [-1, 1, 0], [0, 0, 1]),
+        bmp_r: makePart("bumper", [1, 1, 0], [0, 0, 3]),
+        f_back: makePart("cube", [0, 1, 1]),
+        w_fl: makePart("wheel", [-1, 0, -1]),
+        w_fr: makePart("wheel", [1, 0, -1]),
+        w_bl: makePart("wheel", [-1, 0, 1]),
+        w_br: makePart("wheel", [1, 0, 1]),
+        t_back: makePart("thruster", [0, 1, 2], [0, 0, 0]),
+      };
+
     case "sky_hoops":
       // Sleek starter glider with wings, tail fin & rear thruster — tune wings/balance to bank through 3D hoops!
       return {
@@ -691,15 +747,15 @@ export const createTrialStarterParts = (
       };
 
     case "orbital_pad":
-      // 3D lunar lander with bottom lift thrusters, side stabilizers & bumper landing pads
+      // Balanced 3D lunar lander with symmetric bottom lift thrusters & bumper landing pads
       return {
         core: makePart("cockpit", [0, 2, 0]),
-        strut_l: makePart("cube", [-1, 1, 0]),
-        strut_r: makePart("cube", [1, 1, 0]),
-        leg_l: makePart("bumper", [-1, 0, 0]),
-        leg_r: makePart("bumper", [1, 0, 0]),
-        lift_c: makePart("thruster", [0, 1, 0], [1, 0, 0]),
-        push_b: makePart("thruster", [0, 2, 1], [0, 0, 0]),
+        strut_l: makePart("cube", [-1, 2, 0]),
+        strut_r: makePart("cube", [1, 2, 0]),
+        lift_l: makePart("thruster", [-1, 1, 0], [1, 0, 0]),
+        lift_r: makePart("thruster", [1, 1, 0], [1, 0, 0]),
+        leg_l: makePart("bumper", [-2, 1, 0], [2, 0, 0]),
+        leg_r: makePart("bumper", [2, 1, 0], [2, 0, 0]),
       };
 
     case "canyon_jump":
@@ -754,6 +810,25 @@ export const createTrialStarterParts = (
 
 export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
   {
+    id: "battle_bots",
+    name: "BattleBots Arena",
+    tagline: "Build a ramming BattleBot and shove the AI rival out of the 3D sumo ring!",
+    goalText: "Knock the Rival Bot off the arena edge (WASD drive/steer, Space ram boost)",
+    hintText: "Front Armor wedges scoop & flip rivals, side Bumpers deflect hits, wide Wheels boost grip!",
+    durationSec: 28,
+    spawnPosition: [0, 0.8, 6.0],
+    buildCameraPos: [7.5, 5.8, 13.5],
+    scoutCameraPos: [18, 15, 16],
+    scoutTargetPos: [0, 1.0, 0],
+    environment: {
+      gravity: -11.5,
+      wind: [0, 0, 0],
+      airDensity: 1.0,
+      surfaceFriction: 0.72,
+    },
+    starterParts: () => createTrialStarterParts("battle_bots"),
+  },
+  {
     id: "sky_hoops",
     name: "Sky Hoops",
     tagline: "Glide & bank a 3D aircraft through staggered sky rings & thermal updrafts",
@@ -765,16 +840,16 @@ export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
     scoutCameraPos: [26, 22, 10],
     scoutTargetPos: [1, 9, -14],
     hoops: [
-      { id: "hoop_1", position: [0, 9.2, -6], radius: 3.4 },
-      { id: "hoop_2", position: [4.5, 11.4, -20], radius: 3.4 },
-      { id: "hoop_3", position: [-2.0, 9.6, -34], radius: 3.6 },
+      { id: "hoop_1", position: [0, 9.5, -8], radius: 4.2 },
+      { id: "hoop_2", position: [4.2, 11.2, -26], radius: 4.2 },
+      { id: "hoop_3", position: [-1.8, 10.2, -44], radius: 4.4 },
     ],
     environment: {
       gravity: -9.5,
-      wind: [3.2, 0, 0],
+      wind: [1.2, 0, 0],
       airDensity: 1.25,
       surfaceFriction: 0.45,
-      updrafts: [{ center: [2.5, 6, -13], radius: 4.5, height: 18, lift: 18 }],
+      updrafts: [{ center: [2.5, 6, -17], radius: 4.8, height: 16, lift: 11 }],
     },
     starterParts: () => createTrialStarterParts("sky_hoops"),
   },
@@ -791,11 +866,11 @@ export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
     scoutTargetPos: [0, 1.5, -5],
     environment: {
       gravity: -10.5,
-      wind: [2.5, 0, 0],
+      wind: [1.0, 0, 0],
       airDensity: 1.0,
       surfaceFriction: 0.65,
       waterLevel: 0.0,
-      waterCurrent: [3.8, 0, 0],
+      waterCurrent: [1.2, 0, 0],
     },
     starterParts: () => createTrialStarterParts("harbor_crossing"),
   },
@@ -812,7 +887,7 @@ export const PROVING_TRIALS: readonly ProvingTrialDefinition[] = [
     scoutTargetPos: [0, 2.5, -6],
     environment: {
       gravity: -10.8,
-      wind: [6.5, 0, 0],
+      wind: [2.8, 0, 0],
       airDensity: 1.0,
       surfaceFriction: 0.65,
     },

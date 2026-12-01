@@ -3,6 +3,8 @@ import {
   CONTRAPTION_ARENA_MODE_ID,
   createShipSceneFromBlueprint,
   DEFAULT_LAYER_ID,
+  PARTY_HUB_MODE_ID,
+  TOWER_DEFENSE_MODE_ID,
   type ServerMessage,
 } from "@blocks/core";
 import { GameRoom } from "../game-room";
@@ -85,13 +87,35 @@ describe("GameRoom Durable Object", () => {
     const architectWs = mock.sockets[0]!;
     const runnerWs = mock.sockets[1]!;
 
+    // New parties land in the hub (no game running) with everyone as a "player"
     const welcome1 = architectWs.sent[0]!;
-    const welcome2 = runnerWs.sent[0]!;
     expect(welcome1.type).toBe("welcome");
-    expect(welcome2.type).toBe("welcome");
-    if (welcome1.type === "welcome" && welcome2.type === "welcome") {
-      expect(welcome1.room.players[welcome1.playerId]?.role).toBe("architect");
-      expect(welcome2.room.players[welcome2.playerId]?.role).toBe("runner");
+    if (welcome1.type === "welcome") {
+      expect(welcome1.room.modeId).toBe(PARTY_HUB_MODE_ID);
+      expect(welcome1.room.players[welcome1.playerId]?.role).toBe("player");
+    }
+
+    // Starting a round in the hub is a no-op
+    architectWs.sent.length = 0;
+    await room.webSocketMessage(
+      architectWs as unknown as WebSocket,
+      JSON.stringify({ type: "start_round" })
+    );
+    expect(mock.getAlarmAt()).toBeNull();
+
+    // Picking a game keeps the group together and assigns roles
+    await room.webSocketMessage(
+      architectWs as unknown as WebSocket,
+      JSON.stringify({ type: "set_mode", modeId: "architect_vs_runner" })
+    );
+    const picked = [...architectWs.sent]
+      .reverse()
+      .find((m) => m.type === "room_state");
+    expect(picked?.type).toBe("room_state");
+    if (picked?.type === "room_state") {
+      expect(picked.room.modeId).toBe("architect_vs_runner");
+      const roles = Object.values(picked.room.players).map((p) => p.role);
+      expect(roles).toEqual(["architect", "runner"]);
     }
 
     // Channel 2: 20Hz entity_pose relays to peer ONLY (no echo to sender)
@@ -272,4 +296,64 @@ describe("GameRoom Durable Object", () => {
       expect(resultMsg.result.winnerPlayerId).toBeTruthy();
     }
   });
+
+  it("keeps the group together while switching games, and resets when empty", async () => {
+    const mock = createMockGameDO();
+    const room = new GameRoom(mock.ctx);
+    const wsReq = () =>
+      new Request("https://ws.example.com/play/TEAM", {
+        headers: { Upgrade: "websocket" },
+      });
+    await room.fetch(wsReq());
+    await room.fetch(wsReq());
+    const ws1 = mock.sockets[0]!;
+    const ws2 = mock.sockets[1]!;
+
+    const lastRoom = (ws: FakeGameSocket) => {
+      const msg = [...ws.sent].reverse().find((m) => m.type === "room_state");
+      return msg?.type === "room_state" ? msg.room : null;
+    };
+
+    const switchTo = async (modeId: string) => {
+      await room.webSocketMessage(
+        ws1 as unknown as WebSocket,
+        JSON.stringify({ type: "set_mode", modeId })
+      );
+      return lastRoom(ws2)!;
+    };
+
+    for (const modeId of [
+      CONTRAPTION_ARENA_MODE_ID,
+      TOWER_DEFENSE_MODE_ID,
+      "coop_bridge",
+      PARTY_HUB_MODE_ID,
+    ]) {
+      const state = await switchTo(modeId);
+      expect(state.modeId).toBe(modeId);
+      expect(state.phase).toBe("lobby");
+      // Same two members every time: nobody re-joined
+      expect(Object.keys(state.players)).toHaveLength(2);
+    }
+
+    // Tower Defense has no GameRoom round
+    await switchTo(TOWER_DEFENSE_MODE_ID);
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "start_round" })
+    );
+    expect(mock.getAlarmAt()).toBeNull();
+
+    // Everyone leaves -> the next party starts fresh in the hub
+    await room.webSocketClose(ws1 as unknown as WebSocket);
+    mock.sockets.splice(0, 1);
+    await room.webSocketClose(ws2 as unknown as WebSocket);
+    mock.sockets.splice(0, 1);
+    await room.fetch(wsReq());
+    const welcome = mock.sockets[0]!.sent[0]!;
+    expect(welcome.type).toBe("welcome");
+    if (welcome.type === "welcome") {
+      expect(welcome.room.modeId).toBe(PARTY_HUB_MODE_ID);
+    }
+  });
 });
+

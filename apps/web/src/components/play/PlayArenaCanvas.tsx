@@ -235,8 +235,9 @@ const LocalRunnerController = ({
       groundedRef.current = false;
     } else {
       if (vel.y < 0) {
-        // Snap feet cleanly onto top of block (block center by -> top at by + 0.5)
-        pos.y = Math.floor(pos.y + 0.5) - 0.5 + 1;
+        // Snap feet cleanly onto top of the struck block (block center by -> top at by + 0.5)
+        const hitBlockY = Math.floor(nextY + 0.02 + 0.5);
+        pos.y = hitBlockY + 0.5;
         groundedRef.current = true;
       }
       vel.y = 0;

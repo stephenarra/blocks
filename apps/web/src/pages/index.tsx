@@ -113,13 +113,10 @@ const Home: NextPage = () => {
               </Button>
             )}
             <Link href="/lite">
-              <Button variant="outline">Studio Lite 🧪</Button>
+              <Button variant="outline">Stage Runner 🧪</Button>
             </Link>
-            <Link href="/play">
-              <Button variant="outline">Play Party 🎮</Button>
-            </Link>
-            <Link href="/shipyard">
-              <Button variant="outline">Play Shipyard 🚀</Button>
+            <Link href="/sandbox">
+              <Button variant="outline">Live Sandbox ⚡</Button>
             </Link>
           </motion.div>
         </div>

@@ -117,7 +117,7 @@ Rather than shipping disconnected modes, **Blocks** connects **Studio** (build &
 - **Hierarchical Symbols & Living Rigs (VoxEdit-Inspired, Zero-Keyframe)**:
   - Unify reusable **Symbols**, articulated characters, and mechanical contraptions under parent-child `Assembly` trees with `pivot` / `joint` metadata — and leverage existing **Layers** as natural limb/sub-assembly groups (e.g., promoting a Layer or selection into a reusable Symbol or rigged bone).
   - Prioritize tactile, zero-timeline animation: **1-Click Joint Presets** (*Spin*, *Wave*, *Idle Bob*, *Walk Cycle*, *Look At Cursor*, *Wire-Driven Hinge*) and **Puppet Record** (drag/wiggle a joint for 3 seconds to loop).
-  - Instant payoff: a rigged character can be played directly as your avatar in `/play` or embedded as a living Playable 3D Postcard.
+  - Instant payoff: a rigged character can be played directly as your avatar in `/play/[code]` or embedded as a living Playable 3D Postcard.
 - ***Ultimate Chicken Horse* in 3D ("Build the Course")**: Simultaneous hazard/platform placement + quick 3D character race to the goal flag.
 - **History-as-a-Movie & AI Co-Director (Vector 3D Cinema)**: Persist the full serialized `Command` history so any creation can be scrubbed, animated, choreographed by AI agents, and exported as a playable 3D movie scene — editable at any frame.
 - **Condition / Mission Sims & Sculpt-Off (Gartic 3D)**: 60s prompt sculpts and engineering mission puzzles.

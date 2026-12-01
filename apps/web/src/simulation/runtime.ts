@@ -412,11 +412,50 @@ export const createSimulationRuntime = async (
       spawnLiveBody,
     });
 
+    // For dense art sculptures (> 96 blocks), bake the entire connected object into ONE
+    // compound AABB collider so 5k-50k voxel models behave as a single solid object at 60fps.
+    const bakeSingleObjectCollider = parts.length > 96;
+    if (bakeSingleObjectCollider) {
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const p of parts) {
+        const [lx, ly, lz] = p.localPosition;
+        const psx = p.scale?.[0] ?? 1;
+        const psy = p.scale?.[1] ?? 1;
+        const psz = p.scale?.[2] ?? 1;
+        minX = Math.min(minX, (lx - psx * 0.5) * scale);
+        maxX = Math.max(maxX, (lx + psx * 0.5) * scale);
+        minY = Math.min(minY, (ly - psy * 0.5) * scale);
+        maxY = Math.max(maxY, (ly + psy * 0.5) * scale);
+        minZ = Math.min(minZ, (lz - psz * 0.5) * scale);
+        maxZ = Math.max(maxZ, (lz + psz * 0.5) * scale);
+      }
+      const hx = Math.max(0.25, (maxX - minX) * 0.5);
+      const hy = Math.max(0.25, (maxY - minY) * 0.5);
+      const hz = Math.max(0.25, (maxZ - minZ) * 0.5);
+      const bakedDesc = RAPIER.ColliderDesc.cuboid(hx, hy, hz)
+        .setTranslation(
+          (minX + maxX) * 0.5,
+          (minY + maxY) * 0.5,
+          (minZ + maxZ) * 0.5
+        )
+        .setMass(Math.min(120, Math.max(2, parts.length * 0.25)))
+        .setFriction(0.6)
+        .setRestitution(0.15);
+      world.createCollider(bakedDesc, rigidBody);
+    }
+
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i]!;
-      const colDescs = createColliderDescs(RAPIER, part, scale);
-      for (const colDesc of colDescs) {
-        world.createCollider(colDesc, rigidBody);
+      if (!bakeSingleObjectCollider) {
+        const colDescs = createColliderDescs(RAPIER, part, scale);
+        for (const colDesc of colDescs) {
+          world.createCollider(colDesc, rigidBody);
+        }
       }
 
       const partBehaviorInstances = resolvedPartBehaviors[i] ?? [];
