@@ -25,7 +25,7 @@ test.describe("auth", () => {
   test("can crud a model", async ({ page }) => {
     await page.goto("/");
 
-    await page.getByRole("link", { name: "Dashboard" }).click();
+    await page.getByRole("link", { name: "Studio", exact: true }).click();
     await page.getByRole("button", { name: "Create New" }).click();
 
     await expect(page).toHaveURL(/m\/.*/);

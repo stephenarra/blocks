@@ -104,6 +104,7 @@ export const EditModal = ({
 
               <div className="flex items-center justify-between mt-8">
                 <Button
+                  type="button"
                   onClick={() => {
                     deleteModel.mutate({ id });
                   }}
