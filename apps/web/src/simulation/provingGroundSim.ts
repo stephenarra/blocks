@@ -15,20 +15,7 @@ import {
 } from "@blocks/core";
 import * as THREE from "three";
 
-type RapierModule = typeof import("@dimforge/rapier3d-compat");
-
-let rapierPromise: Promise<RapierModule> | null = null;
-
-const loadRapier = async (): Promise<RapierModule> => {
-  if (!rapierPromise) {
-    rapierPromise = import("@dimforge/rapier3d-compat").then(async (mod) => {
-      const rapier = (mod.default ?? mod) as RapierModule;
-      await rapier.init();
-      return rapier;
-    });
-  }
-  return rapierPromise;
-};
+import { loadRapier, type RapierModule } from "./rapier";
 
 export interface ProvingBodyPose {
   position: Position;

@@ -636,6 +636,15 @@ export const createBlankCoreParts = (): Record<string, Part> => ({
   core: makePart("cockpit", [0, 0, 0]),
 });
 
+export const createSpaceflightStarterParts = (): Record<string, Part> => ({
+  core: makePart("cockpit", [0, 0, 0]),
+  nose: makePart("wedge", [0, 0, -1]),
+  tail: makePart("cube", [0, 0, 1]),
+  wingLeft: makePart("wing", [-1, 0, 0], [0, 0, 2]),
+  wingRight: makePart("wing", [1, 0, 0]),
+  engine: makePart("thruster", [0, 0, 2]),
+});
+
 export const createTrialStarterParts = (
   trialId: ProvingTrialId
 ): Record<string, Part> => {

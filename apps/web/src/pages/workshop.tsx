@@ -34,10 +34,10 @@ const WorkshopPage: NextPage = () => {
       <WorkshopDraftProvider>
         {!router.isReady ? (
           <WorkshopLoading />
-        ) : router.query.mode === "spaceflight" ? (
+        ) : router.query.mode === "shipyard" ? (
           <ShipyardWorkspace />
         ) : (
-          <LiteWorkspace />
+          <LiteWorkspace initialSpaceflight={router.query.mode === "spaceflight"} />
         )}
       </WorkshopDraftProvider>
     </>

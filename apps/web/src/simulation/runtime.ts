@@ -27,20 +27,7 @@ import {
   type SimulationRuntime,
 } from "./types";
 
-type RapierModule = typeof import("@dimforge/rapier3d-compat");
-
-let rapierPromise: Promise<RapierModule> | null = null;
-
-const loadRapier = async (): Promise<RapierModule> => {
-  if (!rapierPromise) {
-    rapierPromise = import("@dimforge/rapier3d-compat").then(async (mod) => {
-      const rapier = (mod.default ?? mod) as RapierModule;
-      await rapier.init();
-      return rapier;
-    });
-  }
-  return rapierPromise;
-};
+import { loadRapier, type RapierModule } from "./rapier";
 
 const STATIC_ARENA_PART_KINDS = new Set([
   "chute",

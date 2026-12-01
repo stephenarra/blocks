@@ -1,15 +1,13 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
-import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { LiteCanvasProps } from "@/components/lite/LiteCanvas";
-import type { RocketCanvasProps, ShipyardCanvasProps } from "@/components/shipyard/ShipyardCanvas";
+import type { RocketCanvasProps } from "@/components/shipyard/ShipyardCanvas";
 import WorkshopPage from "@/pages/workshop";
 
 const state = vi.hoisted(() => ({
   route: "/workshop",
   trials: null as LiteCanvasProps | null,
-  shipyard: null as ShipyardCanvasProps | null,
   rocket: null as RocketCanvasProps | null,
 }));
 
@@ -37,10 +35,7 @@ vi.mock("@/components/lite/LiteCanvas", () => ({
   },
 }));
 vi.mock("@/components/shipyard/ShipyardCanvas", () => ({
-  ShipyardCanvas: (props: ShipyardCanvasProps) => {
-    state.shipyard = props;
-    return <div data-testid="shipyard-canvas" />;
-  },
+  ShipyardCanvas: () => <div data-testid="shipyard-canvas" />,
   RocketCanvas: (props: RocketCanvasProps) => {
     state.rocket = props;
     return <div data-testid="rocket-canvas" />;
@@ -52,83 +47,71 @@ afterEach(() => {
   state.route = "/workshop";
 });
 
-function WorkshopHarness() {
-  const [, setRoute] = useState(state.route);
-  return (
-    <div onClick={(event) => {
-      const href = (event.target as Element).closest("a")?.getAttribute("href");
-      if (href?.startsWith("/workshop")) {
-        event.preventDefault();
-        state.route = href;
-        setRoute(href);
-      }
-    }}>
-      <WorkshopPage />
-    </div>
-  );
-}
-
-it("switches modes through the workshop navigation and keeps both drafts", async () => {
-  const agent = createAgent();
-  render(<WorkshopHarness />);
-  await screen.findByTestId("trial-canvas");
-  expect(screen.getByRole("link", { name: "Trials" })).toHaveAttribute("aria-current", "page");
-
-  fireEvent.click(screen.getByRole("button", { name: /choose course/i }));
-  fireEvent.click(screen.getByRole("button", { name: "Canyon Jump" }));
-  fireEvent.click(screen.getByTitle("Clear to Core only"));
-  expect(Object.keys(state.trials!.parts)).toHaveLength(1);
-
-  await act(async () => {
-    const result = await agent.act({ steps: [{ ref: "Spaceflight", action: "press" }] });
-    expect(result.ok, result.error?.message).toBe(true);
-  });
-  await screen.findByTestId("shipyard-canvas");
-  expect(screen.queryByTestId("trial-canvas")).toBeNull();
-  expect(state.route).toBe("/workshop?mode=spaceflight");
-  expect(screen.getByRole("link", { name: "Spaceflight" })).toHaveAttribute("aria-current", "page");
-
-  const ship = state.shipyard!.parts;
-  const removableId = Object.keys(ship).find((id) => ship[id]!.kind !== "cockpit")!;
-  act(() => state.shipyard!.onRemovePart(removableId));
-  expect(state.shipyard!.parts[removableId]).toBeUndefined();
-
-  fireEvent.click(screen.getByRole("link", { name: "Trials" }));
-  await screen.findByTestId("trial-canvas");
-  expect(screen.queryByTestId("shipyard-canvas")).toBeNull();
-  expect(state.trials?.trialId).toBe("canyon_jump");
-  expect(Object.keys(state.trials!.parts)).toHaveLength(1);
-
-  fireEvent.click(screen.getByRole("link", { name: "Spaceflight" }));
-  await screen.findByTestId("shipyard-canvas");
-  expect(state.shipyard!.parts[removableId]).toBeUndefined();
+it("opens the old Spaceflight selection in the course picker", async () => {
+  state.route = "/workshop?mode=spaceflight";
+  render(<WorkshopPage />);
+  await screen.findByTestId("trial-canvas", {}, { timeout: 4000 });
+  expect(screen.getByRole("button", { name: "Choose course: Spaceflight" })).toBeVisible();
+  expect(state.trials!.spaceflight).toBe(true);
+  expect(screen.queryByRole("link", { name: "Spaceflight" })).toBeNull();
 });
 
+it("switches untouched builds between the ground starter and the rocket starter", async () => {
+  render(<WorkshopPage />);
+  await screen.findByTestId("trial-canvas", {}, { timeout: 4000 });
+  expect(Object.values(state.trials!.parts).some(({ kind }) => kind === "wheel")).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: /choose course/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Spaceflight" }));
+  const rocket = Object.values(state.trials!.parts).map(({ kind }) => kind);
+  expect(rocket).toContain("thruster");
+  expect(rocket).toContain("wing");
+  expect(rocket).not.toContain("wheel");
+
+  fireEvent.click(screen.getByRole("button", { name: /choose course/i }));
+  fireEvent.click(screen.getByRole("button", { name: /battlebots arena/i }));
+  expect(Object.values(state.trials!.parts).some(({ kind }) => kind === "wheel")).toBe(true);
+});
+
+it("keeps the dedicated Shipyard builder available by direct link", async () => {
+  state.route = "/workshop?mode=shipyard";
+  render(<WorkshopPage />);
+  await screen.findByTestId("shipyard-canvas", {}, { timeout: 4000 });
+  expect(screen.getByRole("button", { name: "LAUNCH" })).toBeVisible();
+});
 
 it("launches the edited Trials build in Rocket Run and returns it for a physics trial", async () => {
   const agent = createAgent();
-  render(<WorkshopHarness />);
-  await screen.findByTestId("trial-canvas");
+  render(<WorkshopPage />);
+  await screen.findByTestId("trial-canvas", {}, { timeout: 4000 });
   const starter = state.trials!.parts;
   const partId = Object.keys(starter).find((id) => starter[id]!.kind !== "cockpit")!;
   act(() => state.trials!.onRemovePart(partId));
   const draft = state.trials!.parts;
   expect(draft[partId]).toBeUndefined();
 
+  fireEvent.click(screen.getByRole("button", { name: /choose course/i }));
   await act(async () => {
-    const result = await agent.act({ steps: [{ ref: "Rocket Run", action: "press" }] });
+    const result = await agent.act({ steps: [{ ref: "Spaceflight", action: "press" }] });
     expect(result.ok, result.error?.message).toBe(true);
   });
-  await screen.findByTestId("rocket-canvas");
+  expect(screen.getByRole("button", { name: "Choose course: Spaceflight" })).toBeVisible();
+  expect(state.trials!.parts).toBe(draft);
+  expect(state.trials!.spaceflight).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
+  await screen.findByTestId("rocket-canvas", {}, { timeout: 4000 });
   expect(screen.queryByTestId("trial-canvas")).toBeNull();
   expect(state.rocket!.parts).toBe(draft);
   expect(state.rocket!.attachment).toBe("faces");
 
   fireEvent.keyDown(window, { code: "Escape" });
-  await screen.findByTestId("trial-canvas");
+  await screen.findByTestId("trial-canvas", {}, { timeout: 4000 });
   expect(screen.queryByTestId("rocket-canvas")).toBeNull();
   expect(state.trials!.parts).toBe(draft);
+  fireEvent.click(screen.getByRole("button", { name: /choose course/i }));
+  fireEvent.click(screen.getByRole("button", { name: /battlebots arena/i }));
   fireEvent.click(screen.getByRole("button", { name: "GO!" }));
   expect(state.trials!.phase).toBe("run");
+  expect(state.trials!.spaceflight).toBe(false);
   expect(state.trials!.parts).toBe(draft);
 });

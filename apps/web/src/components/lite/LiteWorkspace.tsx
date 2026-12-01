@@ -38,6 +38,7 @@ import {
   analyzeContraption,
   coordKey,
   createBlankCoreParts,
+  createSpaceflightStarterParts,
   createTrialStarterParts,
   DEFAULT_LAYER_ID,
   encodeSceneState,
@@ -109,7 +110,9 @@ const PART_ICONS: Record<LitePartKind, React.ReactNode> = {
   bumper: <Zap className="h-4 w-4" />,
 };
 
-export const LiteWorkspace: React.FC = () => {
+export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
+  initialSpaceflight = false,
+}) => {
   const router = useRouter();
   const { data: session } = useSession();
   const createModelMutation = api.model.create.useMutation();
@@ -123,6 +126,7 @@ export const LiteWorkspace: React.FC = () => {
     wonTrials: [wonTrials, setWonTrials],
   } = useWorkshopDrafts();
   const [phase, setPhase] = useState<"build" | "run" | "rocket">("build");
+  const [spaceflight, setSpaceflight] = useState(initialSpaceflight);
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
   const [cameraView, setCameraView] = useState<LiteCameraView>("pad");
   const [activePartKind, setActivePartKind] = useState<LitePartKind>("wedge");
@@ -141,8 +145,14 @@ export const LiteWorkspace: React.FC = () => {
     pitch: 0,
   });
 
-  const parts = buildsByTrial[trialId];
+  const draft = buildsByTrial[trialId];
+  const starter = useMemo(
+    () => spaceflight ? createSpaceflightStarterParts() : createTrialStarterParts(trialId),
+    [spaceflight, trialId]
+  );
+  const parts = draft ?? starter;
   const trial = useMemo(() => getProvingTrial(trialId), [trialId]);
+  const courseName = spaceflight ? "Spaceflight" : trial.name;
   const environment = envByTrial[trialId];
   const previousCanyonAttempt = trialId === "canyon_jump" ? lastCanyonAttempt : null;
   const sameConditions = previousCanyonAttempt?.conditions === canyonResult?.conditions;
@@ -201,35 +211,29 @@ export const LiteWorkspace: React.FC = () => {
     if (phase === "run") setRunNonce((n) => n + 1);
   }, [trialId, phase, setEnvByTrial]);
 
-  const handleClearToCore = useCallback(() => {
-    playEraseSound();
-    setBuildsByTrial((prev) => {
-      setHistory((h) => [...h.slice(-24), prev[trialId]]);
-      return { ...prev, [trialId]: createBlankCoreParts() };
-    });
-  }, [trialId, setBuildsByTrial, setHistory]);
-
   const setCurrentParts = useCallback(
-    (next: Record<string, Part>, pushHistory = true) => {
-      setBuildsByTrial((prev) => {
-        if (pushHistory) {
-          setHistory((h) => [...h.slice(-24), prev[trialId]]);
-        }
-        return { ...prev, [trialId]: next };
-      });
+    (next: Record<string, Part> | undefined) => {
+      setHistory((previous) => [...previous.slice(-24), draft]);
+      setBuildsByTrial((previous) => ({ ...previous, [trialId]: next }));
     },
-    [trialId, setBuildsByTrial, setHistory]
+    [draft, trialId, setBuildsByTrial, setHistory]
   );
 
+  const handleClearToCore = useCallback(() => {
+    playEraseSound();
+    setCurrentParts(createBlankCoreParts());
+  }, [setCurrentParts]);
+
   const handleSelectTrial = useCallback((nextId: ProvingTrialId) => {
+    setSpaceflight(false);
     setTrialId(nextId);
     setCanyonResult(null);
     setPhase("build");
     setSimSnap(null);
-    setHistory([]);
+    if (nextId !== trialId) setHistory([]);
     pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
     setBoostActive(false);
-  }, [setHistory, setTrialId]);
+  }, [setHistory, setTrialId, trialId]);
 
   const handleSnapSocket = useCallback(
     (socket: LiteSocket) => {
@@ -302,27 +306,25 @@ export const LiteWorkspace: React.FC = () => {
   );
 
   const handleUndo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1]!;
-      playUndoSound();
-      setBuildsByTrial((b) => ({ ...b, [trialId]: last }));
-      return prev.slice(0, -1);
-    });
-  }, [trialId, setBuildsByTrial, setHistory]);
+    if (history.length === 0) return;
+    playUndoSound();
+    setBuildsByTrial((previous) => ({ ...previous, [trialId]: history.at(-1) }));
+    setHistory((previous) => previous.slice(0, -1));
+  }, [history, trialId, setBuildsByTrial, setHistory]);
 
   const handleReset = useCallback(() => {
+    if (draft === undefined) return;
     playUndoSound();
-    setCurrentParts(createTrialStarterParts(trialId));
-  }, [trialId, setCurrentParts]);
-
-  const handleRocketLaunch = () => {
-    setStageMenuOpen(false);
-    playLaunchSound();
-    setPhase("rocket");
-  };
+    setCurrentParts(undefined);
+  }, [draft, setCurrentParts]);
 
   const handleLaunch = useCallback(() => {
+    if (spaceflight) {
+      setStageMenuOpen(false);
+      playLaunchSound();
+      setPhase("rocket");
+      return;
+    }
     if (phase === "run" && canyonResult) setLastCanyonAttempt(canyonResult);
     canyonRecording.current = trialId === "canyon_jump"
       ? { conditions: JSON.stringify(environment), route: [], distance: 0, sideways: 0 }
@@ -333,7 +335,7 @@ export const LiteWorkspace: React.FC = () => {
     setSimSnap(null);
     setRunNonce((n) => n + 1);
     setPhase("run");
-  }, [canyonResult, environment, phase, trialId]);
+  }, [canyonResult, environment, phase, spaceflight, trialId]);
 
   const handleEditBuild = useCallback(() => {
     pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
@@ -529,6 +531,7 @@ export const LiteWorkspace: React.FC = () => {
       {/* Full-Bleed 3D Canvas */}
       <LiteCanvas
         trialId={trialId}
+        spaceflight={spaceflight}
         environment={environment}
         phase={phase}
         cameraView={cameraView}
@@ -553,30 +556,30 @@ export const LiteWorkspace: React.FC = () => {
           className={`${styles.panel} ${styles.instrumentBar} pointer-events-auto w-full max-w-4xl items-center gap-2 p-2`}
         >
           <div className="flex items-center gap-1.5">
-            <WorkshopNavigation mode="lite" />
+            <WorkshopNavigation />
           </div>
 
-          <div className="flex min-w-0 items-center justify-center">
+          <div className={`flex min-w-0 items-center ${phase === "build" ? "justify-start" : "justify-center"}`}>
             {phase === "build" ? (
               <button
                 type="button"
                 onClick={() => setStageMenuOpen((open) => !open)}
                 aria-expanded={stageMenuOpen}
-                className={`${styles.course} flex min-w-0 items-center gap-1.5 px-3 py-2 text-sm font-extrabold`}
-                aria-label={`Choose course: ${trial.name}`}
+                className={`${styles.course} flex min-w-0 items-center gap-1 px-2.5 py-1.5 text-sm font-extrabold`}
+                aria-label={`Choose course: ${courseName}`}
               >
-                {wonTrials[trial.id] && (
+                {!spaceflight && wonTrials[trial.id] && (
                   <Trophy className="h-3.5 w-3.5 text-amber-500" />
                 )}
-                <span className="truncate">{trial.name}</span>
-                {Math.hypot(...environment.wind) > 0.5 && (
+                <span className="truncate">{courseName}</span>
+                {!spaceflight && Math.hypot(...environment.wind) > 0.5 && (
                   <span className="hidden items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 sm:inline-flex">
                     <Wind className="h-2.5 w-2.5" />
                     Wind
                   </span>
                 )}
                 <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-600 transition-transform ${
+                  className={`h-3.5 w-3.5 shrink-0 text-slate-600 transition-transform ${
                     stageMenuOpen ? "rotate-180" : ""
                   }`}
                 />
@@ -609,21 +612,23 @@ export const LiteWorkspace: React.FC = () => {
           <div className={`${styles.quickActions} flex items-center justify-end gap-1`}>
             {phase === "build" && (
               <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCameraView((v) => (v === "pad" ? "scout" : "pad"))
-                  }
-                  aria-pressed={cameraView === "scout"}
-                  className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
-                  aria-label="Scout Course"
-                  title="Toggle Focus Pad / Scout Course"
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">
-                    {cameraView === "scout" ? "Focus Pad" : "Scout"}
-                  </span>
-                </button>
+                {!spaceflight && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCameraView((v) => (v === "pad" ? "scout" : "pad"))
+                    }
+                    aria-pressed={cameraView === "scout"}
+                    className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
+                    aria-label="Scout Course"
+                    title="Toggle Focus Pad / Scout Course"
+                  >
+                    <Compass className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">
+                      {cameraView === "scout" ? "Focus Pad" : "Scout"}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setMirrorX((m) => !m)}
@@ -656,6 +661,7 @@ export const LiteWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleReset}
+                  disabled={draft === undefined}
                   className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
                   title="Reset to Starter Contraption"
                 >
@@ -685,102 +691,114 @@ export const LiteWorkspace: React.FC = () => {
 
         {/* Collapsible Stage & Conditions Popover (Build Mode) */}
         {phase === "build" && stageMenuOpen && (
-          <div className={`${styles.panel} pointer-events-auto flex max-h-[40dvh] w-full max-w-xl flex-col gap-3 overflow-y-auto p-3.5`}>
-            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+          <div className={`${styles.panel} pointer-events-auto flex max-h-[40dvh] w-full max-w-md flex-col gap-2 overflow-y-auto p-2.5`}>
+            <div className="grid grid-cols-2 gap-1.5">
               {PROVING_TRIALS.map((t) => {
-                const active = t.id === trialId;
+                const active = !spaceflight && t.id === trialId;
                 const won = Boolean(wonTrials[t.id]);
                 return (
-                  <button
+                  <Button
                     key={t.id}
-                    type="button"
                     onClick={() => {
                       handleSelectTrial(t.id);
                       setStageMenuOpen(false);
                     }}
                     aria-pressed={active}
-                    className={`${styles.key} flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-semibold`}
+                    className={`${styles.key} flex h-auto min-h-8 min-w-0 items-center justify-between gap-1.5 whitespace-normal px-2 text-left text-xs font-semibold`}
                   >
-                    {won && <Trophy className="h-3 w-3 text-amber-400" />}
-                    <span className="truncate">{t.name}</span>
-                  </button>
+                    <span>{t.name}</span>
+                    {won && <Trophy className="h-3 w-3 shrink-0 text-amber-400" />}
+                  </Button>
                 );
               })}
+              <Button
+                onClick={() => {
+                  setSpaceflight(true);
+                  setCameraView("pad");
+                  setStageMenuOpen(false);
+                }}
+                aria-pressed={spaceflight}
+                className={`${styles.key} flex h-auto min-h-8 min-w-0 items-center justify-between gap-1.5 whitespace-normal px-2 text-left text-xs font-semibold`}
+              >
+                Spaceflight
+              </Button>
             </div>
 
-            <div className="text-xs text-slate-600">{trial.goalText}</div>
+            <div className="text-xs text-slate-600">{spaceflight ? "Fly your current build through the asteroid field." : trial.goalText}</div>
 
-            <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 text-[11px] font-semibold">
-              <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
-                Conditions
-              </span>
-              <button
-                type="button"
-                onClick={cycleGravity}
-                className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 transition hover:bg-slate-200"
-              >
-                <Gauge className="h-3 w-3 text-indigo-500" />
-                <span>
-                  {environment.gravity > -6
-                    ? "Moon 0.4g"
-                    : environment.gravity < -13
-                    ? "Heavy 1.5g"
-                    : "Earth 1g"}
+            {!spaceflight && (
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 text-[11px] font-semibold">
+                <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                  Conditions
                 </span>
-              </button>
-              <button
-                type="button"
-                onClick={cycleWind}
-                className={`flex items-center gap-1 rounded-full px-2.5 py-1 transition ${
-                  Math.hypot(...environment.wind) > 0.5
-                    ? "bg-sky-100 text-sky-800 hover:bg-sky-200"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                <Wind className="h-3 w-3 text-sky-500" />
-                <span>
-                  {environment.wind[0] > 12
-                    ? "Gale +X"
-                    : environment.wind[0] > 1
-                    ? "Crosswind"
-                    : environment.wind[2] > 1
-                    ? "Headwind"
-                    : "Calm"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={cycleAir}
-                className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 transition hover:bg-slate-200"
-              >
-                <Cloud className="h-3 w-3 text-teal-500" />
-                <span>
-                  {environment.airDensity < 0.5
-                    ? "Thin Air"
-                    : environment.airDensity > 1.8
-                    ? "Thick Air"
-                    : "Normal Air"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={cycleGrip}
-                className={`flex items-center gap-1 rounded-full px-2.5 py-1 transition ${
-                  environment.surfaceFriction <= 0.25
-                    ? "bg-cyan-100 text-cyan-800 hover:bg-cyan-200"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                }`}
-              >
-                <Snowflake className="h-3 w-3 text-cyan-500" />
-                <span>
-                  {environment.surfaceFriction <= 0.25
-                    ? "Icy Deck"
-                    : environment.surfaceFriction >= 0.9
-                    ? "High Grip"
-                    : "Standard"}
-                </span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={cycleGravity}
+                  className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 transition hover:bg-slate-200"
+                >
+                  <Gauge className="h-3 w-3 text-indigo-500" />
+                  <span>
+                    {environment.gravity > -6
+                      ? "Moon 0.4g"
+                      : environment.gravity < -13
+                      ? "Heavy 1.5g"
+                      : "Earth 1g"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleWind}
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 transition ${
+                    Math.hypot(...environment.wind) > 0.5
+                      ? "bg-sky-100 text-sky-800 hover:bg-sky-200"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  <Wind className="h-3 w-3 text-sky-500" />
+                  <span>
+                    {environment.wind[0] > 12
+                      ? "Gale +X"
+                      : environment.wind[0] > 1
+                      ? "Crosswind"
+                      : environment.wind[2] > 1
+                      ? "Headwind"
+                      : "Calm"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleAir}
+                  className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-slate-700 transition hover:bg-slate-200"
+                >
+                  <Cloud className="h-3 w-3 text-teal-500" />
+                  <span>
+                    {environment.airDensity < 0.5
+                      ? "Thin Air"
+                      : environment.airDensity > 1.8
+                      ? "Thick Air"
+                      : "Normal Air"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={cycleGrip}
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 transition ${
+                    environment.surfaceFriction <= 0.25
+                      ? "bg-cyan-100 text-cyan-800 hover:bg-cyan-200"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  <Snowflake className="h-3 w-3 text-cyan-500" />
+                  <span>
+                    {environment.surfaceFriction <= 0.25
+                      ? "Icy Deck"
+                      : environment.surfaceFriction >= 0.9
+                      ? "High Grip"
+                      : "Standard"}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -790,7 +808,7 @@ export const LiteWorkspace: React.FC = () => {
             <div className={`${styles.readout} flex flex-wrap items-center justify-center gap-2 px-3.5 py-1 text-xs`}>
               <span className="font-mono font-semibold tabular-nums">
                 {diagnostics.partCount}/{LITE_MAX_PARTS} · {diagnostics.totalMass}kg
-                {diagnostics.liftThrustCount > 0 && (
+                {!spaceflight && diagnostics.liftThrustCount > 0 && (
                   <> · Lift {diagnostics.liftTwr}×</>
                 )}
               </span>
@@ -802,7 +820,7 @@ export const LiteWorkspace: React.FC = () => {
                     : "text-emerald-600"
                 }`}
               >
-                {diagnostics.tip}
+                {spaceflight ? "Steer around asteroids and protect the core." : diagnostics.tip}
               </span>
             </div>
           ) : (
@@ -881,7 +899,7 @@ export const LiteWorkspace: React.FC = () => {
           )}
         </div>
 
-        {previousCanyonAttempt && !stageMenuOpen && !canyonResult && (
+        {!spaceflight && previousCanyonAttempt && !stageMenuOpen && !canyonResult && (
           <div className="flex justify-center">
             {phase === "build" ? (
               <Button
@@ -1025,23 +1043,13 @@ export const LiteWorkspace: React.FC = () => {
                 </button>
               </div>
 
-              <Button
-                onClick={handleRocketLaunch}
-                aria-label="Rocket Run"
-                title="Rocket Run"
-                className={`${styles.key} flex h-14 shrink-0 items-center gap-2 px-3 text-sm font-bold sm:px-4`}
-              >
-                <Rocket className="size-5" aria-hidden="true" />
-                <span className="hidden sm:inline">Rocket</span>
-              </Button>
-
               <button
                 type="button"
                 onClick={handleLaunch}
                 className={`${styles.action} flex h-14 shrink-0 items-center gap-2 px-3 text-base sm:px-5`}
               >
-                <Play className="h-5 w-5 fill-current" />
-                <span>GO!</span>
+                {spaceflight ? <Rocket className="size-5" /> : <Play className="size-5 fill-current" />}
+                <span>{spaceflight ? "Launch" : "GO!"}</span>
               </button>
             </>
           ) : (

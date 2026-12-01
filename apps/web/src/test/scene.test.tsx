@@ -78,6 +78,51 @@ describe("Parts & Assemblies", () => {
     expect(totalInstances).toEqual(3);
   });
 
+  it("keeps instancing when every part in a batch probe is the same shape", async () => {
+    const state = await renderReactThreeWithProvider(
+      <Cubes batchOneChunk />
+    );
+    await act(async () => {
+      state.store.actions.addCubes([
+        [0, 0, 0],
+        [1, 0, 0],
+        [2, 0, 0],
+      ]);
+    });
+
+    const batched = state.renderer.scene.findAll(
+      (node) =>
+        Boolean((node.instance as { isBatchedMesh?: boolean }).isBatchedMesh)
+    );
+    expect(batched.length).toEqual(0);
+  });
+
+  it("batches one chunk when different shapes share a material", async () => {
+    const state = await renderReactThreeWithProvider(
+      <Cubes batchOneChunk />
+    );
+    await act(async () => {
+      state.store.actions.addCubes([[0, 0, 0]]);
+      state.store.actions.setPartKind("sphere");
+      state.store.actions.addCubes([[1, 0, 0]]);
+      state.store.actions.setPartKind("wedge");
+      state.store.actions.addCubes([[2, 0, 0]]);
+    });
+
+    const batched = state.renderer.scene.findAll(
+      (node) =>
+        Boolean((node.instance as { isBatchedMesh?: boolean }).isBatchedMesh)
+    );
+    expect(batched.length).toEqual(1);
+    expect(batched[0]?.instance.userData.cubes).toHaveLength(3);
+    const instanced = state.renderer.scene.findAll(
+      (node) =>
+        node.instance.name === "cube" &&
+        !(node.instance as { isBatchedMesh?: boolean }).isBatchedMesh
+    );
+    expect(instanced.length).toEqual(0);
+  });
+
   it("groups shaped parts by (kind, material), renders assemblies, and applies 90-degree rotations", async () => {
     const state = await renderReactThreeWithProvider(<Cubes />);
     await act(async () => {

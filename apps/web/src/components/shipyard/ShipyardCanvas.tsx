@@ -1,7 +1,9 @@
+import { getWorkshopPartFinish } from "@/components/workshop/partFinish";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
+import { Starfield } from "@/components/workshop/Starfield";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
 import {
   evaluateSocketPlacement,
@@ -58,53 +60,6 @@ export interface ShipyardCanvasProps {
   onHoverPlacementChange: (placement: SocketPlacementResult | null) => void;
 }
 
-// ── Shared Background Starfield ───────────────────────────────────────────────
-
-const Starfield: React.FC<{ anchorZ?: number }> = ({ anchorZ = 0 }) => {
-  const pointsRef = useRef<THREE.Points>(null);
-
-  const positions = useMemo(() => {
-    const count = 420;
-    const arr = new Float32Array(count * 3);
-    let seed = 42;
-    const next = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 4294967296;
-    };
-    for (let i = 0; i < count; i++) {
-      arr[i * 3] = (next() - 0.5) * 140;
-      arr[i * 3 + 1] = -18 + (next() - 0.5) * 32;
-      arr[i * 3 + 2] = (next() - 0.5) * 180;
-    }
-    return arr;
-  }, []);
-
-  useFrame(() => {
-    if (!pointsRef.current) return;
-    // Wrap starfield smoothly around the ship in flight
-    const snapZ = Math.round(anchorZ / 60) * 60;
-    pointsRef.current.position.z = snapZ;
-  });
-
-  return (
-    <points ref={pointsRef}>
-      <bufferGeometry>
-        <bufferAttribute
-          attach="attributes-position"
-          args={[positions, 3]}
-        />
-      </bufferGeometry>
-      <pointsMaterial
-        color="#93C5FD"
-        size={0.28}
-        sizeAttenuation
-        transparent
-        opacity={0.75}
-      />
-    </points>
-  );
-};
-
 // ── Material Helper for Crisp Toy Sci-Fi Look ─────────────────────────────────
 
 const ShipPartMesh: React.FC<{
@@ -131,8 +86,6 @@ const ShipPartMesh: React.FC<{
   );
 
   const usesWheelPalette = shape.hasAttribute("color") && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
-  const isMetallic = part.material === "metallic";
-  const isGlossy = part.material === "glossy";
   const isEmissive = part.material === "emissive";
 
   return (
@@ -146,8 +99,7 @@ const ShipPartMesh: React.FC<{
       <meshStandardMaterial
         color={usesWheelPalette ? "#FFFFFF" : part.color}
         vertexColors={shape.hasAttribute("color") && !transparent}
-        roughness={isGlossy ? 0.2 : isMetallic ? 0.28 : 0.52}
-        metalness={isMetallic ? 0.72 : isGlossy ? 0.15 : 0.12}
+        {...getWorkshopPartFinish(part.material)}
         emissive={emissiveOverride ?? (isEmissive ? part.color : "#000000")}
         emissiveIntensity={
           emissiveIntensity ?? (isEmissive ? 0.45 : 0)
@@ -687,7 +639,7 @@ const SpaceCanvas: React.FC<{ children: React.ReactNode }> = ({ children }) => {
       >
         <color attach="background" args={["#060913"]} />
         <fog attach="fog" args={["#060913", 48, 120]} />
-        <ambientLight intensity={0.65} />
+        <ambientLight intensity={0.5} />
         <directionalLight
           position={[12, 22, 10]}
           intensity={1.35}
@@ -696,7 +648,7 @@ const SpaceCanvas: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         />
         <directionalLight
           position={[-10, 6, -12]}
-          intensity={0.55}
+          intensity={0.4}
           color="#38BDF8"
         />
 

@@ -311,7 +311,7 @@ export const ShipyardWorkspace: React.FC = () => {
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4">
         {/* Left: Back + Title + Blueprints */}
         <div className="pointer-events-auto flex items-center gap-2">
-          <WorkshopNavigation mode="shipyard" />
+          <WorkshopNavigation />
 
           <div className="hidden items-center gap-1 rounded-xl border border-slate-700/70 bg-slate-900/80 p-1 backdrop-blur-md md:flex">
             {SHIP_BLUEPRINTS.map((bp) => (

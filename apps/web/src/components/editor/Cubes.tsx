@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import {
@@ -15,6 +15,8 @@ import {
   type RigDefinition,
 } from "@blocks/core";
 import { useAssemblies, useVisibleParts } from "@/stores/editor/useStore";
+import { planMaterialBatch } from "./batchPlan";
+import { createMaterialBatch } from "./materialBatch";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 import { RiggedPart, type RigMotionState } from "./RiggedPart";
 
@@ -203,6 +205,56 @@ const PartMaterialInstancedGroup = memo(
 
 PartMaterialInstancedGroup.displayName = "PartMaterialInstancedGroup";
 
+const MaterialBatch = memo(
+  ({
+    materialId,
+    groups,
+    chunkCoords,
+  }: {
+    materialId: MaterialId;
+    groups: ReadonlyArray<{ kind: string; cubes: readonly CubeRenderItem[] }>;
+    chunkCoords?: ChunkCoords;
+  }) => {
+    const mesh = useMemo(() => {
+      try {
+        return createMaterialBatch({ materialId, groups, chunkCoords });
+      } catch (error) {
+        console.warn("[perf] BatchedMesh prototype fell back to instancing", error);
+        return null;
+      }
+    }, [chunkCoords, groups, materialId]);
+
+    useEffect(() => {
+      if (!mesh) return;
+      return () => {
+        const material = mesh.material;
+        mesh.dispose();
+        if (!Array.isArray(material)) material.dispose();
+      };
+    }, [mesh]);
+
+    if (!mesh) {
+      return (
+        <>
+          {groups.map((group) => (
+            <PartMaterialInstancedGroup
+              key={group.kind}
+              kind={group.kind}
+              materialId={materialId}
+              cubes={[...group.cubes]}
+              chunkCoords={chunkCoords}
+            />
+          ))}
+        </>
+      );
+    }
+
+    return <primitive object={mesh} />;
+  }
+);
+
+MaterialBatch.displayName = "MaterialBatch";
+
 const studGeometry = new THREE.CylinderGeometry(0.28, 0.28, 0.16, 12);
 
 const StudsInstancedOverlay = memo(
@@ -276,12 +328,15 @@ export const CubesRenderer = ({
   data,
   chunkCoords,
   rigMotionRef,
+  batchByMaterial = false,
 }: {
   data: CubeRenderItem[];
   chunkCoords?: ChunkCoords;
   rigMotionRef?: React.MutableRefObject<RigMotionState>;
+  /** Collapse every shape that shares a material into one BatchedMesh. */
+  batchByMaterial?: boolean;
 }) => {
-  const { grouped, riggedItems } = useMemo(() => {
+  const { grouped, riggedItems, batched } = useMemo(() => {
     const map = new Map<
       string,
       { kind: string; materialId: MaterialId; cubes: CubeRenderItem[] }
@@ -304,11 +359,49 @@ export const CubesRenderer = ({
         map.set(key, { kind, materialId, cubes: [item] });
       }
     }
-    return { grouped: Array.from(map.values()), riggedItems: rigged };
-  }, [data]);
+    const grouped = Array.from(map.values());
+    if (!batchByMaterial) {
+      return { grouped, riggedItems: rigged, batched: [] as Array<{
+        materialId: MaterialId;
+        groups: Array<{ kind: string; cubes: CubeRenderItem[] }>;
+      }> };
+    }
+
+    const byMaterial = new Map<
+      MaterialId,
+      Array<{ kind: string; cubes: CubeRenderItem[] }>
+    >();
+    for (const group of grouped) {
+      const list = byMaterial.get(group.materialId) ?? [];
+      list.push({ kind: group.kind, cubes: group.cubes });
+      byMaterial.set(group.materialId, list);
+    }
+    const batchedGroups: Array<{
+      materialId: MaterialId;
+      groups: Array<{ kind: string; cubes: CubeRenderItem[] }>;
+    }> = [];
+    const remaining: typeof grouped = [];
+    for (const [materialId, kindGroups] of byMaterial) {
+      if (kindGroups.length > 1) {
+        batchedGroups.push({ materialId, groups: kindGroups });
+      } else {
+        const only = kindGroups[0]!;
+        remaining.push({ kind: only.kind, materialId, cubes: only.cubes });
+      }
+    }
+    return { grouped: remaining, riggedItems: rigged, batched: batchedGroups };
+  }, [batchByMaterial, data]);
 
   return (
     <>
+      {batched.map(({ materialId, groups: kindGroups }) => (
+        <MaterialBatch
+          key={`batch:${materialId}`}
+          materialId={materialId}
+          groups={kindGroups}
+          chunkCoords={chunkCoords}
+        />
+      ))}
       {grouped.map(({ kind, materialId, cubes }) => (
         <PartMaterialInstancedGroup
           key={`${kind}:${materialId}`}
@@ -336,7 +429,7 @@ export const CubesRenderer = ({
   );
 };
 
-const Cubes = () => {
+const Cubes = ({ batchOneChunk = false }: { batchOneChunk?: boolean }) => {
   const visibleParts = useVisibleParts();
   const assemblies = useAssemblies();
 
@@ -345,6 +438,10 @@ const Cubes = () => {
     const culled = cullOccludedParts(visibleParts);
     return partitionPartsIntoChunks(culled);
   }, [visibleParts]);
+  const batchKey = useMemo(
+    () => (batchOneChunk ? planMaterialBatch(chunks).chunkKey : null),
+    [batchOneChunk, chunks]
+  );
 
   return (
     <>
@@ -353,6 +450,7 @@ const Cubes = () => {
           key={chunk.key}
           data={chunk.parts}
           chunkCoords={chunk.coords}
+          batchByMaterial={chunk.key === batchKey}
         />
       ))}
       {assemblies.map((assembly) => {

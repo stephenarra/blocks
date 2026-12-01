@@ -1,3 +1,4 @@
+import { getWorkshopPartFinish } from "@/components/workshop/partFinish";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
@@ -14,6 +15,7 @@ import {
   type ProvingTrialId,
   type TrialEnvironment,
 } from "@blocks/core";
+import { Starfield } from "@/components/workshop/Starfield";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
 import { quarterTurnToRadians } from "@/components/editor/parts/geometries";
 import {
@@ -32,6 +34,7 @@ const TAP_SLOP_PX = 8;
 export type LiteCameraView = "pad" | "scout";
 
 export interface LiteCanvasProps {
+  spaceflight: boolean;
   trialId: ProvingTrialId;
   environment: TrialEnvironment;
   phase: "build" | "run";
@@ -74,8 +77,6 @@ const PartMesh: React.FC<{
   );
 
   const usesWheelPalette = !ghost && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
-  const isMetallic = part.material === "metallic";
-  const isGlossy = part.material === "glossy";
 
   return (
     <group position={position} rotation={rotation}>
@@ -90,8 +91,7 @@ const PartMesh: React.FC<{
         <meshStandardMaterial
           color={usesWheelPalette ? "#FFFFFF" : part.color}
           vertexColors={shape.hasAttribute("color") && !ghost}
-          roughness={isMetallic ? 0.28 : isGlossy ? 0.22 : 0.72}
-          metalness={isMetallic ? 0.65 : isGlossy ? 0.12 : 0.04}
+          {...getWorkshopPartFinish(part.material)}
           transparent={ghost}
           opacity={ghost ? 0.45 : 1}
           depthWrite={!ghost}
@@ -575,6 +575,7 @@ const TrialArenaVisuals: React.FC<{
 /** Clean, calm studio turntable pad used during Build mode (decoupled from the simulation course) */
 const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = ({
   trialId,
+  spaceflight,
   environment,
   phase,
   cameraView,
@@ -604,9 +605,8 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
 
   // Compute stage spawn origin (where you build in-place on the launchpad!)
   const buildBasePos = useMemo<Position>(() => {
-    const [sx, sy, sz] = trial.spawnPosition;
-    return [sx, sy, sz];
-  }, [trial.spawnPosition]);
+    return spaceflight ? [0, 0, 0] : trial.spawnPosition;
+  }, [spaceflight, trial.spawnPosition]);
 
   // Normalized minY so contraption sits cleanly on the pad in Build Mode
   const minY = useMemo(() => {
@@ -750,15 +750,15 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
     diagnostics.centerOfMass[2],
   ];
 
-  const skyColor = trialId === "canyon_jump" ? "#FBE2C7" : "#EEE6F2";
+  const skyColor = spaceflight ? "#060913" : trialId === "canyon_jump" ? "#FBE2C7" : "#EEE6F2";
 
   return (
     <>
       <color attach="background" args={[skyColor]} />
       <fog attach="fog" args={[skyColor, 48, 125]} />
 
-      <ambientLight intensity={0.78} />
-      <hemisphereLight args={["#FFF6E7", "#8E83A4", 0.55]} />
+      <ambientLight intensity={0.56} />
+      <hemisphereLight args={["#FFF6E7", "#8E83A4", 0.42]} />
       <directionalLight
         position={[18, 30, 18]}
         intensity={1.2}
@@ -786,29 +786,41 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
         />
       )}
 
-      {/* Always show the live 3D Stage & Wind Streaks so you design for the actual course! */}
-      <TrialArenaVisuals
-        trialId={trialId}
-        environment={environment}
-        phase={phase}
-        rivalPose={simSnap?.rival}
-        boulderPose={simSnap?.boulder}
-        wreckingBall={simSnap?.wreckingBall}
-        windmills={simSnap?.windmills}
-        clearedHoopIds={simSnap?.clearedHoopIds}
-      />
-      {previousRoute && previousRoute.length > 1 &&
-        (phase === "run" || cameraView === "scout") && (
-          <Line points={previousRoute} color="#6D28D9" lineWidth={3}
-            dashed dashSize={0.42} gapSize={0.27} raycast={NO_RAYCAST} />
-        )}
-      {completedRoute && completedRoute.length > 1 && (
-        <Line points={completedRoute} color="#0369A1" lineWidth={3} raycast={NO_RAYCAST} />
+      {spaceflight ? (
+        <>
+          <Starfield />
+          <gridHelper args={[16, 16, "#4c79a3", "#243a56"]} raycast={NO_RAYCAST} />
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} raycast={NO_RAYCAST}>
+            <ringGeometry args={[7.75, 7.95, 64]} />
+            <meshBasicMaterial color="#426b91" />
+          </mesh>
+        </>
+      ) : (
+        <>
+          <TrialArenaVisuals
+            trialId={trialId}
+            environment={environment}
+            phase={phase}
+            rivalPose={simSnap?.rival}
+            boulderPose={simSnap?.boulder}
+            wreckingBall={simSnap?.wreckingBall}
+            windmills={simSnap?.windmills}
+            clearedHoopIds={simSnap?.clearedHoopIds}
+          />
+          {previousRoute && previousRoute.length > 1 &&
+            (phase === "run" || cameraView === "scout") && (
+              <Line points={previousRoute} color="#6D28D9" lineWidth={3}
+                dashed dashSize={0.42} gapSize={0.27} raycast={NO_RAYCAST} />
+            )}
+          {completedRoute && completedRoute.length > 1 && (
+            <Line points={completedRoute} color="#0369A1" lineWidth={3} raycast={NO_RAYCAST} />
+          )}
+          <WindStreaks
+            wind={environment.wind}
+            origin={simSnap ? simSnap.contraption.position : buildBasePos}
+          />
+        </>
       )}
-      <WindStreaks
-        wind={environment.wind}
-        origin={simSnap ? simSnap.contraption.position : buildBasePos}
-      />
 
       {/* Build Mode: Contraption in-place on the Stage Launchpad + 3D Magnetic Sockets + CoM Plumb-Bob */}
       {phase === "build" && (

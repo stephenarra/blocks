@@ -18,7 +18,7 @@ const config = {
   async redirects() {
     return [
       { source: "/lite", destination: "/workshop", permanent: true },
-      { source: "/shipyard", destination: "/workshop?mode=spaceflight", permanent: true },
+      { source: "/shipyard", destination: "/workshop?mode=shipyard", permanent: true },
     ];
   },
 

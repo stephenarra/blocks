@@ -311,7 +311,7 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     label: "Shipyard",
     summary:
       "Socket-snapping starship workshop with thrust/balance diagnostics and arcade asteroid flight tests.",
-    route: "/workshop?mode=spaceflight",
+    route: "/workshop?mode=shipyard",
     shell: "workshop",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",

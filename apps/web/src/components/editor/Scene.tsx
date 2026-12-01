@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { OrbitControls, GizmoHelper, GizmoViewcube } from "@react-three/drei";
+import { OrbitControls, GizmoHelper, GizmoViewcube, PerformanceMonitor } from "@react-three/drei";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 
@@ -14,6 +14,10 @@ import PlaySimulation from "./PlaySimulation";
 import Wires from "./Wires";
 import { PerfSampler } from "./PerfHud";
 import { getEnvironmentPreset } from "./environments";
+import {
+  qualityOverrideFromSearch,
+  resolveRenderQuality,
+} from "./renderQuality";
 import { getTool } from "./tools/registry";
 import {
   useActions,
@@ -26,11 +30,23 @@ const DEFAULT_CAMERA_POS: [number, number, number] = [18, 15, 18];
 
 export default function Scene() {
   const [drag, setDrag] = useState(false);
+  const [quality, setQuality] = useState(1);
   const { executionMode, environment, showPerfHud } = useLocalState();
   const sharedState = useSharedState();
   const activeEnvironmentId = sharedState.environmentId ?? environment;
   const env = getEnvironmentPreset(activeEnvironmentId);
   const isEditing = executionMode !== "test";
+  const search = typeof window === "undefined" ? "" : window.location.search;
+  const qualityOverride = qualityOverrideFromSearch(search);
+  const batchOneChunk =
+    showPerfHud &&
+    isEditing &&
+    new URLSearchParams(search).get("perfBatch") === "1";
+  const { adaptive, dpr, shadowSize } = resolveRenderQuality(
+    typeof window === "undefined" ? 1 : window.devicePixelRatio,
+    qualityOverride,
+    quality
+  );
 
   const dragProps = {
     onDragStart: () => setDrag(true),
@@ -41,6 +57,7 @@ export default function Scene() {
     <Canvas
       data-testid="scene"
       shadows="percentage"
+      dpr={dpr}
       className="touch-none select-none"
       gl={{ alpha: false, antialias: true }}
       camera={{ fov: 45, position: DEFAULT_CAMERA_POS, near: 0.2, far: 300 }}
@@ -50,7 +67,16 @@ export default function Scene() {
       <fog attach="fog" args={[env.fogColor, env.fogNear, env.fogFar]} />
       <KeyboardEvents />
 
-      <Lights environmentId={activeEnvironmentId} />
+      <Lights environmentId={activeEnvironmentId} shadowSize={shadowSize} />
+      {adaptive && (
+        <PerformanceMonitor
+          factor={1}
+          step={0.2}
+          iterations={4}
+          bounds={(refreshrate) => (refreshrate > 100 ? [50, 90] : [40, 55])}
+          onChange={({ factor }) => setQuality(factor)}
+        />
+      )}
 
       <UserIndication />
       {isEditing && <SelectedCubes />}
@@ -68,7 +94,7 @@ export default function Scene() {
       ) : (
         <PointerControls {...dragProps}>
           <Background />
-          <Cubes />
+          <Cubes batchOneChunk={batchOneChunk} />
           <Wires />
         </PointerControls>
       )}
@@ -337,7 +363,17 @@ const Orbit = ({ drag }: { drag: boolean }) => {
   );
 };
 
-const Lights = ({ environmentId }: { environmentId: string }) => {
+const Lights = ({ environmentId, shadowSize }: { environmentId: string; shadowSize: number }) => {
+  const lightRef = useRef<THREE.DirectionalLight>(null);
+  useEffect(() => {
+    const shadow = lightRef.current?.shadow;
+    if (!shadow) return;
+    // Three retains the old shadow target until it is disposed.
+    return () => {
+      shadow.map?.dispose();
+      shadow.map = null;
+    };
+  }, [shadowSize]);
   const env = getEnvironmentPreset(environmentId);
   return (
     <>
@@ -345,11 +381,12 @@ const Lights = ({ environmentId }: { environmentId: string }) => {
         args={[env.hemiSky, env.hemiGround, env.hemiIntensity]}
       />
       <directionalLight
+        ref={lightRef}
         castShadow
         color={env.keyColor}
         intensity={env.keyIntensity}
         position={env.keyPosition}
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={[shadowSize, shadowSize]}
         shadow-bias={-0.0004}
         shadow-camera-left={-36}
         shadow-camera-right={36}

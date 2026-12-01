@@ -1,7 +1,6 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 import {
   createShipSceneFromBlueprint,
-  createTrialStarterParts,
   PROVING_TRIALS,
   type Part,
   type ProvingTrialId,
@@ -11,17 +10,13 @@ import {
 
 function useWorkshopDraftState() {
   const trial = useState<ProvingTrialId>("battle_bots");
-  const trialBuilds = useState(() =>
-    Object.fromEntries(
-      PROVING_TRIALS.map(({ id }) => [id, createTrialStarterParts(id)])
-    ) as Record<ProvingTrialId, Record<string, Part>>
-  );
+  const trialBuilds = useState<Partial<Record<ProvingTrialId, Record<string, Part>>>>({});
   const trialEnvironments = useState(() =>
     Object.fromEntries(
       PROVING_TRIALS.map(({ id, environment }) => [id, { ...environment }])
     ) as Record<ProvingTrialId, TrialEnvironment>
   );
-  const trialHistory = useState<Record<string, Part>[]>([]);
+  const trialHistory = useState<(Record<string, Part> | undefined)[]>([]);
   const wonTrials = useState<Record<string, boolean>>({});
   const shipParts = useState(() => createShipSceneFromBlueprint("dart").parts);
   const shipBlueprint = useState<ShipBlueprintId | null>("dart");

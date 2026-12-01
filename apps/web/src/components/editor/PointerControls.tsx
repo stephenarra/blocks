@@ -140,8 +140,9 @@ const resolveHit = (
     evt.faceIndex !== null
   ) {
     const cubes = evt.object.userData?.cubes as CubeRenderItem[] | undefined;
+    const instanceIndex = evt.instanceId ?? evt.batchId;
     const instancedCube =
-      evt.instanceId !== undefined ? cubes?.[evt.instanceId] : undefined;
+      instanceIndex !== undefined ? cubes?.[instanceIndex] : undefined;
 
     const cubeId =
       instancedCube?.id ?? (evt.object.userData?.id as string | undefined);
