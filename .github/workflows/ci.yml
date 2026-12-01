@@ -7,8 +7,8 @@ on:
     types: [opened, synchronize]
 
 env:
-  DATABASE_URL: "postgres://postgres:secret@localhost:5432"
-  DATABASE_URL_UNPOOLED: "postgres://postgres:secret@localhost:5432"
+  DATABASE_URL: "postgres://postgres:secret@localhost:5432/blocks"
+  DATABASE_URL_UNPOOLED: "postgres://postgres:secret@localhost:5432/blocks"
   GOOGLE_CLIENT_ID: "123"
   GOOGLE_CLIENT_SECRET: "123"
   NEXTAUTH_SECRET: "secret"
@@ -59,8 +59,11 @@ jobs:
           node-version: 22
           cache: "npm"
 
-      - name: Run Postgres and Redis
-        run: docker compose up -d
+      - name: Run Postgres
+        # docker-compose.yml defaults to host port 5439 for local dev; CI uses 5432.
+        env:
+          BLOCKS_PG_PORT: 5432
+        run: docker compose up -d --wait postgres
 
       - name: Install dependencies
         run: npm ci
