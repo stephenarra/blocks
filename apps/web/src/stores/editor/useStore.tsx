@@ -19,15 +19,19 @@ export const StoreContext = createContext<StoreProps>({} as never);
 export const StoreProvider = ({
   model,
   children,
+  sandbox,
+  offline,
 }: {
   model: Model;
+  sandbox?: boolean;
+  offline?: boolean;
   children: React.ReactNode;
 }) => {
   const [store, setStore] = useState<ReturnType<typeof createStore>>();
 
   useEffect(
     () => {
-      const _store = createStore(model);
+      const _store = createStore(model, { sandbox, offline });
       setStore(_store);
 
       return () => {
@@ -36,7 +40,7 @@ export const StoreProvider = ({
       };
     },
     // don't rebuild document for existing model
-    [model.id] // eslint-disable-line react-hooks/exhaustive-deps
+    [model.id, sandbox, offline] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   if (store === undefined) return null;

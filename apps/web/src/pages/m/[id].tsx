@@ -24,13 +24,13 @@ export default function Model() {
       <Head>
         <title>{model ? `${model.name} — Blocks Postcard` : "Blocks Postcard"}</title>
       </Head>
-      <div className="h-full w-full">
+      <div className="flex w-full flex-1 flex-col">
         {isLoading || !id ? (
-          <div className="flex h-[calc(100vh-4.5rem)] w-full items-center justify-center bg-slate-950 text-slate-400">
-            <Loader2 className="h-7 w-7 animate-spin" />
+          <div role="status" aria-label="Loading model" className="flex w-full flex-1 items-center justify-center bg-slate-950 text-slate-400">
+            <Loader2 aria-hidden="true" className="h-7 w-7 animate-spin" />
           </div>
         ) : !model ? (
-          <div className="flex h-[calc(100vh-4.5rem)] w-full items-center justify-center bg-slate-950 text-slate-300">
+          <div className="flex w-full flex-1 items-center justify-center bg-slate-950 text-slate-300">
             Model not found.
           </div>
         ) : (

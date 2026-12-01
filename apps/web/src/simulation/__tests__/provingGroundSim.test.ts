@@ -21,7 +21,41 @@ describe("ProvingGroundSimulation (Rapier 3D)", () => {
     // Contraption should have accelerated significantly forward (-Z)
     expect(snap.contraption.position[2]).toBeLessThan(startZ - 5);
     expect(snap.thrustersFiring).toBe(true);
+    expect(snap.firingThrusterIds).toEqual(
+      Object.keys(parts).filter((id) => parts[id]?.kind === "thruster")
+    );
     sim.dispose();
+  });
+
+  it("sheds impacted wheels on a hard Canyon Jump crash and restores them on retry", async () => {
+    const parts = createTrialStarterParts("canyon_jump");
+    const sim = await ProvingGroundSimulation.create("canyon_jump", parts);
+    let snap = sim.getSnapshot();
+    for (let i = 0; i < 120; i++) snap = sim.step(1 / 60, true);
+    expect(snap.debris).toEqual([]);
+
+    for (let i = 0; i < 60 && snap.debris.length === 0; i++) {
+      snap = sim.step(1 / 60, true);
+    }
+    expect(snap.debris.map(({ id }) => id).sort()).toEqual(["w_fl", "w_fr"]);
+    expect(sim.simParts.some(({ id }) => id === "w_fl")).toBe(false);
+    expect(sim.simParts.some(({ id }) => id === "core")).toBe(true);
+
+    expect(snap.detachments.map(({ partId, cause }) => [partId, cause]).sort()).toEqual([
+      ["w_fl", "impact"], ["w_fr", "impact"],
+    ]);
+    const detached = snap.debris[0];
+    const next = sim.step(1 / 60, true);
+    expect(next.debris.find(({ id }) => id === detached?.id)?.position)
+      .not.toEqual(detached?.position);
+    sim.dispose();
+
+    const retry = await ProvingGroundSimulation.create("canyon_jump", parts);
+    expect(next.detachments).toEqual(snap.detachments);
+    expect(retry.getSnapshot().debris).toEqual([]);
+    expect(retry.getSnapshot().detachments).toEqual([]);
+    expect(retry.simParts.some(({ id }) => id === "w_fl")).toBe(true);
+    retry.dispose();
   });
 
   it("fails Egg Drop when a bare unprotected Core hits the floor", async () => {
@@ -37,12 +71,18 @@ describe("ProvingGroundSimulation (Rapier 3D)", () => {
     };
     const sim = await ProvingGroundSimulation.create("egg_drop", bareCore);
     let snap = sim.getSnapshot();
+    expect(snap.landing).toBeNull();
     for (let i = 0; i < 150; i++) {
       snap = sim.step(1 / 60, false);
       if (snap.status !== "running") break;
     }
 
     expect(snap.status).toBe("failed");
+    for (let i = 0; i < 10 && !snap.landing; i++) {
+      snap = sim.step(1 / 60, false);
+    }
+    expect(snap.landing?.impactG).toBeGreaterThan(18);
+    expect(snap.landing?.position[1]).toBeCloseTo(0, 1);
     sim.dispose();
   });
 

@@ -2,11 +2,13 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
+import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
 import {
   evaluateSocketPlacement,
+  LITE_PART_SPECS,
   getOpenSockets,
   getPartDefinition,
-  rotateVectorByQuarterTurn,
+  type AssemblyAttachment,
   type OpenSocket,
   type Part,
   type Position,
@@ -45,19 +47,15 @@ export interface FlightHudSnapshot {
 }
 
 export interface ShipyardCanvasProps {
-  phase: "build" | "flight";
   parts: Record<string, Part>;
   diagnostics: ShipDiagnostics;
   activePartKind: ShipPartKind;
   removeMode: boolean;
   mirrorX: boolean;
   manualRotation: QuarterTurn | null;
-  flightRunId: number;
-  touchInputRef: React.MutableRefObject<FlightInput>;
   onPlaceAtSocket: (placement: SocketPlacementResult) => void;
   onRemovePart: (partId: string) => void;
   onHoverPlacementChange: (placement: SocketPlacementResult | null) => void;
-  onFlightHudUpdate: (snapshot: FlightHudSnapshot) => void;
 }
 
 // ── Shared Background Starfield ───────────────────────────────────────────────
@@ -111,6 +109,7 @@ const Starfield: React.FC<{ anchorZ?: number }> = ({ anchorZ = 0 }) => {
 
 const ShipPartMesh: React.FC<{
   part: Part;
+  geometry?: THREE.BufferGeometry;
   opacity?: number;
   transparent?: boolean;
   emissiveOverride?: string;
@@ -118,32 +117,35 @@ const ShipPartMesh: React.FC<{
   scale?: number;
 }> = ({
   part,
+  geometry,
   opacity = 1,
   transparent = false,
   emissiveOverride,
   emissiveIntensity,
   scale = 1,
 }) => {
-  const geometry = useMemo(() => getPartGeometry(part.kind), [part.kind]);
+  const shape = geometry ?? getPartGeometry(part.kind);
   const rotation = useMemo(
     () => quarterTurnToRadians(part.rotation),
     [part.rotation]
   );
 
+  const usesWheelPalette = shape.hasAttribute("color") && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
   const isMetallic = part.material === "metallic";
   const isGlossy = part.material === "glossy";
   const isEmissive = part.material === "emissive";
 
   return (
     <mesh
-      geometry={geometry}
+      geometry={shape}
       rotation={rotation}
       scale={scale}
       castShadow={!transparent}
       receiveShadow={!transparent}
     >
       <meshStandardMaterial
-        color={part.color}
+        color={usesWheelPalette ? "#FFFFFF" : part.color}
+        vertexColors={shape.hasAttribute("color") && !transparent}
         roughness={isGlossy ? 0.2 : isMetallic ? 0.28 : 0.52}
         metalness={isMetallic ? 0.72 : isGlossy ? 0.15 : 0.12}
         emissive={emissiveOverride ?? (isEmissive ? part.color : "#000000")}
@@ -198,17 +200,7 @@ const LaunchpadDeck: React.FC = () => {
 
 // ── Build Phase Scene ─────────────────────────────────────────────────────────
 
-const ShipyardBuildScene: React.FC<{
-  parts: Record<string, Part>;
-  diagnostics: ShipDiagnostics;
-  activePartKind: ShipPartKind;
-  removeMode: boolean;
-  mirrorX: boolean;
-  manualRotation: QuarterTurn | null;
-  onPlaceAtSocket: (placement: SocketPlacementResult) => void;
-  onRemovePart: (partId: string) => void;
-  onHoverPlacementChange: (placement: SocketPlacementResult | null) => void;
-}> = ({
+const ShipyardBuildScene: React.FC<ShipyardCanvasProps> = ({
   parts,
   diagnostics,
   activePartKind,
@@ -233,6 +225,8 @@ const ShipyardBuildScene: React.FC<{
     () => (removeMode ? [] : getOpenSockets(parts, activePartKind)),
     [parts, activePartKind, removeMode]
   );
+
+  const connectedGeometries = useMemo(() => getConnectedGeometries(parts, getPartGeometry), [parts]);
 
   const blockedSet = useMemo(
     () =>
@@ -340,6 +334,7 @@ const ShipyardBuildScene: React.FC<{
           >
             <ShipPartMesh
               part={part}
+              geometry={connectedGeometries.get(id)}
               emissiveOverride={
                 isRemoveHover
                   ? "#EF4444"
@@ -452,12 +447,18 @@ const ShipyardBuildScene: React.FC<{
 
 // ── Flight Phase Scene (Stage 2: 2.5D Angled-Chase Asteroid Run) ──────────────
 
-const ShipyardFlightScene: React.FC<{
-  blueprintParts: Record<string, Part>;
+export interface RocketCanvasProps {
+  parts: Record<string, Part>;
   flightRunId: number;
   touchInputRef: React.MutableRefObject<FlightInput>;
   onFlightHudUpdate: (snapshot: FlightHudSnapshot) => void;
-}> = ({ blueprintParts, flightRunId, touchInputRef, onFlightHudUpdate }) => {
+  attachment: AssemblyAttachment;
+  getGeometry: (kind: string) => THREE.BufferGeometry;
+}
+
+const RocketFlightScene: React.FC<RocketCanvasProps> = ({
+  parts, flightRunId, touchInputRef, onFlightHudUpdate, attachment, getGeometry,
+}) => {
   const { camera } = useThree();
   const keysRef = useRef<Set<string>>(new Set());
   const hudTimerRef = useRef(0);
@@ -466,18 +467,17 @@ const ShipyardFlightScene: React.FC<{
   const engine = useMemo(
     () =>
       new ShipFlightEngine(
-        blueprintParts,
+        parts,
         {
           onLaser: () => playLaserSound(),
           onAsteroidDestroy: () => playExplosionSound(),
           onPartHit: () => playWarningSound(),
-          onPartBreak: () => playExplosionSound(),
-          onShipDestroyed: () => playExplosionSound(),
+          onPartsDetached: () => playExplosionSound(),
         },
-        1337 + flightRunId * 97
+        1337 + flightRunId * 97,
+        attachment
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [flightRunId]
+    [parts, flightRunId, attachment]
   );
 
   // Keyboard listener for desktop piloting
@@ -557,6 +557,12 @@ const ShipyardFlightScene: React.FC<{
     setRenderTick((t) => (t + 1) % 100000);
   });
 
+  const livePartsCount = engine.liveParts.size;
+  const connectedGeometries = useMemo(() => {
+    if (livePartsCount === 0) return new Map<string, THREE.BufferGeometry>();
+    const liveParts = Object.fromEntries(Array.from(engine.liveParts, ([id, live]) => [id, live.part]));
+    return getConnectedGeometries(liveParts, getGeometry);
+  }, [engine, livePartsCount, getGeometry]);
   const livePartsArray = Array.from(engine.liveParts.values());
   const blockedExhaust = new Set(engine.diagnostics.blockedExhaustIds);
 
@@ -583,36 +589,32 @@ const ShipyardFlightScene: React.FC<{
           {livePartsArray.map((live) => {
             const isThruster =
               live.part.kind === "thruster" && !blockedExhaust.has(live.id);
-            const exhaustDir: Position = isThruster
-              ? rotateVectorByQuarterTurn([0, 0, 1], live.part.rotation)
-              : [0, 0, 1];
             const flameLen = engine.boosting ? 1.55 : 0.75;
 
             return (
               <group key={live.id} position={live.localPos}>
                 <ShipPartMesh
                   part={live.part}
+                  geometry={connectedGeometries.get(live.id)}
                   emissiveOverride={live.hitFlash > 0 ? "#FFFFFF" : undefined}
                   emissiveIntensity={live.hitFlash > 0 ? 1.2 : undefined}
                 />
                 {/* Glowing rocket exhaust plume */}
                 {isThruster && (
-                  <mesh
-                    geometry={flameGeo}
-                    position={[
-                      exhaustDir[0] * (0.65 + flameLen * 0.25),
-                      exhaustDir[1] * (0.65 + flameLen * 0.25),
-                      exhaustDir[2] * (0.65 + flameLen * 0.25),
-                    ]}
-                    rotation={[Math.PI / 2, 0, 0]}
-                    scale={[1, flameLen, 1]}
-                  >
-                    <meshBasicMaterial
-                      color={engine.boosting ? "#38BDF8" : "#FB923C"}
-                      transparent
-                      opacity={0.85}
-                    />
-                  </mesh>
+                  <group rotation={quarterTurnToRadians(live.part.rotation)}>
+                    <mesh
+                      geometry={flameGeo}
+                      position={[0, 0, 0.65 + flameLen * 0.25]}
+                      rotation={[Math.PI / 2, 0, 0]}
+                      scale={[1, flameLen, 1]}
+                    >
+                      <meshBasicMaterial
+                        color={engine.boosting ? "#38BDF8" : "#FB923C"}
+                        transparent
+                        opacity={0.85}
+                      />
+                    </mesh>
+                  </group>
                 )}
               </group>
             );
@@ -655,7 +657,7 @@ const ShipyardFlightScene: React.FC<{
       {engine.debris.map((d) => (
         <mesh
           key={d.id}
-          geometry={getPartGeometry(d.kind)}
+          geometry={getGeometry(d.kind)}
           position={[d.x, d.y, d.z]}
           rotation={[d.rotX, d.rotY, d.rotZ]}
           scale={d.scale}
@@ -674,7 +676,7 @@ const ShipyardFlightScene: React.FC<{
 
 // ── Main Exported Canvas ──────────────────────────────────────────────────────
 
-export const ShipyardCanvas: React.FC<ShipyardCanvasProps> = (props) => {
+const SpaceCanvas: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   return (
     <div className="relative h-full w-full select-none bg-[#060913]">
       <Canvas
@@ -698,27 +700,16 @@ export const ShipyardCanvas: React.FC<ShipyardCanvasProps> = (props) => {
           color="#38BDF8"
         />
 
-        {props.phase === "build" ? (
-          <ShipyardBuildScene
-            parts={props.parts}
-            diagnostics={props.diagnostics}
-            activePartKind={props.activePartKind}
-            removeMode={props.removeMode}
-            mirrorX={props.mirrorX}
-            manualRotation={props.manualRotation}
-            onPlaceAtSocket={props.onPlaceAtSocket}
-            onRemovePart={props.onRemovePart}
-            onHoverPlacementChange={props.onHoverPlacementChange}
-          />
-        ) : (
-          <ShipyardFlightScene
-            blueprintParts={props.parts}
-            flightRunId={props.flightRunId}
-            touchInputRef={props.touchInputRef}
-            onFlightHudUpdate={props.onFlightHudUpdate}
-          />
-        )}
+        {children}
       </Canvas>
     </div>
   );
 };
+
+export function ShipyardCanvas(props: ShipyardCanvasProps) {
+  return <SpaceCanvas><ShipyardBuildScene {...props} /></SpaceCanvas>;
+}
+
+export function RocketCanvas(props: RocketCanvasProps) {
+  return <SpaceCanvas><RocketFlightScene {...props} /></SpaceCanvas>;
+}

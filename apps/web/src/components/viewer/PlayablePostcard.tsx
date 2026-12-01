@@ -31,10 +31,11 @@ import {
   getVisibleParts,
 } from "@blocks/core";
 import { CubesRenderer } from "@/components/editor/Cubes";
+import { getPartGeometry } from "@/components/editor/parts/geometries";
 import PlaySimulation from "@/components/editor/PlaySimulation";
 import { getEnvironmentPreset } from "@/components/editor/environments";
 import {
-  ShipyardCanvas,
+  RocketCanvas,
   type FlightHudSnapshot,
 } from "@/components/shipyard/ShipyardCanvas";
 import {
@@ -228,25 +229,18 @@ export default function PlayablePostcard({
   return (
     <div
       className={`relative w-full overflow-hidden text-white ${
-        embedded ? "h-screen" : "h-full min-h-[calc(100vh-4.5rem)]"
+        embedded ? "h-screen" : "flex-1"
       }`}
       style={{ backgroundColor: env.background }}
     >
       {/* 3D Canvas Stage */}
       {mode === "flight" && isShip ? (
-        <ShipyardCanvas
-          phase="flight"
+        <RocketCanvas
           parts={state.parts}
-          diagnostics={shipDiag}
-          activePartKind="hull"
-          removeMode={false}
-          mirrorX={false}
-          manualRotation={null}
+          attachment="ports"
+          getGeometry={getPartGeometry}
           flightRunId={1}
           touchInputRef={flightInputRef}
-          onPlaceAtSocket={() => {}}
-          onRemovePart={() => {}}
-          onHoverPlacementChange={() => {}}
           onFlightHudUpdate={setFlightHud}
         />
       ) : (
@@ -419,10 +413,11 @@ export default function PlayablePostcard({
         <div className="pointer-events-auto absolute right-4 top-20 z-20 w-full max-w-md rounded-2xl border border-white/15 bg-slate-900/95 p-4 text-white shadow-2xl backdrop-blur-md sm:right-6">
           <div className="flex items-center justify-between">
             <span className="text-xs font-black uppercase tracking-wider text-sky-300">
-              Embed Playable Postcard
+              Embed this model
             </span>
             <button
               type="button"
+              aria-label="Close embed panel"
               onClick={() => setShowEmbedModal(false)}
               className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
             >
@@ -430,7 +425,7 @@ export default function PlayablePostcard({
             </button>
           </div>
           <p className="mt-1 text-xs text-slate-400">
-            Paste this into any portfolio, Notion page, or blog for an interactive 3D toy.
+            Copy the code to embed this model on another page.
           </p>
           <pre className="mt-2.5 overflow-x-auto rounded-xl border border-white/10 bg-slate-950 p-3 font-mono text-[11px] text-sky-200">
             {embedSnippet}
@@ -441,7 +436,7 @@ export default function PlayablePostcard({
               target="_blank"
               className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 hover:text-white"
             >
-              Preview Embed <ExternalLink className="h-3 w-3" />
+              Preview <ExternalLink className="h-3 w-3" />
             </Link>
             <button
               type="button"

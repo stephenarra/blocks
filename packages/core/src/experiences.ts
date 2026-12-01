@@ -276,10 +276,10 @@ export interface ExperienceProfile {
 export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
   {
     id: "lite",
-    label: "Stage Runner",
+    label: "Build & Race",
     summary:
       "Visible-level 3D physics stages with wings, buoyancy, windmills, and 1-click Studio handoff.",
-    route: "/lite",
+    route: "/workshop",
     shell: "workshop",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
@@ -311,7 +311,7 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     label: "Shipyard",
     summary:
       "Socket-snapping starship workshop with thrust/balance diagnostics and arcade asteroid flight tests.",
-    route: "/shipyard",
+    route: "/workshop?mode=spaceflight",
     shell: "workshop",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",

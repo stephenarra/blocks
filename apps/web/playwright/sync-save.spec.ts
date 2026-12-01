@@ -8,7 +8,7 @@ test.describe("editor sync & persistence smoke", () => {
     page,
   }) => {
     await page.goto("/dashboard");
-    await page.getByRole("button", { name: "Create New" }).click();
+    await page.getByRole("button", { name: "New model" }).click();
     await expect(page).toHaveURL(/\/m\/[^/]+\/edit/);
 
     const editUrl = page.url();

@@ -107,7 +107,7 @@ const createEggDropSolution = (): Record<string, Part> => ({
   retro_r: makePart("thruster", [1, 0, 0], [1, 0, 0]),
 });
 
-describe("Stage Runner Solvability Verification (all 9 stages)", () => {
+describe("Build & Race Solvability Verification (all 9 stages)", () => {
   const solutions: Record<
     ProvingTrialId,
     { parts: () => Record<string, Part>; policy: PilotPolicy }

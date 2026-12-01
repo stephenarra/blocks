@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeShip,
+  buildAssemblyTopology,
   createShipSceneFromBlueprint,
   DEFAULT_LAYER_ID,
   evaluateSocketPlacement,
@@ -15,6 +16,30 @@ describe("@blocks/core sockets & ship diagnostics", () => {
     expect(rotateVectorByQuarterTurn([0, 0, -1], [0, 1, 0])).toEqual([-1, 0, 0]);
     expect(rotateVectorByQuarterTurn([0, 0, -1], [0, 2, 0])).toEqual([0, 0, 1]);
     expect(rotateVectorByQuarterTurn([-1, 0, 0], [0, 0, 2])).toEqual([1, 0, 0]);
+  });
+
+  it("distinguishes grid adjacency from structural port mates", () => {
+    const topology = buildAssemblyTopology({
+      root: { kind: "wing", position: [0, 0, 0], rotation: [0, 0, 0] },
+      tip: { kind: "wing", position: [1, 0, 0], rotation: [0, 0, 0] },
+      rear: { kind: "wing", position: [0, 0, 1], rotation: [0, 0, 0] },
+    });
+
+    expect(topology.neighbor("root", [0, 0, 1])).toBe("rear");
+    expect(topology.mates("root")).toEqual([{
+      partId: "root", portId: "mount_right", neighborId: "tip", neighborPortId: "mount_left",
+    }]);
+    expect([...topology.connectedTo("root")]).toEqual(["root", "tip"]);
+  });
+
+  it("keeps opposed signal ports out of structural reachability", () => {
+    const topology = buildAssemblyTopology({
+      source: { kind: "and_gate", position: [0, 0, 0], rotation: [0, 0, 0] },
+      receiver: { kind: "or_gate", position: [1, 0, 0], rotation: [0, 0, 0] },
+    });
+    expect(topology.neighbor("source", [1, 0, 0])).toBe("receiver");
+    expect(topology.mates("source")).toEqual([]);
+    expect([...topology.connectedTo("source")]).toEqual(["source"]);
   });
 
   it("discovers open sockets around a cockpit and auto-orients thrusters, wings, and dorsal blasters", () => {

@@ -2,10 +2,13 @@ import {
   analyzeShip,
   getPartDefinition,
   rotateVectorByQuarterTurn,
+  type AssemblyAttachment,
   type Part,
+  type PartDetachedEvent,
   type Position,
   type ShipDiagnostics,
 } from "@blocks/core";
+import { Euler, Quaternion } from "three";
 
 export interface FlightInput {
   /** -1 (steer left) to +1 (steer right) */
@@ -84,7 +87,7 @@ export interface FlightEvents {
   onLaser?: () => void;
   onAsteroidDestroy?: () => void;
   onPartHit?: () => void;
-  onPartBreak?: (count: number) => void;
+  onPartsDetached?: (events: readonly PartDetachedEvent[]) => void;
   onShipDestroyed?: () => void;
 }
 
@@ -136,12 +139,13 @@ export class ShipFlightEngine {
   constructor(
     blueprintParts: Record<string, Part>,
     events: FlightEvents = {},
-    seed = 1337
+    seed = 1337,
+    private readonly attachment: AssemblyAttachment = "ports"
   ) {
     this.events = events;
     this.rngState = seed;
 
-    const initialDiag = analyzeShip(blueprintParts);
+    const initialDiag = analyzeShip(blueprintParts, attachment);
     this.diagnostics = initialDiag;
 
     const corePart = initialDiag.coreId
@@ -214,12 +218,12 @@ export class ShipFlightEngine {
     for (const [id, live] of this.liveParts.entries()) {
       record[id] = live.part;
     }
-    this.diagnostics = analyzeShip(record);
+    this.diagnostics = analyzeShip(record, this.attachment);
   }
 
   private spawnPartDebris(part: Part, localPos: Position) {
     const [wx, wy, wz] = this.localToWorld(localPos);
-    this.debris.push({
+    const chunk: DebrisChunk = {
       id: this.nextEntityId++,
       kind: part.kind,
       color: part.color,
@@ -237,7 +241,9 @@ export class ShipFlightEngine {
       spinZ: (this.rand() - 0.5) * 8,
       scale: 0.9,
       ttl: 2.6,
-    });
+    };
+    this.debris.push(chunk);
+    return chunk;
   }
 
   private spawnSparks(x: number, y: number, z: number, color: string, count: number) {
@@ -306,12 +312,22 @@ export class ShipFlightEngine {
       return;
     }
 
-    // Destroy this part
-    this.liveParts.delete(partId);
-    this.spawnPartDebris(live.part, live.localPos);
+    const detachments: PartDetachedEvent[] = [];
+    const detach = (piece: LiveShipPart, cause: PartDetachedEvent["cause"]) => {
+      this.liveParts.delete(piece.id);
+      const chunk = this.spawnPartDebris(piece.part, piece.localPos);
+      detachments.push({
+        type: "partDetached",
+        partId: piece.id,
+        cause,
+        position: [chunk.x, chunk.y, chunk.z],
+        quaternion: new Quaternion().setFromEuler(new Euler(chunk.rotX, chunk.rotY, chunk.rotZ)).toArray(),
+      });
+    };
+
+    detach(live, "damage");
     const [wx, wy, wz] = this.localToWorld(live.localPos);
     this.spawnSparks(wx, wy, wz, "#F97316", 6);
-    let brokenCount = 1;
 
     // Re-run core connectivity graph to shear off orphaned wings/thrusters!
     this.recomputeDiagnostics();
@@ -319,13 +335,12 @@ export class ShipFlightEngine {
     if (!this.diagnostics.hasCore) {
       // Cockpit destroyed — explode remaining parts
       for (const remaining of this.liveParts.values()) {
-        this.spawnPartDebris(remaining.part, remaining.localPos);
-        brokenCount += 1;
+        detach(remaining, "loss_of_support");
       }
-      this.liveParts.clear();
-      this.partsLost += brokenCount;
+      this.partsLost += detachments.length;
       this.status = "destroyed";
       this.cameraShake = 1;
+      this.events.onPartsDetached?.(detachments);
       this.events.onShipDestroyed?.();
       return;
     }
@@ -333,14 +348,12 @@ export class ShipFlightEngine {
     for (const detachedId of this.diagnostics.detachedIds) {
       const detached = this.liveParts.get(detachedId);
       if (!detached) continue;
-      this.liveParts.delete(detachedId);
-      this.spawnPartDebris(detached.part, detached.localPos);
-      brokenCount += 1;
+      detach(detached, "loss_of_support");
     }
 
-    this.partsLost += brokenCount;
+    this.partsLost += detachments.length;
     this.recomputeDiagnostics();
-    this.events.onPartBreak?.(brokenCount);
+    this.events.onPartsDetached?.(detachments);
   }
 
   private fireBlasters() {

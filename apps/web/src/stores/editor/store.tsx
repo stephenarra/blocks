@@ -12,13 +12,18 @@ import {
   COLOR_MODE,
   coordKey,
   createDefaultSceneState,
+  createDefaultPart,
+  PartSchema,
   DEFAULT_LAYER_ID,
+  DEFAULT_PART_KIND,
   DEFAULT_ROTATION,
   DRAW_MODE,
   ERASE_MODE,
   expandSymmetryPositions,
   EXTRUDE_MODE,
   getPartIdsInBounds,
+  getPositionsFromBounds,
+  getSpherePositions,
   getStampDefinition,
   readSceneStateFromYDoc,
   registerStamp,
@@ -50,6 +55,9 @@ import {
 } from "@blocks/core";
 import {
   collectNewRemoteActions,
+  isLocalPhysicsHost,
+  isPartStatic,
+  SANDBOX_JOINED_FIELD,
   sendRemoteSimAction,
   type SimAwarenessLike,
 } from "@/simulation";
@@ -179,7 +187,10 @@ if (typeof window !== "undefined") {
   }
 }
 
-export const createStore = (model: Model) => {
+export const createStore = (
+  model: Model,
+  options?: { sandbox?: boolean; offline?: boolean }
+) => {
   const sharedState = proxy<SharedState>(createDefaultSceneState());
   const localState = proxy<LocalState>(cloneDeep(DEFAULT_LOCAL_STATE));
   let spatialIndex: SpatialIndex = buildSpatialIndex(sharedState.parts);
@@ -215,13 +226,57 @@ export const createStore = (model: Model) => {
     pruneSelected();
   };
 
-  sync = createRoomSync(model, syncFromYDoc);
+  sync = createRoomSync(model, syncFromYDoc, !options?.offline);
   syncFromYDoc();
+
+  const loosePartRequests: { id: string; part: Part | null }[] = [];
+  const sandbox = options?.sandbox ? sync.ydoc.getMap("sandbox") : null;
+  const syncSandboxTransport = (event?: Y.YMapEvent<unknown>) => {
+    const running = sandbox?.get("paused") !== true;
+    localState.executionMode = running ? "live" : "edit";
+    localState.playMode = running;
+    const reset = event?.keysChanged.has("reset");
+    if (!running || reset) loosePartRequests.length = 0;
+    if (reset) localState.physicsResetSeq += 1;
+  };
+  if (sandbox) {
+    sandbox.observe(syncSandboxTransport);
+    syncSandboxTransport();
+  }
 
   let lastAwarenessPosSentAt = 0;
   const AWARENESS_POSITION_THROTTLE_MS = 80;
   const lastRoomActionByClient = new Map<number, number>();
   const awarenessLike = sync.provider.awareness as unknown as SimAwarenessLike;
+
+  const enqueueLooseParts = (
+    clientId: number,
+    actionId: number,
+    parts: Part[]
+  ) => {
+    parts.forEach((part, index) => {
+      loosePartRequests.push({ id: `loose_${clientId}_${actionId}_${index}`, part });
+    });
+  };
+  const requestLooseParts = (parts: Part[]) => {
+    if (!parts.length) return [];
+    const action = sendRemoteSimAction(awarenessLike, {
+      type: "spawn_loose_parts",
+      parts,
+    });
+    if (isLocalPhysicsHost(awarenessLike)) {
+      enqueueLooseParts(awarenessLike.clientID, action.id, parts);
+    }
+    return parts.map((_, index) => `loose_${awarenessLike.clientID}_${action.id}_${index}_part`);
+  };
+
+  const enqueueLooseRemovals = (ids: string[]) => {
+    for (const id of ids) {
+      loosePartRequests.push({ id: id.slice(0, -"_part".length), part: null });
+    }
+  };
+  const isLoosePartId = (id: unknown): id is string =>
+    typeof id === "string" && /^loose_\d+_\d+_\d+_part$/.test(id);
 
   const handleRoomSimAwareness = () => {
     if (typeof awarenessLike.getStates !== "function") return;
@@ -230,7 +285,28 @@ export const createStore = (model: Model) => {
       lastRoomActionByClient
     );
     for (const action of actionsFromPeers) {
-      if (action.type === "set_test_running") {
+      if (
+        action.type === "spawn_loose_parts" &&
+        action.clientId !== undefined &&
+        sandbox &&
+        localState.executionMode === "live" &&
+        isLocalPhysicsHost(awarenessLike) &&
+        Array.isArray(action.parts)
+      ) {
+        const parts = action.parts.flatMap((part) => {
+          const result = PartSchema.safeParse(part);
+          return result.success ? [result.data] : [];
+        });
+        enqueueLooseParts(action.clientId, action.id, parts);
+      } else if (
+        action.type === "remove_loose_parts" &&
+        sandbox &&
+        localState.executionMode === "live" &&
+        isLocalPhysicsHost(awarenessLike) &&
+        Array.isArray(action.ids)
+      ) {
+        enqueueLooseRemovals(action.ids.filter(isLoosePartId));
+      } else if (action.type === "set_test_running" && !sandbox) {
         localState.playMode = action.running;
         localState.executionMode = action.running ? "test" : "edit";
         if (action.running) {
@@ -249,6 +325,7 @@ export const createStore = (model: Model) => {
   sync.provider.awareness.setLocalState({
     ...pick(DEFAULT_LOCAL_STATE, AWARENESS_PROPS),
     name: "Unknown",
+    ...(sandbox && { [SANDBOX_JOINED_FIELD]: Date.now() }),
   });
 
   const actions = {
@@ -256,10 +333,52 @@ export const createStore = (model: Model) => {
      * Execute any serializable @blocks/core Command atomically against the Y.Doc.
      */
     dispatch: (command: Command, options?: DispatchOptions): CommandResult => {
+      const isLiveSandbox = sandbox && localState.executionMode === "live";
+      if (
+        isLiveSandbox &&
+        (command.type === "add_parts" || command.type === "fill_box" || command.type === "fill_sphere") &&
+        !isPartStatic({ kind: command.kind ?? DEFAULT_PART_KIND, props: command.props })
+      ) {
+        const positions = command.type === "add_parts"
+          ? command.positions
+          : command.type === "fill_box"
+            ? getPositionsFromBounds(command.bounds)
+            : getSpherePositions(command.center, command.radius, {
+                bounds: sharedState.bounds,
+                hollow: command.hollow,
+              });
+        const createdPartIds = sharedState.layers[command.layer]?.visible
+          ? requestLooseParts(positions.map((position) => createDefaultPart({
+              ...command,
+              position,
+              scale: command.type === "add_parts" ? command.scale : undefined,
+            })))
+          : [];
+        return {
+          changed: createdPartIds.length > 0,
+          createdPartIds,
+          removedPartIds: [],
+          updatedPartIds: [],
+        };
+      }
+
+      const looseIds = isLiveSandbox && command.type === "remove_parts"
+        ? command.ids.filter(isLoosePartId)
+        : [];
+      if (looseIds.length) {
+        sendRemoteSimAction(awarenessLike, { type: "remove_loose_parts", ids: looseIds });
+        if (isLocalPhysicsHost(awarenessLike)) enqueueLooseRemovals(looseIds);
+      }
+
       const result = applyCommandToYDoc(sync.ydoc, command, {
         spatialIndex,
         origin: LOCAL_ORIGIN,
       });
+
+      if (looseIds.length) {
+        result.changed = true;
+        result.removedPartIds.push(...looseIds);
+      }
 
       if (result.changed) {
         if (
@@ -367,10 +486,13 @@ export const createStore = (model: Model) => {
     },
 
     triggerLiveDrop: (kind: "sphere" | "patrol_bot") => {
-      localState.liveDropRequest = {
-        seq: (localState.liveDropRequest?.seq ?? 0) + 1,
+      requestLooseParts([createDefaultPart({
+        position: [0, kind === "sphere" ? 7.5 : 2.5, 0],
         kind,
-      };
+        color: kind === "sphere" ? "#F97316" : "#22C55E",
+        material: "glossy",
+        layer: DEFAULT_LAYER_ID,
+      })]);
     },
 
     updateSelectedProps: (patch: Record<string, unknown>) => {
@@ -814,6 +936,10 @@ export const createStore = (model: Model) => {
       options?: { broadcast?: boolean }
     ) => {
       const running = executionMode !== "edit";
+      if (sandbox) {
+        sandbox.set("paused", !running);
+        return;
+      }
       localState.executionMode = executionMode;
       localState.playMode = running;
       if (executionMode === "test") {
@@ -845,14 +971,21 @@ export const createStore = (model: Model) => {
       actions.dispatch({ type: "set_workspace_mode", mode: workspaceMode });
       localState.selected = [];
       localState.wireSourcePartId = null;
-      localState.executionMode = "edit";
-      localState.playMode = false;
+      if (!sandbox) {
+        localState.executionMode = "edit";
+        localState.playMode = false;
+      }
       if (workspaceMode === "sculpt" && localState.mode === WIRE_MODE) {
         actions.setMode(DRAW_MODE);
       }
     },
 
     resetPhysics: (options?: { broadcast?: boolean }) => {
+      if (sandbox) {
+        const reset = sandbox.get("reset");
+        sandbox.set("reset", (typeof reset === "number" ? reset : 0) + 1);
+        return;
+      }
       localState.physicsResetSeq += 1;
       if (
         options?.broadcast !== false &&
@@ -1039,6 +1172,7 @@ export const createStore = (model: Model) => {
 
   return {
     id: model.id,
+    drainLoosePartRequests: () => loosePartRequests.splice(0),
     ydoc: sync.ydoc,
     localState,
     sharedState,
@@ -1048,6 +1182,7 @@ export const createStore = (model: Model) => {
     actions,
     flush: sync.flush,
     destroy: () => {
+      sandbox?.unobserve(syncSandboxTransport);
       if (typeof awarenessLike.off === "function") {
         awarenessLike.off("change", handleRoomSimAwareness);
       }

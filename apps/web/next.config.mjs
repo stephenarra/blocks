@@ -15,6 +15,13 @@ const config = {
     domains: ["lh3.googleusercontent.com"],
   },
 
+  async redirects() {
+    return [
+      { source: "/lite", destination: "/workshop", permanent: true },
+      { source: "/shipyard", destination: "/workshop?mode=spaceflight", permanent: true },
+    ];
+  },
+
   transpilePackages: ["database", "@blocks/core"],
   
   /** We already do linting and typechecking as separate tasks in CI */

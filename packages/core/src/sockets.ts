@@ -1,4 +1,4 @@
-import { coordKey } from "./math";
+import { coordKey, FACE_DIRECTIONS } from "./math";
 import {
   DEFAULT_ROTATION,
   getPartDefinition,
@@ -142,6 +142,96 @@ const normalsOpposite = (
   b: readonly [number, number, number]
 ): boolean => a[0] === -b[0] && a[1] === -b[1] && a[2] === -b[2];
 
+const STRUCTURAL_PORT_KINDS = new Set<PartPort["kind"]>(["structural", "mount", "axle", "pin"]);
+
+export type AssemblyAttachment = "ports" | "faces";
+
+type TopologyPart = Pick<Part, "kind" | "position" | "rotation">;
+
+export interface AssemblyMate {
+  partId: string;
+  portId: string;
+  neighborId: string;
+  neighborPortId: string;
+}
+
+/** Derived relationships for socket builds on the unit grid. */
+export function buildAssemblyTopology(parts: Readonly<Record<string, TopologyPart>>) {
+  const byPosition = new Map(Object.entries(parts).map(([id, part]) => [
+    coordKey(part.position), id,
+  ]));
+  const portsById = new Map<string, readonly WorldPort[]>();
+  const mateCache = new Map<string, readonly AssemblyMate[]>();
+
+  function partAt(position: Position) {
+    return byPosition.get(coordKey(position));
+  }
+
+  function neighbor(partId: string, direction: Position, distance = 1) {
+    const position = Object.hasOwn(parts, partId) ? parts[partId]?.position : undefined;
+    if (!position) return undefined;
+    return partAt([
+      position[0] + direction[0] * distance,
+      position[1] + direction[1] * distance,
+      position[2] + direction[2] * distance,
+    ]);
+  }
+
+  function worldPorts(partId: string): readonly WorldPort[] {
+    const cached = portsById.get(partId);
+    if (cached) return cached;
+    const part = Object.hasOwn(parts, partId) ? parts[partId] : undefined;
+    if (!part) return [];
+    const ports = getWorldPortsForPart(partId, part);
+    portsById.set(partId, ports);
+    return ports;
+  }
+
+  function mates(partId: string): readonly AssemblyMate[] {
+    const cached = mateCache.get(partId);
+    if (cached) return cached;
+    const result: AssemblyMate[] = [];
+    for (const wp of worldPorts(partId)) {
+      if (!STRUCTURAL_PORT_KINDS.has(wp.port.kind)) continue;
+      const neighborId = partAt(wp.targetPos);
+      if (neighborId === undefined || neighborId === partId) continue;
+      for (const np of worldPorts(neighborId)) {
+        if (STRUCTURAL_PORT_KINDS.has(np.port.kind) &&
+            normalsOpposite(wp.worldNormal, np.worldNormal) && canPortsMate(wp.port, np.port)) {
+          result.push({ partId, portId: wp.port.id, neighborId, neighborPortId: np.port.id });
+        }
+      }
+    }
+    mateCache.set(partId, result);
+    return result;
+  }
+
+  function connectedTo(partId: string, attachment: AssemblyAttachment = "ports") {
+    const connected = new Set<string>();
+    if (!Object.hasOwn(parts, partId)) return connected;
+    connected.add(partId);
+    for (const id of connected) {
+      if (attachment === "ports") {
+        for (const mate of mates(id)) connected.add(mate.neighborId);
+      } else {
+        for (const direction of FACE_DIRECTIONS) {
+          const neighborId = neighbor(id, direction);
+          if (neighborId !== undefined) connected.add(neighborId);
+        }
+      }
+    }
+    return connected;
+  }
+
+  function openMirrorPosition(position: Position): Position | undefined {
+    if (position[0] === 0) return undefined;
+    const mirrored: Position = [-position[0], position[1], position[2]];
+    return partAt(mirrored) === undefined ? mirrored : undefined;
+  }
+
+  return { partAt, neighbor, mates, connectedTo, worldPorts, openMirrorPosition };
+}
+
 const hasMatingPortAtRotation = (
   candidateKind: string,
   rotation: QuarterTurn,
@@ -206,19 +296,14 @@ export const getOpenSockets = (
   parts: Record<string, Pick<Part, "kind" | "position" | "rotation">>,
   candidateKind: string
 ): OpenSocket[] => {
-  const occupied = new Set<string>();
-  for (const part of Object.values(parts)) {
-    occupied.add(coordKey(part.position));
-  }
-
+  const topology = buildAssemblyTopology(parts);
   const byTarget = new Map<string, OpenSocket>();
 
-  for (const [partId, part] of Object.entries(parts)) {
-    const worldPorts = getWorldPortsForPart(partId, part);
-    for (const wp of worldPorts) {
+  for (const partId of Object.keys(parts)) {
+    for (const wp of topology.worldPorts(partId)) {
       if (!wp.port.accepts || wp.port.accepts.length === 0) continue;
       const key = coordKey(wp.targetPos);
-      if (occupied.has(key)) continue;
+      if (topology.partAt(wp.targetPos) !== undefined) continue;
 
       const autoRotation = computeBestSocketRotation(
         candidateKind,
@@ -255,13 +340,8 @@ export const evaluateSocketPlacement = (
   rotation: QuarterTurn,
   mirrorX = false
 ): SocketPlacementResult => {
-  const key = coordKey(targetPos);
-  const occupied = new Map<string, { id: string; part: Part }>();
-  for (const [id, part] of Object.entries(parts)) {
-    occupied.set(coordKey(part.position), { id, part });
-  }
-
-  if (occupied.has(key)) {
+  const topology = buildAssemblyTopology(parts);
+  if (topology.partAt(targetPos) !== undefined) {
     return {
       position: targetPos,
       rotation,
@@ -279,10 +359,9 @@ export const evaluateSocketPlacement = (
   });
 
   for (const cp of candidatePorts) {
-    const neighbor = occupied.get(coordKey(cp.targetPos));
-    if (!neighbor) continue;
-    const neighborPorts = getWorldPortsForPart(neighbor.id, neighbor.part);
-    for (const np of neighborPorts) {
+    const neighborId = topology.partAt(cp.targetPos);
+    if (neighborId === undefined) continue;
+    for (const np of topology.worldPorts(neighborId)) {
       if (normalsOpposite(cp.worldNormal, np.worldNormal) && canPortsMate(cp.port, np.port)) {
         mated = true;
         break;
@@ -313,28 +392,17 @@ export const evaluateSocketPlacement = (
     },
   };
 
-  let mirrorPosition: Position | undefined;
+  const mirrorPosition = mirrorX ? topology.openMirrorPosition(targetPos) : undefined;
   let mirrorRotation: QuarterTurn | undefined;
-
-  if (mirrorX && targetPos[0] !== 0) {
-    const mp: Position = [-targetPos[0], targetPos[1], targetPos[2]];
-    const mKey = coordKey(mp);
-    if (!occupied.has(mKey)) {
-      const mr =
-        candidateKind === "wing"
-          ? ([rotation[0], rotation[1], (rotation[2] + 2) % 4] as QuarterTurn)
-          : mirrorQuarterTurnX(rotation);
-      mirrorPosition = mp;
-      mirrorRotation = mr;
-      nextParts.__preview_mirror__ = {
-        position: mp,
-        rotation: mr,
-        kind: candidateKind,
-        color: "#FFFFFF",
-        layer: DEFAULT_LAYER_ID,
-        material: "matte",
-      };
-    }
+  if (mirrorPosition) {
+    mirrorRotation = candidateKind === "wing"
+      ? [rotation[0], rotation[1], (rotation[2] + 2) % 4] as QuarterTurn
+      : mirrorQuarterTurnX(rotation);
+    nextParts.__preview_mirror__ = {
+      ...nextParts.__preview__!,
+      position: mirrorPosition,
+      rotation: mirrorRotation,
+    };
   }
 
   const diag = analyzeShip(nextParts);
@@ -381,54 +449,13 @@ export const evaluateSocketPlacement = (
  * Used both live in the Shipyard HUD and on every impact in Stage 2 Flight!
  */
 export const analyzeShip = (
-  parts: Record<string, Pick<Part, "kind" | "position" | "rotation">>
+  parts: Readonly<Record<string, TopologyPart>>,
+  attachment: AssemblyAttachment = "ports"
 ): ShipDiagnostics => {
   const entries = Object.entries(parts);
-  const byCoord = new Map<string, { id: string; part: Pick<Part, "kind" | "position" | "rotation"> }>();
-  let coreId: string | null = null;
-
-  for (const [id, part] of entries) {
-    byCoord.set(coordKey(part.position), { id, part });
-    const def = getPartDefinition(part.kind);
-    if (def.ship?.isCore && !coreId) {
-      coreId = id;
-    }
-  }
-
-  // Precompute world ports per part
-  const worldPortsById = new Map<string, WorldPort[]>();
-  for (const [id, part] of entries) {
-    worldPortsById.set(id, getWorldPortsForPart(id, part));
-  }
-
-  // BFS from Cockpit Core across valid mated port pairs
-  const attachedSet = new Set<string>();
-  if (coreId) {
-    const queue: string[] = [coreId];
-    attachedSet.add(coreId);
-
-    while (queue.length > 0) {
-      const currentId = queue.shift()!;
-      const ports = worldPortsById.get(currentId) ?? [];
-
-      for (const wp of ports) {
-        if (!wp.port.accepts || wp.port.accepts.length === 0) continue;
-        const neighbor = byCoord.get(coordKey(wp.targetPos));
-        if (!neighbor || attachedSet.has(neighbor.id)) continue;
-
-        const neighborPorts = worldPortsById.get(neighbor.id) ?? [];
-        const mates = neighborPorts.some(
-          (np) =>
-            normalsOpposite(wp.worldNormal, np.worldNormal) &&
-            canPortsMate(wp.port, np.port)
-        );
-        if (mates) {
-          attachedSet.add(neighbor.id);
-          queue.push(neighbor.id);
-        }
-      }
-    }
-  }
+  const topology = buildAssemblyTopology(parts);
+  const coreId = entries.find(([, part]) => getPartDefinition(part.kind).ship?.isCore)?.[0] ?? null;
+  const attachedSet = coreId ? topology.connectedTo(coreId, attachment) : new Set<string>();
 
   const attachedIds: string[] = [];
   const detachedIds: string[] = [];
@@ -445,7 +472,7 @@ export const analyzeShip = (
   const blockedMuzzleSet = new Set<string>();
 
   for (const id of attachedIds) {
-    const ports = worldPortsById.get(id) ?? [];
+    const ports = topology.worldPorts(id);
     for (const wp of ports) {
       if (wp.port.kind === "exhaust") {
         // Check 2 cells behind the nozzle for unobstructed thrust
@@ -455,7 +482,7 @@ export const analyzeShip = (
             wp.targetPos[1] + wp.worldNormal[1] * (step - 1),
             wp.targetPos[2] + wp.worldNormal[2] * (step - 1),
           ];
-          if (byCoord.has(coordKey(checkPos))) {
+          if (topology.partAt(checkPos) !== undefined) {
             blockedExhaustSet.add(id);
             break;
           }
@@ -468,7 +495,7 @@ export const analyzeShip = (
             wp.targetPos[1] + wp.worldNormal[1] * (step - 1),
             wp.targetPos[2] + wp.worldNormal[2] * (step - 1),
           ];
-          if (byCoord.has(coordKey(checkPos))) {
+          if (topology.partAt(checkPos) !== undefined) {
             blockedMuzzleSet.add(id);
             break;
           }

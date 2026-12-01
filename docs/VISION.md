@@ -75,8 +75,8 @@ Inspired by both **LDraw’s open ecosystem** (where one tiny scene format power
 
 | Experience Profile | Audience & Context | Active Capabilities & Behaviors |
 | :--- | :--- | :--- |
-| **Studio Lite** (`/lite`) | Instant 15s 3D physics trials on any device. | `1×` functional parts (`wheel`, `thruster`, `bumper`), `budget_enforcer`, `mirror_symmetry`, `rapier_physics`, `environment_forces` (Gravity/Wind/Drag/Grip), 1-click handoff to Studio. |
-| **Shipyard** (`/shipyard`) | Socket-snapping starship workshop & flight test. | `SHIP_PART_KINDS`, `socket_snap`, `mirror_symmetry`, `stability_xray`, `thruster`/`turret`/`health` behaviors. |
+| **Workshop · Trials** (`/workshop`) | Instant 15s 3D physics trials on any device. | `1×` functional parts (`wheel`, `thruster`, `bumper`), `budget_enforcer`, `mirror_symmetry`, `rapier_physics`, `environment_forces` (Gravity/Wind/Drag/Grip), 1-click handoff to Studio. |
+| **Workshop · Spaceflight** (`/workshop?mode=spaceflight`) | Socket-snapping starship workshop & flight test. | `SHIP_PART_KINDS`, `socket_snap`, `mirror_symmetry`, `stability_xray`, `thruster`/`turret`/`health` behaviors. |
 | **Tower Defense** (`/defense`) | Co-op 3D voxel tower defense. | `face_snap`, `turret`/`path_follow`/`health` behaviors, `two_channel_arena`, `budget_enforcer`. |
 | **Party Rush** (`/play/[code]`) | 60–90s live multiplayer rounds on phones (Jackbox / BattleBots / Obstacle Course). | Starter chassis, `socket_snap`, Mirror & 4× Radial Symmetry, `two_channel_arena`, `role_permissions`, `budget_enforcer`. |
 | **Toybox** | Kids & casual mobile building. | Full-bleed canvas, chunky bottom dock, `1×` & `½×` scale, Curated Palettes, Kitbash Stamps, 1-tap **Play** physics (`object_behaviors`). |
@@ -90,7 +90,8 @@ Inspired by both **LDraw’s open ecosystem** (where one tiny scene format power
 > **Design Rule — "Earn the Third Dimension"**:
 > Every game mode or builder experience must either **genuinely benefit from 3D space** (center-of-mass tipping, 3D armor cages, vertical drops, crosswind sail area, overhangs, multi-axis thrust) OR simplify the interaction to a cleaner 2D/planar interface. Flat 2D games wrapped in a 3D camera (e.g., planar shooters or flat tower defense) add control friction without strategic payoff.
 >
-> **Studio Lite — 3D Proving Ground (`/lite`)** is our dedicated testbed for this principle:
+> **Workshop Trials (`/workshop`)** is our dedicated testbed for this principle:
+> - **Rocket Run** flies the current Trials build through the asteroid field using the same runner as Shipyard. Flight damage belongs to the run, and Tweak Build returns to the draft.
 > - **Short, expressive 10–15s physics trials** instead of long endless arcade loops.
 > - **Environmental design factors** (Gravity, 3D Wind, Atmospheric Drag, Surface Grip) that force real 3D design trade-offs (e.g., wide canopy = parachute in Thick Air, low compact silhouette = resists Crosswind, heavy low Armor = holds an Icy Deck).
 > - **Future Multiplayer Direction (after core mechanics are locked)**: Competitive & **opposing-goal** shared-arena trials — e.g., two contraptions simultaneously trying to shove the same boulder off *opposite* edges, racing across a narrow crosswind ramp while colliding, or one player sculpting/triggering hazards while others design contraptions to survive them.
@@ -109,7 +110,7 @@ Rather than shipping disconnected modes, **Blocks** connects **Studio** (build &
 2. **Playable 3D Postcards (Priority Wedge 2)**:
    - Every shared model URL (`/m/[id]`) is a zero-login, interactive micro-toy — not a passive turntable. Visitors can **Play** (live Rapier physics + click-to-blast impulses), **Test Fly** (if it's a ship contraption), **Copy Link**, or **Remix** (1-click fork into their own Studio copy).
 3. **Live "God-Hand" Asymmetric Multiplayer (Dungeon Master / Architect vs. Runner)**:
-   - One player sculpts the 3D world *live* while others run/navigate through it — either **adversarial** (placing traps, walls, and hazards to stop them) or **collaborative** (sculpting Sky Bridges in real time, or co-op 3D Tower Defense waves).
+   - In **Architect vs. Runner**, the Architect places anchored obstacles or drops falling cubes while the Runner navigates. In **Guide the Runner**, a teammate marks landings and opens gates across an authored course.
 4. **Live AI Co-Builder & Saboteur (Vector 3D Agents)**:
    - Because every edit is a deterministic Zod `Command` over Yjs (`@blocks/core`), AI agents and external MCP clients can join a room with a visible 3D cursor — co-building functional contraptions, diagnosing blocked thrusters / center-of-mass, or playing the opposing Architect in solo party sessions.
 

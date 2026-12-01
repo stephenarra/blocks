@@ -1,6 +1,15 @@
-import { Hammer, Shield, Swords, Users, type LucideIcon } from "lucide-react";
+import {
+  Blocks,
+  Hammer,
+  Shield,
+  Swords,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import {
   PARTY_GAMES,
+  getExperienceProfile,
+  LIVE_SANDBOX_MODE_ID,
   TOWER_DEFENSE_MODE_ID,
   CONTRAPTION_ARENA_MODE_ID,
   type GameModeDefinition,
@@ -13,6 +22,10 @@ interface PartyGameStyle {
 }
 
 const STYLES: Record<string, PartyGameStyle> = {
+  [LIVE_SANDBOX_MODE_ID]: {
+    icon: Blocks,
+    tile: "bg-teal-500/20 text-teal-300",
+  },
   [CONTRAPTION_ARENA_MODE_ID]: {
     icon: Swords,
     tile: "bg-amber-500/20 text-amber-300",
@@ -46,19 +59,9 @@ export const SOLO_GAMES: ReadonlyArray<{
   tagline: string;
 }> = [
   {
-    href: "/lite",
-    name: "Stage Runner",
-    tagline: "Build a contraption, beat the course",
-  },
-  {
-    href: "/sandbox",
-    name: "Live Sandbox",
-    tagline: "Stack, ramp and spawn in a live physics toybox",
-  },
-  {
-    href: "/shipyard",
-    name: "Shipyard",
-    tagline: "Build a ship and fly it through asteroids",
+    href: getExperienceProfile("lite").route,
+    name: "Workshop",
+    tagline: "Build a contraption for physics trials or fly a ship through asteroids.",
   },
 ];
 

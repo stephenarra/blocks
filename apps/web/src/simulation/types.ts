@@ -95,6 +95,9 @@ export interface PartBehavior {
 export interface SimBodyPose {
   p: Position;
   q: Quaternion;
+  loosePart?: Part;
+  velocity?: Position;
+  angularVelocity?: Position;
 }
 
 export interface SimRuntimeSnapshot {
@@ -116,6 +119,8 @@ export interface SimulationRuntime {
     position: Position,
     color?: string
   ) => void;
+  spawnLoosePart: (id: string, part: Part) => void;
+  removeLoosePart: (id: string) => boolean;
   /** Hot-syncs blueprint edits (new/deleted/updated parts & wires) into the live physics world without resetting moving bodies */
   syncBlueprint: (nextState: SceneState) => void;
   /** Exports compact body poses & active signals for multiplayer host broadcast */

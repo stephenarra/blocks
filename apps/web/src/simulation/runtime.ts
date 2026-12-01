@@ -6,6 +6,7 @@ import {
   resolveActiveBehaviors,
   type BehaviorInstance,
   type PhysicsMode,
+  type Part,
   type Position,
   type Quaternion,
   type SceneState,
@@ -60,7 +61,7 @@ const STATIC_ARENA_PART_KINDS = new Set([
   "motor",
 ]);
 
-const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boolean => {
+export const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boolean => {
   if (typeof part.props?.staticBody === "boolean") {
     return part.props.staticBody;
   }
@@ -233,6 +234,7 @@ export const createSimulationRuntime = async (
   const toggledParts = new Set<string>();
   let wires = Object.values(sceneState.wires ?? {});
   let liveSpawnSeq = 0;
+  const looseParts = new Map<string, Part>();
   let bodiesVersion = 1;
 
   const spawnLiveBody = (
@@ -526,6 +528,25 @@ export const createSimulationRuntime = async (
     );
   }
 
+  const removeLoosePart = (id: string): boolean => {
+    const entry = entries.get(id);
+    if (!entry || !looseParts.delete(id)) return false;
+    world.removeRigidBody(entry.rigidBody);
+    for (const part of entry.body.parts) partToBodyId.delete(part.id);
+    entries.delete(id);
+    bodiesVersion += 1;
+    return true;
+  };
+
+  const spawnLoosePart = (id: string, part: Part) => {
+    if (disposed || entries.has(id)) return;
+    looseParts.set(id, part);
+    spawnBody(id, id, "dynamic", part.position, [0, 0, 0, 1], 1, [
+      { ...part, id: `${id}_part`, localPosition: [0, 0, 0] },
+    ]);
+    bodiesVersion += 1;
+  };
+
   let disposed = false;
 
   return {
@@ -752,6 +773,9 @@ export const createSimulationRuntime = async (
       spawnLiveBody(kind, position, color);
     },
 
+    spawnLoosePart,
+    removeLoosePart,
+
     syncBlueprint: (nextState: SceneState) => {
       if (disposed) return;
 
@@ -764,7 +788,7 @@ export const createSimulationRuntime = async (
 
       // 2. Remove deleted blueprint parts from the live world
       for (const [partId, bodyId] of Array.from(partToBodyId.entries())) {
-        if (bodyId.startsWith("live_")) continue;
+        if (bodyId.startsWith("live_") || looseParts.has(bodyId)) continue;
         if (nextById.has(partId)) continue;
 
         partToBodyId.delete(partId);
@@ -934,7 +958,7 @@ export const createSimulationRuntime = async (
       for (const entry of entries.values()) {
         // Only need to broadcast dynamic bodies (static bodies come from Yjs)
         if (entry.body.physicsMode !== "dynamic") continue;
-        bodies[entry.body.id] = {
+        const pose: SimBodyPose = {
           p: [
             round3(entry.body.position[0]),
             round3(entry.body.position[1]),
@@ -947,6 +971,15 @@ export const createSimulationRuntime = async (
             round3(entry.body.quaternion[3]),
           ],
         };
+        const loosePart = looseParts.get(entry.body.id);
+        if (loosePart) {
+          const velocity = entry.rigidBody.linvel();
+          const spin = entry.rigidBody.angvel();
+          pose.loosePart = loosePart;
+          pose.velocity = [round3(velocity.x), round3(velocity.y), round3(velocity.z)];
+          pose.angularVelocity = [round3(spin.x), round3(spin.y), round3(spin.z)];
+        }
+        bodies[entry.body.id] = pose;
       }
       const signals: string[] = [];
       for (const id of emittedSignals) signals.push(id);
@@ -958,9 +991,22 @@ export const createSimulationRuntime = async (
 
     applyRemoteSnapshot: (snapshot: SimRuntimeSnapshot) => {
       if (disposed) return;
+      for (const id of looseParts.keys()) {
+        if (Object.prototype.hasOwnProperty.call(snapshot.bodies, id)) continue;
+        removeLoosePart(id);
+      }
       for (const [bodyId, pose] of Object.entries(snapshot.bodies)) {
+        if (pose.loosePart) spawnLoosePart(bodyId, pose.loosePart);
         const entry = entries.get(bodyId);
         if (!entry) continue;
+        if (pose.velocity) {
+          const [x, y, z] = pose.velocity;
+          entry.rigidBody.setLinvel({ x, y, z }, false);
+        }
+        if (pose.angularVelocity) {
+          const [x, y, z] = pose.angularVelocity;
+          entry.rigidBody.setAngvel({ x, y, z }, false);
+        }
         entry.body.position = [pose.p[0], pose.p[1], pose.p[2]];
         entry.body.quaternion = [pose.q[0], pose.q[1], pose.q[2], pose.q[3]];
         entry.rigidBody.setTranslation(

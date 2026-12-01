@@ -117,3 +117,8 @@ export const playExplosionSound = () => {
   playTone(140, 42, 0.26, "sawtooth", 0.11, 0);
   playTone(95, 36, 0.32, "triangle", 0.09, 0.03);
 };
+
+export const playBreakSound = () => {
+  playTone(190, 65, 0.09, "triangle", 0.11);
+  playTone(640, 180, 0.045, "square", 0.025);
+};

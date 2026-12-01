@@ -1,4 +1,9 @@
 import * as Y from "yjs";
+import {
+  createStarterSandboxScene,
+  encodeSceneState,
+  isPartySandboxRoomId,
+} from "@blocks/core";
 import * as syncProtocol from "y-protocols/sync";
 import * as awarenessProtocol from "y-protocols/awareness";
 import * as encoding from "lib0/encoding";
@@ -86,6 +91,11 @@ export class ModelRoom {
           encoding.toUint8Array(encoder),
           origin as WebSocket | null
         );
+      }
+
+      if (this.roomId && isPartySandboxRoomId(this.roomId)) {
+        this.saveToSqlite();
+        return;
       }
 
       // Persist durably to DO SQLite and schedule debounced Postgres snapshot flush
@@ -255,6 +265,13 @@ export class ModelRoom {
       return;
     }
 
+    if (this.roomId && isPartySandboxRoomId(this.roomId)) {
+      Y.applyUpdate(this.doc, toUint8Array(encodeSceneState(createStarterSandboxScene())), "hydrate");
+      this.saveToSqlite();
+      this.loaded = true;
+      return;
+    }
+
     // Cold room: hydrate initial snapshot from apps/web (Postgres) if configured
     if (this.roomId && this.env.WEB_APP_URL && this.env.SYNC_API_SECRET) {
       try {
@@ -385,8 +402,7 @@ export class ModelRoom {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const segments = url.pathname.slice(1).split("/").filter(Boolean);
-    const roomId =
-      request.headers.get("X-Blocks-Room-Id") || segments[0] || "default";
+    const roomId = segments[0] || "default";
 
     if (request.method === "GET" && segments[1] === "status") {
       await this.ensureLoaded(roomId);

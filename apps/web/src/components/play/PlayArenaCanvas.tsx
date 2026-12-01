@@ -7,8 +7,11 @@ import {
   coordKey,
   DEFAULT_LAYER_ID,
   getAdjacentPosition,
+  getArenaDropPosition,
+  GUIDE_RUNNER_MODE_ID,
   getVisibleParts,
   snapPosition,
+  type Assembly,
   type Command,
   type CursorPose,
   type EntityPose,
@@ -42,6 +45,8 @@ interface PlayArenaCanvasProps {
   runnerInputRef: React.MutableRefObject<RunnerInputState>;
   activeColor: string;
   canBuild: boolean;
+  anchoredPlacement: boolean;
+  getArenaTime: () => number;
   onWorldCommand: (command: Command) => void;
   onEntityPose: (pose: EntityPose) => void;
   onCursorPose: (cursor: CursorPose) => void;
@@ -125,6 +130,8 @@ const LocalRunnerController = ({
   mode,
   phase,
   spatialIndex,
+  drops,
+  getArenaTime,
   color,
   inputRef,
   onEntityPose,
@@ -134,6 +141,8 @@ const LocalRunnerController = ({
   mode: GameModeDefinition;
   phase: SessionPhase;
   spatialIndex: Map<string, string[]>;
+  drops: Assembly[];
+  getArenaTime: () => number;
   color: string;
   inputRef: React.MutableRefObject<RunnerInputState>;
   onEntityPose: (pose: EntityPose) => void;
@@ -192,6 +201,18 @@ const LocalRunnerController = ({
     const pos = posRef.current;
     const vel = velRef.current;
     const inp = inputRef.current;
+    const nowMs = getArenaTime();
+    const landed = drops.flatMap((drop) => {
+      const point = getArenaDropPosition(drop, nowMs);
+      return point && point[1] === drop.parts.cube?.props?.landingY ? [point] : [];
+    });
+    const overlaps = (x: number, y: number, z: number, [bx, by, bz]: Position) =>
+      Math.abs(x - bx) < RUNNER_RADIUS + 0.5 &&
+      Math.abs(z - bz) < RUNNER_RADIUS + 0.5 &&
+      y + 0.02 < by + 0.5 &&
+      y + RUNNER_HEIGHT - 0.05 > by - 0.5;
+    const blocked = (x: number, y: number, z: number) =>
+      collidesAt(x, y, z, spatialIndex) || landed.some((point) => overlaps(x, y, z, point));
 
     const canMove = phase === "playing" || phase === "lobby";
     const moveX = canMove ? (inp.right ? 1 : 0) - (inp.left ? 1 : 0) : 0;
@@ -216,21 +237,21 @@ const LocalRunnerController = ({
 
     // Axis-separated voxel AABB collision
     const nextX = pos.x + vel.x * dt;
-    if (!collidesAt(nextX, pos.y, pos.z, spatialIndex)) {
+    if (!blocked(nextX, pos.y, pos.z)) {
       pos.x = nextX;
     } else {
       vel.x = 0;
     }
 
     const nextZ = pos.z + vel.z * dt;
-    if (!collidesAt(pos.x, pos.y, nextZ, spatialIndex)) {
+    if (!blocked(pos.x, pos.y, nextZ)) {
       pos.z = nextZ;
     } else {
       vel.z = 0;
     }
 
     const nextY = pos.y + vel.y * dt;
-    if (!collidesAt(pos.x, nextY, pos.z, spatialIndex)) {
+    if (!blocked(pos.x, nextY, pos.z)) {
       pos.y = nextY;
       groundedRef.current = false;
     } else {
@@ -243,14 +264,18 @@ const LocalRunnerController = ({
       vel.y = 0;
     }
 
+    const hitByDrop = phase === "playing" && drops.some((drop) => {
+      const point = getArenaDropPosition(drop, nowMs);
+      return point && point[1] !== drop.parts.cube?.props?.landingY &&
+        overlaps(pos.x, pos.y, pos.z, point);
+    });
+
     // Fall respawn
-    if (pos.y < mode.fallY) {
+    if (pos.y < mode.fallY || hitByDrop) {
       pos.set(...mode.spawnPosition);
       vel.set(0, 0, 0);
       groundedRef.current = false;
-      if (phase === "playing") {
-        onPlayerFell();
-      }
+      if (phase === "playing") onPlayerFell();
     }
 
     // Goal check
@@ -315,11 +340,13 @@ const RemotePlayersLayer = ({
   players,
   remotePosesRef,
   remoteCursorsRef,
+  guideMode,
 }: {
   selfId: string | null;
   players: Record<string, PlayerState>;
   remotePosesRef: React.MutableRefObject<Map<string, EntityPose>>;
   remoteCursorsRef: React.MutableRefObject<Map<string, CursorPose>>;
+  guideMode: boolean;
 }) => {
   const avatarRefs = useRef<Map<string, THREE.Group>>(new Map());
   const cursorRefs = useRef<Map<string, THREE.Mesh>>(new Map());
@@ -360,7 +387,7 @@ const RemotePlayersLayer = ({
     }
   });
 
-  const remotePlayers = Object.values(players).filter((p) => p.id !== selfId);
+  const remotePlayers = Object.values(players).filter((p) => p.id !== selfId && p.connected);
 
   return (
     <>
@@ -393,7 +420,9 @@ const RemotePlayersLayer = ({
               }}
               raycast={NO_RAYCAST}
             >
-              <boxGeometry args={[1.04, 1.04, 1.04]} />
+              {guideMode
+                ? <octahedronGeometry args={[0.48]} />
+                : <boxGeometry args={[1.04, 1.04, 1.04]} />}
               <meshBasicMaterial
                 color="#38BDF8"
                 transparent
@@ -405,6 +434,26 @@ const RemotePlayersLayer = ({
         </group>
       ))}
     </>
+  );
+};
+
+const FallingCube = ({ drop, getArenaTime }: {
+  drop: Assembly;
+  getArenaTime: () => number;
+}) => {
+  const ref = useRef<THREE.Mesh>(null);
+  useFrame(() => {
+    const mesh = ref.current;
+    if (!mesh) return;
+    const position = getArenaDropPosition(drop, getArenaTime());
+    mesh.visible = position !== null;
+    if (position) mesh.position.set(...position);
+  });
+  return (
+    <mesh ref={ref} visible={false} castShadow receiveShadow raycast={NO_RAYCAST}>
+      <boxGeometry />
+      <meshStandardMaterial color={drop.parts.cube?.color} roughness={0.35} />
+    </mesh>
   );
 };
 
@@ -420,6 +469,8 @@ export default function PlayArenaCanvas({
   runnerInputRef,
   activeColor,
   canBuild,
+  anchoredPlacement,
+  getArenaTime,
   onWorldCommand,
   onEntityPose,
   onCursorPose,
@@ -428,6 +479,16 @@ export default function PlayArenaCanvas({
 }: PlayArenaCanvasProps) {
   const [hoverPos, setHoverPos] = useState<Position | null>(null);
   const lastCursorSentRef = useRef(0);
+  const [marker, setMarker] = useState<Position | null>(null);
+  const guideMode = mode.id === GUIDE_RUNNER_MODE_ID;
+  const canGuide = guideMode && role === "architect" && (phase === "lobby" || phase === "playing");
+  useEffect(() => setMarker(null), [mode.id, phase, role]);
+  const drops = useMemo(
+    () => Object.values(scene.assemblies).filter((assembly) =>
+      typeof assembly.parts.cube?.props?.arenaDrop === "number"
+    ),
+    [scene.assemblies]
+  );
 
   const visibleParts = useMemo(() => getVisibleParts(scene), [scene]);
   const spatialIndex = useMemo(() => buildSpatialIndex(scene.parts), [scene.parts]);
@@ -470,6 +531,19 @@ export default function PlayArenaCanvas({
     return { placePos: null, hitCubeId: null };
   };
 
+  const place = (position: Position) => {
+    playPlaceSound();
+    onWorldCommand({
+      type: "add_parts",
+      positions: [position],
+      color: activeColor,
+      material: "glossy",
+      kind: "cube",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: anchoredPlacement },
+    });
+  };
+
   return (
     <Canvas
       shadows
@@ -493,7 +567,7 @@ export default function PlayArenaCanvas({
       />
 
       {/* Invisible build plane at y = -0.5 for Architect snapping over gaps */}
-      {isArchitect && (
+      {isArchitect && !guideMode && (
         <mesh
           name="arena-floor"
           position={[0, -0.5, 0]}
@@ -510,15 +584,7 @@ export default function PlayArenaCanvas({
             e.stopPropagation();
             const { placePos } = resolvePlacement(e);
             if (!placePos) return;
-            playPlaceSound();
-            onWorldCommand({
-              type: "add_parts",
-              positions: [placePos],
-              color: activeColor,
-              material: "glossy",
-              kind: "cube",
-              layer: DEFAULT_LAYER_ID,
-            });
+            place(placePos);
           }}
         >
           <planeGeometry args={[28, 32]} />
@@ -542,22 +608,27 @@ export default function PlayArenaCanvas({
           emitCursor(placePos);
         }}
         onPointerOut={() => {
-          if (isArchitect) emitCursor(null);
+          if (isArchitect && !guideMode) emitCursor(null);
         }}
         onClick={(e) => {
-          if (!isArchitect || !canBuild || e.delta > 8) return;
+          if ((!canBuild && !canGuide) || e.delta > 8) return;
           e.stopPropagation();
-          const { placePos } = resolvePlacement(e);
-          if (!placePos) return;
-          playPlaceSound();
-          onWorldCommand({
-            type: "add_parts",
-            positions: [placePos],
-            color: activeColor,
-            material: "glossy",
-            kind: "cube",
-            layer: DEFAULT_LAYER_ID,
-          });
+          const { placePos, hitCubeId } = resolvePlacement(e);
+          if (canGuide) {
+            const hit = hitCubeId ? scene.parts[hitCubeId] : undefined;
+            if (!hit || !hitCubeId) return;
+            if (hit.props?.guideGate) {
+              playEraseSound();
+              onWorldCommand({ type: "remove_parts", ids: [hitCubeId] });
+              return;
+            }
+            const [x, y, z] = hit.position;
+            const position: Position = [x, y + 0.95, z];
+            setMarker(position);
+            onCursorPose({ position, partKind: "guide" });
+            return;
+          }
+          if (placePos) place(placePos);
         }}
         onContextMenu={(e) => {
           if (!isArchitect || !canBuild) return;
@@ -584,6 +655,15 @@ export default function PlayArenaCanvas({
         </mesh>
       )}
 
+      {drops.map((drop) => (
+        <FallingCube key={drop.id} drop={drop} getArenaTime={getArenaTime} />
+      ))}
+      {canGuide && marker && (
+        <mesh position={marker} raycast={NO_RAYCAST}>
+          <octahedronGeometry args={[0.48]} />
+          <meshBasicMaterial color="#38BDF8" />
+        </mesh>
+      )}
       <GoalBeacon position={mode.goalPosition} />
 
       {/* Local Runner character + follow cam */}
@@ -592,6 +672,8 @@ export default function PlayArenaCanvas({
           mode={mode}
           phase={phase}
           spatialIndex={spatialIndex}
+          drops={drops}
+          getArenaTime={getArenaTime}
           color={selfColor}
           inputRef={runnerInputRef}
           onEntityPose={onEntityPose}
@@ -606,6 +688,7 @@ export default function PlayArenaCanvas({
         players={players}
         remotePosesRef={remotePosesRef}
         remoteCursorsRef={remoteCursorsRef}
+        guideMode={guideMode}
       />
 
       {/* Architect & Spectator Potter's Wheel Orbit Camera */}

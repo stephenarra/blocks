@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { Button } from "@ui-sdk/react/button";
 import {
   Hammer,
   PersonStanding,
@@ -12,6 +13,7 @@ import {
   CONTRAPTION_ARENA_MODE_ID,
   getGameEngine,
   getGameMode,
+  GUIDE_RUNNER_MODE_ID,
   PARTY_HUB_MODE_ID,
   type BoltEvent,
   type Command,
@@ -52,6 +54,10 @@ const PlayArenaCanvas = dynamic(() => import("./PlayArenaCanvas"), {
 });
 const ContraptionArenaCanvas = dynamic(
   () => import("./ContraptionArenaCanvas"),
+  { ssr: false }
+);
+const PartySandboxWorkspace = dynamic(
+  () => import("@/components/sandbox/SandboxWorkspace").then((module) => module.PartySandboxWorkspace),
   { ssr: false }
 );
 const DefenseArena = dynamic(
@@ -204,7 +210,10 @@ export default function PlayWorkspace({
               layers: { ...prev.layers },
               layerOrder: [...prev.layerOrder],
             };
-            applyCommand(next, msg.command);
+            const ids = msg.createdPartIds?.[Symbol.iterator]();
+            applyCommand(next, msg.command, ids
+              ? { generateId: () => ids.next().value! }
+              : undefined);
             return next;
           });
           setRoom((prev) =>
@@ -274,6 +283,8 @@ export default function PlayWorkspace({
     () => getGameMode(room?.modeId ?? initialMode ?? PARTY_HUB_MODE_ID),
     [room?.modeId, initialMode]
   );
+  const guideMode = mode.id === GUIDE_RUNNER_MODE_ID;
+  const [anchoredPlacement, setAnchoredPlacement] = useState(false);
   const isContraptionMode = mode.id === CONTRAPTION_ARENA_MODE_ID;
   const selfPlayer = selfId && room ? room.players[selfId] : null;
   const role: PlayerRole = selfPlayer?.role ?? (isContraptionMode ? "player" : "architect");
@@ -283,6 +294,7 @@ export default function PlayWorkspace({
   const readyArenaCount = activeArenaPlayers.filter((p) => p.ready).length;
   const canBuild =
     !isContraptionMode &&
+    !guideMode &&
     role === "architect" &&
     (phase === "lobby" || (phase === "playing" && (room?.buildBudgetRemaining ?? 0) > 0));
 
@@ -394,6 +406,13 @@ export default function PlayWorkspace({
     }
   }, []);
 
+  const getArenaTime = useCallback(
+    () => connectedRef.current
+      ? (clientRef.current?.getServerTime() ?? Date.now())
+      : Date.now(),
+    []
+  );
+
   const handleCursorPose = useCallback((cursor: CursorPose) => {
     if (connectedRef.current && !isLocalModeRef.current) {
       clientRef.current?.sendCursorPose(cursor);
@@ -462,10 +481,17 @@ export default function PlayWorkspace({
 
   if (engine === "hub") {
     return (
-      <PartyLobby
-        bar={barProps}
-        members={barProps.members}
-        onPickGame={handleSetMode}
+      <PartyLobby bar={barProps} onPickGame={handleSetMode} />
+    );
+  }
+
+  if (engine === "sandbox") {
+    return (
+      <PartySandboxWorkspace
+        key={`${code}:${isLocalMode}`}
+        code={code}
+        offline={isLocalMode}
+        partyBar={<PartyBar {...barProps} />}
       />
     );
   }
@@ -518,6 +544,8 @@ export default function PlayWorkspace({
           runnerInputRef={runnerInputRef}
           activeColor={activeColor}
           canBuild={canBuild}
+          anchoredPlacement={anchoredPlacement}
+          getArenaTime={getArenaTime}
           onWorldCommand={handleWorldCommand}
           onEntityPose={handleEntityPose}
           onCursorPose={handleCursorPose}
@@ -546,7 +574,7 @@ export default function PlayWorkspace({
                 }`}
               >
                 <Hammer className="h-3.5 w-3.5" />
-                Architect
+                {guideMode ? "Guide" : "Architect"}
               </button>
               <button
                 type="button"
@@ -576,16 +604,13 @@ export default function PlayWorkspace({
         <div className="pointer-events-auto flex items-center gap-2 rounded-xl border border-white/15 bg-slate-900/85 px-3.5 py-1.5 backdrop-blur-md">
           {phase === "lobby" && (
             <>
-              <span className="text-xs font-semibold text-slate-300">
-                {mode.name}
-              </span>
               <button
                 type="button"
                 onClick={handleStartRound}
                 className="ml-1 inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1 text-xs font-bold text-slate-950 transition hover:bg-emerald-400"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
-                Start Round
+                Start round
               </button>
             </>
           )}
@@ -617,7 +642,7 @@ export default function PlayWorkspace({
           )}
           {phase === "round_end" && (
             <span className="text-xs font-bold text-emerald-400">
-              Round Complete
+              Round complete
             </span>
           )}
         </div>
@@ -668,7 +693,12 @@ export default function PlayWorkspace({
       )}
 
       {/* Architect Bottom Dock (Colors + Live Block Budget) */}
-      {role === "architect" && (
+      {role === "architect" && guideMode && (
+        <p className="pointer-events-none fixed bottom-4 left-1/2 z-20 w-max max-w-[90vw] -translate-x-1/2 rounded-xl bg-slate-900/95 px-4 py-2 text-center text-sm text-white">
+          Tap a landing to mark it. Tap a purple gate to open it.
+        </p>
+      )}
+      {role === "architect" && !guideMode && (
         <div className="pointer-events-auto fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-white/15 bg-slate-900/90 px-4 py-2.5 shadow-2xl backdrop-blur-md">
           <div className="flex items-center gap-1.5">
             {ARCHITECT_COLORS.map((hex) => (
@@ -685,6 +715,14 @@ export default function PlayWorkspace({
               />
             ))}
           </div>
+          <Button
+            aria-label="Anchored placement"
+            aria-pressed={anchoredPlacement}
+            onClick={() => setAnchoredPlacement((anchored) => !anchored)}
+            className="rounded-lg bg-slate-800 px-2 py-1 text-xs font-semibold text-white"
+          >
+            {anchoredPlacement ? "Anchored" : "Drop cube"}
+          </Button>
           <div className="h-5 w-px bg-white/15" />
           <div className="flex items-center gap-2 text-xs">
             <span className="font-semibold text-slate-400">Blocks</span>
@@ -694,7 +732,7 @@ export default function PlayWorkspace({
             </span>
           </div>
           <div className="hidden text-[11px] text-slate-400 sm:block">
-            Click: Place · Right-Click: Carve · Drag: Orbit
+            Tap: {anchoredPlacement ? "Place" : "Drop"} · Right-click: Carve · Drag: Orbit
           </div>
         </div>
       )}
@@ -800,7 +838,7 @@ export default function PlayWorkspace({
                 className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-200 hover:bg-slate-700"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
-                Swap Roles
+                Swap roles
               </button>
               <button
                 type="button"

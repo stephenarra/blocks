@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { ArrowRight, Plus } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import {
   generateRoomCode,
   isValidRoomCode,
+  LIVE_SANDBOX_NAME,
   normalizeRoomCode,
 } from "@blocks/core";
 import Layout from "@/components/home/Layout";
@@ -40,80 +41,109 @@ export default function GamesPage() {
       <Head>
         <title>Games — Blocks</title>
       </Head>
-      <div className="min-h-[calc(100vh-4.5rem)] bg-slate-950 px-4 py-14 text-white">
+      <div className="flex-1 bg-slate-950 px-5 py-10 text-white sm:py-14">
         <div className="mx-auto max-w-md">
-          <h1 className="text-3xl font-black tracking-tight">Play together</h1>
-          <p className="mt-2 text-sm text-slate-400">
-            Start a party, share the code, then play any game as a group and
-            switch games without anyone re-joining.
-          </p>
+          <h1 className="text-3xl font-bold tracking-tight">Games</h1>
+          <section aria-labelledby="party-heading" className="mt-8">
+            <h2 id="party-heading" className="text-lg font-semibold">
+              Party
+            </h2>
+            <p className="mt-2 text-sm text-slate-400">
+              Start a party or enter a friend’s code.
+            </p>
 
-          <button
-            type="button"
-            onClick={createParty}
-            className="mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white text-sm font-black text-slate-950 transition hover:bg-slate-200 active:scale-[0.99]"
-          >
-            <Plus className="h-4 w-4" />
-            Start a party
-          </button>
-
-          <form onSubmit={joinParty} className="mt-3 flex gap-2">
-            <input
-              type="text"
-              maxLength={4}
-              value={joinCode}
-              onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
-              placeholder="CODE"
-              aria-label="Party code"
-              className="h-11 w-full rounded-xl border border-white/15 bg-slate-900 px-3 text-center font-mono text-sm font-black uppercase tracking-[0.3em] text-white placeholder:text-slate-600 focus:border-sky-400 focus:outline-none"
-            />
             <button
-              type="submit"
-              disabled={joinCode.length !== 4}
-              className="h-11 shrink-0 rounded-xl border border-white/15 bg-slate-900 px-5 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+              type="button"
+              onClick={createParty}
+              className="mt-4 flex h-12 w-full items-center justify-center rounded-xl bg-white text-sm font-semibold text-slate-950 transition hover:bg-slate-200 active:scale-[0.99]"
             >
-              Join
+              Start a party
             </button>
-          </form>
 
-          {lastParty && (
+            <form onSubmit={joinParty} className="mt-3 flex gap-2">
+              <input
+                type="text"
+                maxLength={4}
+                value={joinCode}
+                onChange={(e) => setJoinCode(normalizeRoomCode(e.target.value))}
+                placeholder="Room code"
+                autoComplete="off"
+                autoCapitalize="characters"
+                spellCheck={false}
+                aria-label="Party code"
+                className="border-white/15 h-11 w-full rounded-xl border bg-slate-900 px-3 text-center font-mono text-sm font-black uppercase tracking-[0.3em] text-white placeholder:font-sans placeholder:font-medium placeholder:normal-case placeholder:tracking-normal placeholder:text-slate-400 focus:border-sky-400 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={joinCode.length !== 4}
+                className="border-white/15 h-11 shrink-0 rounded-xl border bg-slate-900 px-5 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                Join party
+              </button>
+            </form>
+
+            {lastParty && (
+              <Link
+                href={`/play/${lastParty}`}
+                className="mt-3 flex items-center justify-between rounded-xl border border-sky-400/30 bg-sky-500/10 px-4 py-2.5 text-sm font-semibold text-sky-200 transition hover:bg-sky-500/20"
+              >
+                <span>
+                  Rejoin party{" "}
+                  <span className="ml-1 font-mono font-black tracking-widest">
+                    {lastParty}
+                  </span>
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            )}
+          </section>
+
+          <section aria-labelledby="sandbox-heading" className="mt-10">
+            <h2 id="sandbox-heading" className="text-lg font-semibold">
+              Free play
+            </h2>
             <Link
-              href={`/play/${lastParty}`}
-              className="mt-3 flex items-center justify-between rounded-xl border border-sky-400/30 bg-sky-500/10 px-4 py-2.5 text-sm font-semibold text-sky-200 transition hover:bg-sky-500/20"
+              href="/sandbox"
+              className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 transition hover:bg-white/10"
             >
               <span>
-                Rejoin your party{" "}
-                <span className="ml-1 font-mono font-black tracking-widest">
-                  {lastParty}
+                <span className="block text-sm font-bold">
+                  {LIVE_SANDBOX_NAME}
+                </span>
+                <span className="block text-sm text-slate-300">
+                  Build now. Invite friends anytime.
                 </span>
               </span>
-              <ArrowRight className="h-4 w-4" />
+              <ArrowRight
+                aria-hidden="true"
+                className="size-4 shrink-0 text-slate-400"
+              />
             </Link>
-          )}
+          </section>
 
-          <div className="mt-12">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+          <section aria-labelledby="solo-heading" className="mt-10">
+            <h2 id="solo-heading" className="text-lg font-semibold">
               Solo
             </h2>
-            <ul className="mt-3 divide-y divide-white/10 overflow-hidden rounded-2xl border border-white/10 bg-slate-900/60">
+            <ul className="mt-3 divide-y divide-white/10 rounded-xl border border-white/10 bg-slate-900/60">
               {SOLO_GAMES.map((g) => (
                 <li key={g.href}>
                   <Link
                     href={g.href}
-                    className="group flex items-center justify-between gap-3 px-4 py-3 transition hover:bg-white/5"
+                    className="group flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-white transition hover:bg-white/10 focus-visible:-outline-offset-2"
                   >
                     <span>
                       <span className="block text-sm font-bold">{g.name}</span>
-                      <span className="block text-xs text-slate-400">
+                      <span className="block text-sm text-slate-300">
                         {g.tagline}
                       </span>
                     </span>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-white" />
+                    <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-white" />
                   </Link>
                 </li>
               ))}
             </ul>
-          </div>
+          </section>
         </div>
       </div>
     </Layout>

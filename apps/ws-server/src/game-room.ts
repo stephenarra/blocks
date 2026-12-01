@@ -9,6 +9,7 @@ import {
   getGameMode,
   normalizeRoomCode,
   validateWorldCommandForSession,
+  prepareArenaWorldCommand,
   type Assembly,
   type PlayerRole,
   type PlayerState,
@@ -392,6 +393,7 @@ export class GameRoom {
     }
 
     if (msg.type === "cursor_pose") {
+      if (player.role !== "architect") return;
       this.broadcast(
         { type: "cursor_pose", playerId, cursor: msg.cursor },
         ws
@@ -487,7 +489,20 @@ export class GameRoom {
           return;
         }
 
-        const result = applyCommand(this.scene, msg.command);
+        const command = prepareArenaWorldCommand(
+          this.room.modeId,
+          this.scene,
+          msg.command
+        );
+        if (!command) {
+          this.send(ws, {
+            type: "error",
+            code: "COMMAND_REJECTED",
+            message: "That action is unavailable here.",
+          });
+          return;
+        }
+        const result = applyCommand(this.scene, command);
         if (!result.changed) return;
 
         if (this.room.phase === "playing" && check.cost > 0) {
@@ -502,7 +517,8 @@ export class GameRoom {
           type: "world_delta",
           seq: this.seq,
           actorId: playerId,
-          command: msg.command,
+          command,
+          createdPartIds: result.createdPartIds,
           buildBudgetRemaining: this.room.buildBudgetRemaining,
         });
         break;
@@ -579,7 +595,7 @@ export class GameRoom {
             "runner",
             playerId,
             mode.cooperative
-              ? `${player.name} crossed the Sky Bridge to the Goal!`
+              ? `${player.name} reached the Goal with the guide!`
               : `${player.name} reached the Goal Beacon!`
           );
         } else if (

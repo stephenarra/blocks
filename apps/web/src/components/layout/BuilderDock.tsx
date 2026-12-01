@@ -67,6 +67,7 @@ import {
   useLocalState,
   useUsedColors,
 } from "@/stores/editor/useStore";
+import { ContextualPartBar } from "./ContextualPartBar";
 import { TOYBOX_PALETTES } from "./ColorPicker";
 
 const ALL_PARTS = listPartDefinitions();
@@ -220,11 +221,12 @@ export const BuilderDock = ({
   return (
     <div
       data-testid="builder-dock"
-      className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3 pb-[env(safe-area-inset-bottom)]"
+      className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex flex-col items-center gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)]"
     >
+      <ContextualPartBar />
       <Toolbar
         aria-label="Builder tools"
-        className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-slate-200/90 bg-white/92 px-2 py-1.5 shadow-xl backdrop-blur-xl"
+        className="pointer-events-auto grid w-full max-w-sm grid-cols-[minmax(0,1fr)_repeat(3,auto)] items-center gap-1.5 rounded-3xl border border-slate-200/90 bg-white/92 p-2 shadow-xl backdrop-blur-xl sm:w-auto sm:max-w-full sm:flex sm:flex-nowrap sm:rounded-full"
       >
         <SegmentedControl
           aria-label="Primary tool"
@@ -239,40 +241,40 @@ export const BuilderDock = ({
               setMode(value);
             }
           }}
-          className="flex items-center rounded-full bg-slate-100 p-0.5"
+          className="col-span-full grid w-full shrink-0 grid-cols-4 items-center sm:flex sm:w-auto"
         >
           <SegmentedControlIndicator className="rounded-full bg-white shadow-sm" />
           <SegmentedControlItem
             value={SELECT_MODE}
-            className="flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-600 transition-colors data-checked:text-indigo-600"
+            className="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-xs text-slate-600 transition-colors sm:flex-row sm:gap-1.5 sm:px-3 data-checked:text-indigo-600"
           >
             <MousePointer2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Select</span>
+            <span>Select</span>
           </SegmentedControlItem>
           <SegmentedControlItem
             value={DRAW_MODE}
-            className="flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-600 transition-colors data-checked:text-blue-600"
+            className="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-xs text-slate-600 transition-colors sm:flex-row sm:gap-1.5 sm:px-3 data-checked:text-blue-600"
           >
             <Pencil className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Build</span>
+            <span>Build</span>
           </SegmentedControlItem>
           <SegmentedControlItem
             value={COLOR_MODE}
-            className="flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-600 transition-colors data-checked:text-blue-600"
+            className="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-xs text-slate-600 transition-colors sm:flex-row sm:gap-1.5 sm:px-3 data-checked:text-blue-600"
           >
             <Paintbrush className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Paint</span>
+            <span>Paint</span>
           </SegmentedControlItem>
           <SegmentedControlItem
             value={ERASE_MODE}
-            className="flex h-10 items-center gap-1.5 rounded-full px-3 text-xs font-semibold text-slate-600 transition-colors data-checked:text-rose-600"
+            className="flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 px-1 text-xs text-slate-600 transition-colors sm:flex-row sm:gap-1.5 sm:px-3 data-checked:text-rose-600"
           >
             <Eraser className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Erase</span>
+            <span>Erase</span>
           </SegmentedControlItem>
         </SegmentedControl>
 
-        <ToolbarSeparator className="h-6 w-px bg-slate-200" />
+        <ToolbarSeparator className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block" />
 
         <Popover
           presentation="auto"
@@ -284,7 +286,7 @@ export const BuilderDock = ({
               <ToolbarButton
                 aria-label="Parts and symbols"
                 className={cn(
-                  "flex h-10 items-center gap-1.5 rounded-full border-none px-3 text-xs font-semibold transition-colors",
+                  "flex h-11 min-w-0 items-center gap-1.5 rounded-full border-none px-3 text-xs font-semibold transition-colors",
                   isWireMode
                     ? "bg-cyan-600 text-white hover:bg-cyan-700"
                     : isStampMode
@@ -309,7 +311,7 @@ export const BuilderDock = ({
                   : activePartLabel}
             </span>
             {detailScale < 1 && !isStampMode && !isWireMode && (
-              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+              <span className="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
                 {SCALE_LABELS[detailScale]}
               </span>
             )}
@@ -317,7 +319,7 @@ export const BuilderDock = ({
           <PopoverContent
             side="top"
             sideOffset={12}
-            className="w-[320px] max-w-[calc(100vw-1.5rem)] p-4"
+            className="max-h-[80dvh] overflow-y-auto overscroll-contain p-4 data-[presentation=popover]:w-80 data-[presentation=popover]:max-w-[calc(100vw-1.5rem)] data-[presentation=sheet]:w-full"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <PopoverTitle className="text-sm font-bold text-slate-900">
@@ -392,7 +394,7 @@ export const BuilderDock = ({
                           const next = Number(value) as DetailScale;
                           if (DETAIL_SCALES.includes(next)) setDetailScale(next);
                         }}
-                        className="flex items-center rounded-full bg-slate-100 p-0.5"
+                        className="col-span-full grid w-full shrink-0 grid-cols-4 items-center sm:flex sm:w-auto"
                       >
                         <SegmentedControlIndicator className="rounded-full bg-white shadow-sm" />
                         {DETAIL_SCALES.map((scale) => (
@@ -664,7 +666,7 @@ export const BuilderDock = ({
             render={
               <ToolbarButton
                 aria-label="Color and material"
-                className="flex h-10 w-10 items-center justify-center rounded-full border-none bg-slate-100 p-0 hover:bg-slate-200/80"
+                className="flex size-11 shrink-0 items-center justify-center rounded-full border-none bg-slate-100 p-0 hover:bg-slate-200/80"
               />
             }
           >
@@ -676,7 +678,7 @@ export const BuilderDock = ({
           <PopoverContent
             side="top"
             sideOffset={12}
-            className="w-[320px] max-w-[calc(100vw-1.5rem)] p-4"
+            className="max-h-[80dvh] overflow-y-auto overscroll-contain p-4 data-[presentation=popover]:w-80 data-[presentation=popover]:max-w-[calc(100vw-1.5rem)] data-[presentation=sheet]:w-full"
           >
             <div className="mb-3 flex items-center justify-between gap-2">
               <PopoverTitle className="text-sm font-bold text-slate-900">
@@ -812,7 +814,7 @@ export const BuilderDock = ({
               <Button
                 aria-label="Rotate shape 90 degrees"
                 onClick={() => rotatePart("y", 1)}
-                className="flex h-10 items-center gap-1 rounded-full border-none bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-200/80"
+                className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-full border-none bg-slate-100 px-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-200/80"
               />
             }
           >
@@ -826,7 +828,7 @@ export const BuilderDock = ({
           </TooltipContent>
         </Tooltip>
 
-        <ToolbarSeparator className="h-6 w-px bg-slate-200" />
+        <ToolbarSeparator className="hidden h-6 w-px shrink-0 bg-slate-200 sm:block" />
 
         <Tooltip>
           <TooltipTrigger
@@ -834,7 +836,7 @@ export const BuilderDock = ({
               <Button
                 aria-label="Studio settings and advanced tools"
                 onClick={onOpenStudio}
-                className="relative flex h-10 w-10 items-center justify-center rounded-full border-none bg-slate-900 text-white hover:bg-slate-800"
+                className="relative flex size-11 shrink-0 items-center justify-center rounded-full border-none bg-slate-900 text-white hover:bg-slate-800"
               />
             }
           >

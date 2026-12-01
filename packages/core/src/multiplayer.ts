@@ -4,15 +4,18 @@ import { QuarterTurnSchema } from "./parts";
 import {
   CommandSchema,
   createDefaultSceneState,
+  createDefaultPart,
+  IDENTITY_TRANSFORM,
   DEFAULT_LAYER_ID,
   PartSchema,
   PositionSchema,
   SceneStateSchema,
+  type Assembly,
   type Command,
   type Position,
   type SceneState,
 } from "./schema";
-import { applyCommand } from "./commands";
+import { applyCommand, generatePartId } from "./commands";
 
 // ---------------------------------------------------------------------------
 // Room Codes (4-character human-friendly, excludes ambiguous O/0/I/1)
@@ -208,6 +211,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     seq: z.number().int().nonnegative(),
     actorId: z.string(),
     command: CommandSchema,
+    createdPartIds: z.array(z.string()).optional(),
     buildBudgetRemaining: z.number().int().nonnegative(),
   }),
   z.object({
@@ -251,9 +255,10 @@ export type ServerMessage = z.infer<typeof ServerMessageSchema>;
  * How a party game is rendered/simulated:
  *  - `voxel`: shared voxel scene + roles driven by the GameRoom (default).
  *  - `defense`: authoritative Tower Defense loop (DefenseRoom, same room code).
+ *  - `sandbox`: open-ended collaborative physics workspace.
  *  - `hub`: the party lobby / game picker (no game running).
  */
-export type GameEngine = "voxel" | "defense" | "hub";
+export type GameEngine = "voxel" | "defense" | "sandbox" | "hub";
 
 export interface GameModeDefinition {
   readonly id: string;
@@ -281,18 +286,23 @@ const buildCoursePlatform = (
   min: Position,
   max: Position,
   color: string,
-  material: "matte" | "glossy" | "emissive" | "glass" | "metallic" = "matte"
+  material: "matte" | "glossy" | "emissive" | "glass" | "metallic" = "matte",
+  gate?: string
 ) => {
+  const positions: Position[] = [];
+  for (let x = min[0]; x <= max[0]; x++) {
+    for (let y = min[1]; y <= max[1]; y++) {
+      for (let z = min[2]; z <= max[2]; z++) positions.push([x, y, z]);
+    }
+  }
   applyCommand(state, {
-    type: "fill_box",
-    bounds: {
-      min,
-      max: [max[0] + 1, max[1] + 1, max[2] + 1],
-    },
+    type: "add_parts",
+    positions,
     color,
     material,
     kind: "cube",
     layer: DEFAULT_LAYER_ID,
+    props: { staticBody: true, ...(gate && { guideGate: gate }) },
   });
 };
 
@@ -324,25 +334,19 @@ const createVersusCourseScene = (): SceneState => {
   return state;
 };
 
-/**
- * Mode 2: Sky Bridge (Co-op Live Building)
- * The chasm is completely broken between Start and Goal.
- * The Architect sculpts bridges, ramps, and stairs in real time
- * right in front of the Runner's feet to get them across before time runs out!
- */
-const createCoopBridgeScene = (): SceneState => {
+export const GUIDE_RUNNER_MODE_ID = "coop_bridge";
+
+const createGuideCourseScene = (): SceneState => {
   const state = createDefaultSceneState();
   state.bounds = { min: [-12, 0, -14], max: [12, 16, 14] };
 
-  // Start island
-  buildCoursePlatform(state, [-3, 0, 9], [3, 0, 12], "#10B981", "glossy");
-
-  // Two small mid-air anchor pillars in the void
-  buildCoursePlatform(state, [-1, 1, 2], [1, 1, 3], "#38BDF8", "glossy");
-  buildCoursePlatform(state, [-1, 2, -5], [1, 2, -4], "#38BDF8", "glossy");
-
-  // Elevated goal island
-  buildCoursePlatform(state, [-3, 3, -12], [3, 3, -10], "#F59E0B", "emissive");
+  buildCoursePlatform(state, [-2, 0, 8], [2, 0, 12], "#10B981", "glossy");
+  buildCoursePlatform(state, [-4, 0, 3], [-1, 0, 6], "#38BDF8");
+  buildCoursePlatform(state, [-3, 1, -2], [0, 1, 1], "#64748B");
+  buildCoursePlatform(state, [-3, 2, 0], [0, 5, 0], "#E879F9", "emissive", "first");
+  buildCoursePlatform(state, [0, 1, -7], [3, 1, -4], "#38BDF8");
+  buildCoursePlatform(state, [0, 2, -6], [3, 5, -6], "#E879F9", "emissive", "second");
+  buildCoursePlatform(state, [-2, 2, -12], [2, 2, -9], "#F59E0B", "emissive");
 
   return state;
 };
@@ -426,6 +430,74 @@ export const getArenaSpawnSlot = (
 };
 
 /** Tower Defense runs on the DefenseRoom DO using the party's room code. */
+export const LIVE_SANDBOX_MODE_ID = "live_sandbox";
+export const LIVE_SANDBOX_NAME = "Live Sandbox";
+
+export const getPartySandboxRoomId = (code: string): string => `sandbox-${code}`;
+
+export const isPartySandboxRoomId = (id: string): boolean => {
+  const code = id.slice("sandbox-".length);
+  return id === getPartySandboxRoomId(normalizeRoomCode(code)) && isValidRoomCode(code);
+};
+
+export const createStarterSandboxScene = (): SceneState => {
+  const scene = createDefaultSceneState();
+  scene.parts = {
+    ramp_base_1: createDefaultPart({
+      kind: "cube",
+      position: [0, 0, -2],
+      color: "#64748B",
+      material: "matte",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true },
+    }),
+    ramp_base_2: createDefaultPart({
+      kind: "cube",
+      position: [0, 1, -2],
+      color: "#64748B",
+      material: "matte",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true },
+    }),
+    ramp_slope: createDefaultPart({
+      kind: "wedge",
+      position: [0, 2, -2],
+      rotation: [0, 2, 0],
+      color: "#F59E0B",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true },
+    }),
+    ramp_mid: createDefaultPart({
+      kind: "wedge",
+      position: [0, 0, -1],
+      rotation: [0, 2, 0],
+      color: "#F59E0B",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true },
+    }),
+    bumper_l: createDefaultPart({
+      kind: "bumper",
+      position: [-2, 0, 2],
+      color: "#EC4899",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true },
+    }),
+    bumper_r: createDefaultPart({
+      kind: "bumper",
+      position: [2, 0, 2],
+      color: "#EC4899",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true },
+    }),
+  };
+
+  return scene;
+};
+
 export const TOWER_DEFENSE_MODE_ID = "tower_defense";
 
 export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
@@ -469,23 +541,23 @@ export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
     createInitialScene: createVersusCourseScene,
   },
   {
-    id: "coop_bridge",
-    name: "Sky Bridge (Co-op)",
-    tagline: "Sculpt bridges live in front of your teammate's feet",
+    id: GUIDE_RUNNER_MODE_ID,
+    name: "Guide the Runner",
+    tagline: "Mark safe landings and open gates for your teammate",
     description:
-      "The skyway is shattered! The Architect builds bridges and stairs in real time while the Runner dashes across to the elevated Goal Beacon.",
+      "Guide your teammate across a winding course. Mark the next landing and open the purple gates while the Runner jumps toward the Goal Beacon.",
     cooperative: true,
     minPlayers: 1,
     maxPlayers: 8,
     roles: ["architect", "runner", "spectator"],
     roundDurationSec: 50,
     countdownSec: 3,
-    buildBudget: 50,
+    buildBudget: 0,
     spawnPosition: [0, 2, 10.5],
-    goalPosition: [0, 4.5, -11],
+    goalPosition: [0, 2.5, -11],
     goalRadius: 2.2,
     fallY: -7,
-    createInitialScene: createCoopBridgeScene,
+    createInitialScene: createGuideCourseScene,
   },
   {
     id: TOWER_DEFENSE_MODE_ID,
@@ -506,6 +578,25 @@ export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
     goalRadius: 1,
     fallY: -100,
     createInitialScene: () => createDefaultSceneState(),
+  },
+  {
+    id: LIVE_SANDBOX_MODE_ID,
+    engine: "sandbox",
+    name: LIVE_SANDBOX_NAME,
+    tagline: "Build and play with live physics.",
+    description: "Build together in a shared sandbox. Join anytime.",
+    cooperative: true,
+    minPlayers: 1,
+    maxPlayers: 8,
+    roles: ["player"],
+    roundDurationSec: 0,
+    countdownSec: 0,
+    buildBudget: 0,
+    spawnPosition: [0, 2, 0],
+    goalPosition: [0, 2, 0],
+    goalRadius: 1,
+    fallY: -100,
+    createInitialScene: createDefaultSceneState,
   },
 ];
 
@@ -625,4 +716,87 @@ export const validateWorldCommandForSession = (
     };
   }
   return { allowed: true, cost };
+};
+
+
+const ARENA_DROP_GRAVITY = 24;
+
+export const getArenaDropPosition = (
+  assembly: Assembly,
+  now: number
+): Position | null => {
+  const drop = assembly.parts.cube?.props?.arenaDrop;
+  if (assembly.physicsMode !== "dynamic" || typeof drop !== "number") return null;
+  const [x, y, z] = assembly.transform.position;
+  const elapsed = Math.max(0, (now - drop) / 1000);
+  const fallingY = y - 0.5 * ARENA_DROP_GRAVITY * elapsed ** 2;
+  const landingY = assembly.parts.cube?.props?.landingY;
+  if (typeof landingY === "number") return [x, Math.max(landingY, fallingY), z];
+  return fallingY < -12 ? null : [x, fallingY, z];
+};
+
+export const prepareArenaWorldCommand = (
+  modeId: string,
+  scene: SceneState,
+  command: Command,
+  now = Date.now()
+): Command | null => {
+  if (modeId === GUIDE_RUNNER_MODE_ID) {
+    if (command.type !== "remove_parts") return null;
+    const gates = new Set(command.ids.map((id) => scene.parts[id]?.props?.guideGate));
+    if (!gates.size || gates.has(undefined)) return null;
+    return {
+      type: "remove_parts",
+      ids: Object.keys(scene.parts).filter((id) => gates.has(scene.parts[id]?.props?.guideGate)),
+    };
+  }
+
+  if (modeId !== DEFAULT_GAME_MODE_ID || command.type !== "add_parts") return command;
+  if (command.props?.staticBody !== false) {
+    return { ...command, props: { staticBody: true } };
+  }
+
+  const point = command.positions[0];
+  const bounds = scene.bounds;
+  if (
+    command.positions.length !== 1 || !point || !bounds ||
+    point.some((value, index) =>
+      !Number.isInteger(value) || value < bounds.min[index]! || value > bounds.max[index]!
+    ) || !scene.layers[command.layer]?.visible
+  ) return null;
+
+  const [x, y, z] = point;
+  const dropY = y + 4;
+  let landingY: number | null = null;
+  const considerSupport = ([bx, by, bz]: Position) => {
+    if (bx !== x || bz !== z || by >= dropY) return;
+    landingY = Math.max(landingY ?? -Infinity, by + 1);
+  };
+  for (const part of Object.values(scene.parts)) {
+    if (scene.layers[part.layer]?.visible) considerSupport(part.position);
+  }
+  for (const assembly of Object.values(scene.assemblies)) {
+    const pos = getArenaDropPosition(assembly, now);
+    if (pos && pos[1] === assembly.parts.cube?.props?.landingY) considerSupport(pos);
+  }
+
+  const id = `drop-${generatePartId()}`;
+  return {
+    type: "add_assembly",
+    assembly: {
+      id,
+      name: "Falling cube",
+      physicsMode: "dynamic",
+      transform: { ...IDENTITY_TRANSFORM, position: [x, dropY, z] },
+      parts: {
+        cube: createDefaultPart({
+          position: [0, 0, 0],
+          layer: command.layer,
+          color: command.color,
+          material: "glossy",
+          props: { staticBody: false, arenaDrop: now, landingY },
+        }),
+      },
+    },
+  };
 };

@@ -26,7 +26,6 @@ import { UserDropdown } from "@/components/layout/UserDropdown";
 import { BuilderDock } from "@/components/layout/BuilderDock";
 import { StudioDrawer } from "@/components/layout/StudioDrawer";
 import { CommandPalette } from "@/components/layout/CommandPalette";
-import { ContextualPartBar } from "@/components/layout/ContextualPartBar";
 import { PartInspector } from "@/components/layout/PartInspector";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
@@ -383,9 +382,6 @@ const Editor = () => {
 
       {/* Floating Per-Object Inspector (hidden during locked Test Run) */}
       {executionMode !== "test" && <PartInspector />}
-
-      {/* Contextual Action Bar when 1+ parts are selected */}
-      {executionMode !== "test" && <ContextualPartBar />}
 
       {/* Unified Tactile Bottom Dock (or focused Test Bar during snapshot run) */}
       {executionMode === "test" ? (

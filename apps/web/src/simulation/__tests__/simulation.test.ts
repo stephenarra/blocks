@@ -21,6 +21,41 @@ import {
 } from "../index";
 
 describe("Simulation runtime (Rapier WASM)", () => {
+  it("replicates loose parts to a late peer and reconciles removal and reset", async () => {
+    const scene = createDefaultSceneState();
+    const host = await createSimulationRuntime(scene);
+    const guest = await createSimulationRuntime(scene);
+    try {
+      const ball = createDefaultPart({
+        kind: "sphere",
+        position: [0, 4, 0],
+        color: "#F97316",
+        layer: DEFAULT_LAYER_ID,
+      });
+      host.spawnLoosePart("loose_first", ball);
+      for (let frame = 0; frame < 30; frame++) host.step(1 / 60);
+      host.spawnLoosePart("loose_second", { ...ball, kind: "cube" });
+      host.syncBlueprint(scene);
+      guest.applyRemoteSnapshot(host.exportSnapshot());
+
+      expect(guest.bodies.map(({ id }) => id)).toEqual(["loose_first", "loose_second"]);
+      expect(guest.bodies[0]!.position[1]).toBeLessThan(4);
+      expect(guest.bodies[1]!.position).toEqual([0, 4, 0]);
+      expect(guest.bodies[1]!.parts[0]?.kind).toBe("cube");
+      expect(scene.parts).toEqual({});
+
+      host.removeLoosePart("loose_first");
+      guest.applyRemoteSnapshot(host.exportSnapshot());
+      expect(guest.bodies.map(({ id }) => id)).toEqual(["loose_second"]);
+
+      guest.applyRemoteSnapshot({ bodies: {}, signals: [] });
+      expect(guest.bodies).toHaveLength(0);
+    } finally {
+      host.dispose();
+      guest.dispose();
+    }
+  });
+
   it("partitions disconnected grid parts into independent rigid body components", () => {
     const parts = [
       { id: "a1", ...createDefaultPart({ position: [0, 0, 0], color: "#f00", layer: DEFAULT_LAYER_ID }) },

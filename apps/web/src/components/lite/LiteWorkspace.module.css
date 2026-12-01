@@ -1,0 +1,141 @@
+.workshop {
+  --ink: #252039;
+  --paper: #fff9ed;
+  --edge: #9e8c7c;
+  --key: #eee5d8;
+  --violet: #514084;
+  --orange: #ffad55;
+  color: var(--ink);
+  background: #eee6f2;
+}
+
+.workshop :is(button, a):focus-visible {
+  outline: 2px solid var(--violet);
+  outline-offset: 2px;
+}
+
+.header {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.footer {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.panel {
+  border: 1px solid var(--edge);
+  border-radius: 0.875rem;
+  background: var(--paper);
+  box-shadow: 0 4px 0 #25203938;
+}
+
+.instrumentBar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.course,
+.key,
+.partKey,
+.action {
+  border: 1px solid var(--edge);
+  border-radius: 0.5rem;
+  background: var(--key);
+  color: var(--ink);
+}
+
+.course {
+  border-color: var(--violet);
+  background: #e8e0ff;
+}
+
+.key:is(:enabled, a):hover,
+.partKey:enabled:hover,
+.course:hover {
+  background: #f9eedc;
+}
+
+.key[aria-pressed="true"],
+.partKey[aria-pressed="true"],
+.key[data-primary="true"] {
+  border-color: var(--violet);
+  background: var(--violet);
+  color: white;
+}
+
+.partKey,
+.action {
+  box-shadow: inset 0 -3px 0 #25203940;
+}
+
+.partKey:active,
+.action:active,
+.action[data-firing="true"] {
+  box-shadow: inset 0 2px 0 #25203940;
+}
+
+.partIcon {
+  border-radius: 0.35rem;
+  box-shadow: inset 0 -1px 0 #25203980;
+}
+
+.action {
+  border-color: #9c510b;
+  background: var(--orange);
+  font-weight: 900;
+  letter-spacing: 0.015em;
+}
+
+.action:hover {
+  background: #ffbd79;
+}
+
+.action[data-firing="true"] {
+  background: #f29237;
+}
+
+.readout,
+.metric {
+  border: 1px solid var(--edge);
+  border-radius: 0.4rem;
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.result {
+  border-top: 5px solid #bd572d;
+}
+
+.result[data-outcome="won"] {
+  border-top-color: #287661;
+}
+
+.metric {
+  background: #f5eddf;
+}
+
+@media (max-width: 639px) {
+  .instrumentBar[data-phase="build"] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .quickActions {
+    grid-column: 1 / -1;
+    justify-content: center;
+  }
+
+  .quickActions button {
+    min-width: 2.5rem;
+    min-height: 2.5rem;
+  }
+
+  .quickActions:empty {
+    display: none;
+  }
+}
+
+@media (max-width: 374px) {
+  .editLabel {
+    display: none;
+  }
+}

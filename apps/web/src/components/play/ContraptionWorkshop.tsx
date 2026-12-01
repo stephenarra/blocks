@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Compass,
@@ -23,7 +23,6 @@ import {
   type SocketPlacementResult,
 } from "@blocks/core";
 import { ShipyardCanvas } from "@/components/shipyard/ShipyardCanvas";
-import { EMPTY_FLIGHT_INPUT, type FlightInput } from "@/simulation/shipFlight";
 import { PENDING_ARENA_SHIP_KEY } from "@/components/viewer/PlayablePostcard";
 import { playEraseSound, playSnapSound } from "@/lib/sound";
 
@@ -98,7 +97,6 @@ export default function ContraptionWorkshop({
   const [activePartKind, setActivePartKind] = useState<ShipPartKind>("blaster");
   const [removeMode, setRemoveMode] = useState(false);
   const [mirrorX, setMirrorX] = useState(true);
-  const flightInputRef = useRef<FlightInput>({ ...EMPTY_FLIGHT_INPUT });
 
   const diagnostics = useMemo(() => analyzeShip(parts), [parts]);
   const partCount = Object.keys(parts).length;
@@ -161,24 +159,19 @@ export default function ContraptionWorkshop({
   }, []);
 
   const noopHover = useCallback(() => {}, []);
-  const noopHud = useCallback(() => {}, []);
 
   return (
     <div className="relative h-full w-full">
       <ShipyardCanvas
-        phase="build"
         parts={parts}
         diagnostics={diagnostics}
         activePartKind={activePartKind}
         removeMode={removeMode}
         mirrorX={mirrorX}
         manualRotation={null}
-        flightRunId={0}
-        touchInputRef={flightInputRef}
         onPlaceAtSocket={handleSocketClick}
         onRemovePart={handlePartRemove}
         onHoverPlacementChange={noopHover}
-        onFlightHudUpdate={noopHud}
       />
 
       {/* Top-Left Workshop Status & Blueprints */}

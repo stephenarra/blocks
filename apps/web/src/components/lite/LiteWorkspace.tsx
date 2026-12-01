@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
+import dynamic from "next/dynamic";
+import { Button } from "@ui-sdk/react/button";
 import { useRouter } from "next/router";
 import { useSession } from "next-auth/react";
 import {
-  ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   Box,
@@ -20,6 +20,7 @@ import {
   Gauge,
   Loader2,
   Play,
+  Rocket,
   RotateCcw,
   Shield,
   Snowflake,
@@ -54,14 +55,17 @@ import {
   type LitePartKind,
   type LiteSocket,
   type Part,
+  type Position,
   type ProvingTrialId,
-  type TrialEnvironment,
 } from "@blocks/core";
+import { getLitePartGeometry } from "@/components/lite/litePartGeometries";
 import { LiteCanvas, type LiteCameraView } from "@/components/lite/LiteCanvas";
 import type {
   PilotControls,
   ProvingSimSnapshot,
 } from "@/simulation/provingGroundSim";
+import { useWorkshopDrafts } from "@/components/workshop/WorkshopDrafts";
+import { WorkshopNavigation } from "@/components/workshop/WorkshopNavigation";
 import { api } from "@/utils/api";
 import { signInApp } from "@/lib/auth-client";
 import {
@@ -71,7 +75,28 @@ import {
   playUndoSound,
 } from "@/lib/sound";
 
+import styles from "./LiteWorkspace.module.css";
+
+const RocketRun = dynamic(
+  () => import("@/components/workshop/RocketRun").then((module) => module.RocketRun),
+  {
+    ssr: false,
+    loading: () => (
+      <div role="status" className="grid h-[100dvh] place-items-center bg-slate-950 text-sky-200">
+        Loading Rocket Run…
+      </div>
+    ),
+  }
+);
+
 const PENDING_STUDIO_HANDOFF_KEY = "blocks:pending_studio_handoff";
+
+interface CanyonAttempt {
+  conditions: string;
+  route: Position[];
+  distance: number;
+  sideways: number;
+}
 
 const PART_ICONS: Record<LitePartKind, React.ReactNode> = {
   cockpit: <Sparkles className="h-4 w-4" />,
@@ -90,8 +115,14 @@ export const LiteWorkspace: React.FC = () => {
   const createModelMutation = api.model.create.useMutation();
   const [openingStudio, setOpeningStudio] = useState(false);
 
-  const [trialId, setTrialId] = useState<ProvingTrialId>("battle_bots");
-  const [phase, setPhase] = useState<"build" | "run">("build");
+  const {
+    trial: [trialId, setTrialId],
+    trialBuilds: [buildsByTrial, setBuildsByTrial],
+    trialEnvironments: [envByTrial, setEnvByTrial],
+    trialHistory: [history, setHistory],
+    wonTrials: [wonTrials, setWonTrials],
+  } = useWorkshopDrafts();
+  const [phase, setPhase] = useState<"build" | "run" | "rocket">("build");
   const [stageMenuOpen, setStageMenuOpen] = useState(false);
   const [cameraView, setCameraView] = useState<LiteCameraView>("pad");
   const [activePartKind, setActivePartKind] = useState<LitePartKind>("wedge");
@@ -99,8 +130,10 @@ export const LiteWorkspace: React.FC = () => {
   const [mirrorX, setMirrorX] = useState(true);
   const [runNonce, setRunNonce] = useState(0);
   const [simSnap, setSimSnap] = useState<ProvingSimSnapshot | null>(null);
-  const [wonTrials, setWonTrials] = useState<Record<string, boolean>>({});
   const [boostActive, setBoostActive] = useState(false);
+  const [lastCanyonAttempt, setLastCanyonAttempt] = useState<CanyonAttempt | null>(null);
+  const [canyonResult, setCanyonResult] = useState<CanyonAttempt | null>(null);
+  const canyonRecording = useRef<CanyonAttempt | null>(null);
 
   const pilotControlsRef = useRef<PilotControls>({
     boost: false,
@@ -108,29 +141,11 @@ export const LiteWorkspace: React.FC = () => {
     pitch: 0,
   });
 
-  // Remember each trial's custom contraption as you switch between them
-  const [buildsByTrial, setBuildsByTrial] = useState<
-    Record<ProvingTrialId, Record<string, Part>>
-  >(() =>
-    Object.fromEntries(
-      PROVING_TRIALS.map((t) => [t.id, createTrialStarterParts(t.id)])
-    ) as Record<ProvingTrialId, Record<string, Part>>
-  );
-
-  // Per-trial live environment overrides (defaults to each course's environment)
-  const [envByTrial, setEnvByTrial] = useState<
-    Record<ProvingTrialId, TrialEnvironment>
-  >(() =>
-    Object.fromEntries(
-      PROVING_TRIALS.map((t) => [t.id, { ...t.environment }])
-    ) as Record<ProvingTrialId, TrialEnvironment>
-  );
-
-  const [history, setHistory] = useState<Record<string, Part>[]>([]);
-
   const parts = buildsByTrial[trialId];
   const trial = useMemo(() => getProvingTrial(trialId), [trialId]);
   const environment = envByTrial[trialId];
+  const previousCanyonAttempt = trialId === "canyon_jump" ? lastCanyonAttempt : null;
+  const sameConditions = previousCanyonAttempt?.conditions === canyonResult?.conditions;
   const diagnostics = useMemo(
     () => analyzeContraption(parts, environment),
     [parts, environment]
@@ -146,7 +161,7 @@ export const LiteWorkspace: React.FC = () => {
       return { ...prev, [trialId]: { ...cur, gravity: next.value } };
     });
     if (phase === "run") setRunNonce((n) => n + 1);
-  }, [trialId, phase]);
+  }, [trialId, phase, setEnvByTrial]);
 
   const cycleWind = useCallback(() => {
     setEnvByTrial((prev) => {
@@ -160,7 +175,7 @@ export const LiteWorkspace: React.FC = () => {
       return { ...prev, [trialId]: { ...cur, wind: [...next.value] } };
     });
     if (phase === "run") setRunNonce((n) => n + 1);
-  }, [trialId, phase]);
+  }, [trialId, phase, setEnvByTrial]);
 
   const cycleAir = useCallback(() => {
     setEnvByTrial((prev) => {
@@ -172,7 +187,7 @@ export const LiteWorkspace: React.FC = () => {
       return { ...prev, [trialId]: { ...cur, airDensity: next.value } };
     });
     if (phase === "run") setRunNonce((n) => n + 1);
-  }, [trialId, phase]);
+  }, [trialId, phase, setEnvByTrial]);
 
   const cycleGrip = useCallback(() => {
     setEnvByTrial((prev) => {
@@ -184,7 +199,7 @@ export const LiteWorkspace: React.FC = () => {
       return { ...prev, [trialId]: { ...cur, surfaceFriction: next.value } };
     });
     if (phase === "run") setRunNonce((n) => n + 1);
-  }, [trialId, phase]);
+  }, [trialId, phase, setEnvByTrial]);
 
   const handleClearToCore = useCallback(() => {
     playEraseSound();
@@ -192,7 +207,7 @@ export const LiteWorkspace: React.FC = () => {
       setHistory((h) => [...h.slice(-24), prev[trialId]]);
       return { ...prev, [trialId]: createBlankCoreParts() };
     });
-  }, [trialId]);
+  }, [trialId, setBuildsByTrial, setHistory]);
 
   const setCurrentParts = useCallback(
     (next: Record<string, Part>, pushHistory = true) => {
@@ -203,17 +218,18 @@ export const LiteWorkspace: React.FC = () => {
         return { ...prev, [trialId]: next };
       });
     },
-    [trialId]
+    [trialId, setBuildsByTrial, setHistory]
   );
 
   const handleSelectTrial = useCallback((nextId: ProvingTrialId) => {
     setTrialId(nextId);
+    setCanyonResult(null);
     setPhase("build");
     setSimSnap(null);
     setHistory([]);
     pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
     setBoostActive(false);
-  }, []);
+  }, [setHistory, setTrialId]);
 
   const handleSnapSocket = useCallback(
     (socket: LiteSocket) => {
@@ -293,45 +309,71 @@ export const LiteWorkspace: React.FC = () => {
       setBuildsByTrial((b) => ({ ...b, [trialId]: last }));
       return prev.slice(0, -1);
     });
-  }, [trialId]);
+  }, [trialId, setBuildsByTrial, setHistory]);
 
   const handleReset = useCallback(() => {
     playUndoSound();
     setCurrentParts(createTrialStarterParts(trialId));
   }, [trialId, setCurrentParts]);
 
+  const handleRocketLaunch = () => {
+    setStageMenuOpen(false);
+    playLaunchSound();
+    setPhase("rocket");
+  };
+
   const handleLaunch = useCallback(() => {
+    if (phase === "run" && canyonResult) setLastCanyonAttempt(canyonResult);
+    canyonRecording.current = trialId === "canyon_jump"
+      ? { conditions: JSON.stringify(environment), route: [], distance: 0, sideways: 0 }
+      : null;
+    setCanyonResult(null);
     playLaunchSound();
     setStageMenuOpen(false);
     setSimSnap(null);
     setRunNonce((n) => n + 1);
     setPhase("run");
-  }, []);
+  }, [canyonResult, environment, phase, trialId]);
 
   const handleEditBuild = useCallback(() => {
     pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
     setBoostActive(false);
     setPhase("build");
     setSimSnap(null);
-  }, []);
+    if (canyonResult) setLastCanyonAttempt(canyonResult);
+    setCanyonResult(null);
+  }, [canyonResult]);
 
   const handleSimSnapshot = useCallback(
     (snap: ProvingSimSnapshot) => {
       setSimSnap(snap);
+      const recording = canyonRecording.current;
+      if (snap.trialId === "canyon_jump" && recording) {
+        const position = snap.contraption.position;
+        const [startX, , startZ] = recording.route[0] ?? position;
+        recording.route.push(position);
+        recording.distance = Math.max(recording.distance, startZ - position[2]);
+        recording.sideways = Math.max(recording.sideways, Math.abs(position[0] - startX));
+        if (snap.status !== "running") {
+          setCanyonResult(recording);
+          canyonRecording.current = null;
+        }
+      }
       if (snap.status === "won") {
         setWonTrials((prev) =>
           prev[snap.trialId] ? prev : { ...prev, [snap.trialId]: true }
         );
       }
     },
-    []
+    [setWonTrials]
   );
 
   const handleNextTrial = useCallback(() => {
+    if (canyonResult) setLastCanyonAttempt(canyonResult);
     const idx = PROVING_TRIALS.findIndex((t) => t.id === trialId);
     const next = PROVING_TRIALS[(idx + 1) % PROVING_TRIALS.length]!;
     handleSelectTrial(next.id);
-  }, [trialId, handleSelectTrial]);
+  }, [canyonResult, trialId, handleSelectTrial]);
 
   // Losslessly promote the current Studio Lite contraption into a full Studio scene
   const handleOpenInStudio = useCallback(async () => {
@@ -355,7 +397,7 @@ export const LiteWorkspace: React.FC = () => {
         } catch {
           // Ignore storage quota errors
         }
-        await signInApp({ callbackUrl: "/lite?handoff=studio" });
+        await signInApp({ callbackUrl: `${getExperienceProfile("lite").route}?handoff=studio` });
         return;
       }
 
@@ -405,10 +447,13 @@ export const LiteWorkspace: React.FC = () => {
     }
   }, [session?.user, router, createModelMutation]);
 
-  // Keyboard shortcuts: WASD / Arrows = 3D Pilot, Space = Boost/Launch, Tab = Focus Pad / Scout Course, Esc = Edit Build
+  // Keyboard shortcuts: WASD / Arrows = 3D Pilot, Space = Boost/Launch, Esc = Edit Build
   useEffect(() => {
+    if (phase === "rocket") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") {
+        if (e.target instanceof HTMLElement &&
+            e.target.closest("button, a, input, select, textarea, [contenteditable]")) return;
         e.preventDefault();
         if (phase === "run") {
           pilotControlsRef.current.boost = true;
@@ -416,9 +461,6 @@ export const LiteWorkspace: React.FC = () => {
         } else {
           handleLaunch();
         }
-      } else if (e.code === "Tab" && phase === "build") {
-        e.preventDefault();
-        setCameraView((v) => (v === "pad" ? "scout" : "pad"));
       } else if (e.code === "Escape" && phase === "run") {
         handleEditBuild();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && phase === "build") {
@@ -471,8 +513,19 @@ export const LiteWorkspace: React.FC = () => {
     };
   }, [phase, handleLaunch, handleEditBuild, handleUndo]);
 
+  if (phase === "rocket") {
+    return (
+      <RocketRun
+        parts={parts}
+        attachment="faces"
+        getGeometry={getLitePartGeometry}
+        onExit={handleEditBuild}
+      />
+    );
+  }
+
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden bg-slate-100 text-slate-900">
+    <div className={`${styles.workshop} relative h-[100dvh] w-full overflow-hidden`}>
       {/* Full-Bleed 3D Canvas */}
       <LiteCanvas
         trialId={trialId}
@@ -485,6 +538,8 @@ export const LiteWorkspace: React.FC = () => {
         removeMode={removeMode}
         mirrorX={mirrorX}
         runNonce={runNonce}
+        previousRoute={previousCanyonAttempt?.route}
+        completedRoute={phase === "run" ? canyonResult?.route : undefined}
         pilotControlsRef={pilotControlsRef}
         onSnapSocket={handleSnapSocket}
         onRemovePart={handleRemovePart}
@@ -492,47 +547,28 @@ export const LiteWorkspace: React.FC = () => {
       />
 
       {/* Top Floating Bar */}
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-col items-center gap-2 p-3 sm:p-4">
-        <div className="pointer-events-auto flex w-full max-w-3xl items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/90 px-2.5 py-2 shadow-lg backdrop-blur-md">
+      <div className={`${styles.header} pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-col items-center gap-2 p-3 sm:p-4`}>
+        <div
+          data-phase={phase}
+          className={`${styles.panel} ${styles.instrumentBar} pointer-events-auto w-full max-w-4xl items-center gap-2 p-2`}
+        >
           <div className="flex items-center gap-1.5">
-            <Link
-              href="/"
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-slate-600 transition hover:bg-slate-100 hover:text-slate-900"
-              title="Back to Home"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-            <div className="hidden pr-1 sm:block">
-              <div className="text-xs font-bold tracking-tight text-slate-900">
-                Stage Runner
-              </div>
-              <div className="text-[10px] text-slate-500">
-                {phase === "build"
-                  ? cameraView === "scout"
-                    ? "Scouting Course"
-                    : "Building on Pad"
-                  : "Live Physics"}
-              </div>
-            </div>
+            <WorkshopNavigation mode="lite" />
           </div>
 
-          {/* Center: Compact Stage Picker Pill (Build) or Live Stage Readout (Run) */}
-          <div className="relative flex flex-1 items-center justify-center">
+          <div className="flex min-w-0 items-center justify-center">
             {phase === "build" ? (
               <button
                 type="button"
                 onClick={() => setStageMenuOpen((open) => !open)}
                 aria-expanded={stageMenuOpen}
-                className="flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-slate-50/90 px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-100"
-                title="Choose target Stage & preview conditions"
+                className={`${styles.course} flex min-w-0 items-center gap-1.5 px-3 py-2 text-sm font-extrabold`}
+                aria-label={`Choose course: ${trial.name}`}
               >
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Stage
-                </span>
                 {wonTrials[trial.id] && (
                   <Trophy className="h-3.5 w-3.5 text-amber-500" />
                 )}
-                <span className="font-bold text-slate-900">{trial.name}</span>
+                <span className="truncate">{trial.name}</span>
                 {Math.hypot(...environment.wind) > 0.5 && (
                   <span className="hidden items-center gap-0.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 sm:inline-flex">
                     <Wind className="h-2.5 w-2.5" />
@@ -540,17 +576,17 @@ export const LiteWorkspace: React.FC = () => {
                   </span>
                 )}
                 <ChevronDown
-                  className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                  className={`h-3.5 w-3.5 text-slate-600 transition-transform ${
                     stageMenuOpen ? "rotate-180" : ""
                   }`}
                 />
               </button>
             ) : (
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <span className="rounded-lg bg-slate-900 px-2 py-0.5 text-[11px] font-bold text-white">
+              <div className="flex min-w-0 items-center gap-2 text-xs font-semibold">
+                <span className={`${styles.course} truncate px-2 py-1 text-[11px] font-bold`}>
                   {trial.name}
                 </span>
-                <span className="font-mono font-bold text-slate-900">
+                <span className="shrink-0 font-mono font-bold tabular-nums">
                   {(simSnap?.elapsed ?? 0).toFixed(1)}s / {trial.durationSec}s
                 </span>
                 <span className="hidden text-slate-300 sm:inline">•</span>
@@ -570,7 +606,7 @@ export const LiteWorkspace: React.FC = () => {
           </div>
 
           {/* Quick Build Actions */}
-          <div className="flex items-center gap-1">
+          <div className={`${styles.quickActions} flex items-center justify-end gap-1`}>
             {phase === "build" && (
               <>
                 <button
@@ -578,12 +614,10 @@ export const LiteWorkspace: React.FC = () => {
                   onClick={() =>
                     setCameraView((v) => (v === "pad" ? "scout" : "pad"))
                   }
-                  className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition ${
-                    cameraView === "scout"
-                      ? "bg-indigo-100 text-indigo-700 ring-1 ring-indigo-300"
-                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                  }`}
-                  title="Toggle Focus Pad / Scout Course (Tab)"
+                  aria-pressed={cameraView === "scout"}
+                  className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
+                  aria-label="Scout Course"
+                  title="Toggle Focus Pad / Scout Course"
                 >
                   <Compass className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">
@@ -593,11 +627,9 @@ export const LiteWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setMirrorX((m) => !m)}
-                  className={`flex h-9 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold transition ${
-                    mirrorX
-                      ? "bg-sky-100 text-sky-700 ring-1 ring-sky-300"
-                      : "bg-slate-100 text-slate-500 hover:bg-slate-200"
-                  }`}
+                  className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
+                  aria-label="Mirror Left/Right"
+                  aria-pressed={mirrorX}
                   title="Mirror Left/Right"
                 >
                   <FlipHorizontal2 className="h-3.5 w-3.5" />
@@ -607,7 +639,7 @@ export const LiteWorkspace: React.FC = () => {
                   type="button"
                   onClick={handleUndo}
                   disabled={history.length === 0}
-                  className="flex h-9 w-9 items-center justify-center rounded-xl bg-slate-100 text-slate-600 transition hover:bg-slate-200 disabled:opacity-35"
+                  className={`${styles.key} flex h-9 w-9 items-center justify-center disabled:opacity-35`}
                   title="Undo"
                 >
                   <Undo2 className="h-4 w-4" />
@@ -615,7 +647,7 @@ export const LiteWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleClearToCore}
-                  className="flex h-9 items-center gap-1 rounded-xl bg-slate-100 px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-200"
+                  className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
                   title="Clear to Core only"
                 >
                   <Eraser className="h-3.5 w-3.5" />
@@ -624,7 +656,7 @@ export const LiteWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleReset}
-                  className="flex h-9 items-center gap-1 rounded-xl bg-slate-100 px-2.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-200"
+                  className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold`}
                   title="Reset to Starter Contraption"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -634,7 +666,9 @@ export const LiteWorkspace: React.FC = () => {
                   type="button"
                   onClick={() => void handleOpenInStudio()}
                   disabled={openingStudio}
-                  className="flex h-9 items-center gap-1 rounded-xl bg-slate-900 px-2.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-60"
+                  data-primary="true"
+                  aria-label="Open in Studio"
+                  className={`${styles.key} flex h-9 items-center gap-1 px-2.5 text-xs font-semibold disabled:opacity-60`}
                   title="Promote this contraption losslessly into Full Studio"
                 >
                   {openingStudio ? (
@@ -651,16 +685,7 @@ export const LiteWorkspace: React.FC = () => {
 
         {/* Collapsible Stage & Conditions Popover (Build Mode) */}
         {phase === "build" && stageMenuOpen && (
-          <div className="pointer-events-auto flex w-full max-w-xl flex-col gap-3 rounded-2xl border border-slate-200/90 bg-white/95 p-3.5 shadow-2xl backdrop-blur-xl">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Select 3D Stage
-              </span>
-              <span className="text-[11px] font-medium text-slate-500">
-                Press <kbd className="rounded bg-slate-100 px-1 py-0.5 font-mono text-[10px]">Tab</kbd> to Scout Course
-              </span>
-            </div>
-
+          <div className={`${styles.panel} pointer-events-auto flex max-h-[40dvh] w-full max-w-xl flex-col gap-3 overflow-y-auto p-3.5`}>
             <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
               {PROVING_TRIALS.map((t) => {
                 const active = t.id === trialId;
@@ -673,11 +698,8 @@ export const LiteWorkspace: React.FC = () => {
                       handleSelectTrial(t.id);
                       setStageMenuOpen(false);
                     }}
-                    className={`flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-semibold transition ${
-                      active
-                        ? "bg-slate-900 text-white shadow-sm"
-                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-                    }`}
+                    aria-pressed={active}
+                    className={`${styles.key} flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-semibold`}
                   >
                     {won && <Trophy className="h-3 w-3 text-amber-400" />}
                     <span className="truncate">{t.name}</span>
@@ -689,7 +711,7 @@ export const LiteWorkspace: React.FC = () => {
             <div className="text-xs text-slate-600">{trial.goalText}</div>
 
             <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5 text-[11px] font-semibold">
-              <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
                 Conditions
               </span>
               <button
@@ -765,8 +787,8 @@ export const LiteWorkspace: React.FC = () => {
         {/* Calm 1-Line Readout (Build) or Live Stage Condition Dials (Run) */}
         <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1.5">
           {phase === "build" ? (
-            <div className="flex flex-wrap items-center justify-center gap-2 rounded-full border border-slate-200/80 bg-white/85 px-3.5 py-1 text-xs shadow-sm backdrop-blur-md">
-              <span className="font-medium text-slate-500">
+            <div className={`${styles.readout} flex flex-wrap items-center justify-center gap-2 px-3.5 py-1 text-xs`}>
+              <span className="font-mono font-semibold tabular-nums">
                 {diagnostics.partCount}/{LITE_MAX_PARTS} · {diagnostics.totalMass}kg
                 {diagnostics.liftThrustCount > 0 && (
                   <> · Lift {diagnostics.liftTwr}×</>
@@ -776,7 +798,7 @@ export const LiteWorkspace: React.FC = () => {
               <span
                 className={`font-medium ${
                   diagnostics.stability < 0.55
-                    ? "text-rose-600"
+                    ? "text-rose-700"
                     : "text-emerald-600"
                 }`}
               >
@@ -784,7 +806,7 @@ export const LiteWorkspace: React.FC = () => {
               </span>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-center gap-1 rounded-full border border-slate-200/80 bg-white/88 px-2.5 py-1 text-[11px] font-semibold shadow-sm backdrop-blur-md">
+            <div className={`${styles.readout} flex flex-wrap items-center justify-center gap-1 px-2.5 py-1 text-[11px] font-semibold`}>
               <button
                 type="button"
                 onClick={cycleGravity}
@@ -858,17 +880,32 @@ export const LiteWorkspace: React.FC = () => {
             </div>
           )}
         </div>
+
+        {previousCanyonAttempt && !stageMenuOpen && !canyonResult && (
+          <div className="flex justify-center">
+            {phase === "build" ? (
+              <Button
+                onClick={() => setCameraView((view) => view === "scout" ? "pad" : "scout")}
+                className={`${styles.readout} pointer-events-auto px-3 py-1.5 text-xs font-semibold`}
+              >
+                {cameraView === "scout" ? "Back to Build Pad" : "Review Last Route"}
+              </Button>
+            ) : (
+              <span className={`${styles.readout} px-3 py-1 text-xs font-semibold`}>
+                <span aria-hidden="true" className="mr-1.5 inline-block w-4 border-t-2 border-dashed border-violet-700 align-middle" />
+                Last route
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Win / Fail Result Overlay Card */}
       {phase === "run" && simSnap && simSnap.status !== "running" && (
-        <div className="pointer-events-none fixed inset-x-0 top-28 z-30 flex justify-center px-4">
+        <div className="pointer-events-none absolute inset-x-0 top-28 z-30 flex max-h-[calc(100dvh-13rem)] justify-center px-4">
           <div
-            className={`pointer-events-auto flex w-full max-w-md flex-col items-center gap-3 rounded-3xl border p-5 text-center shadow-2xl backdrop-blur-md ${
-              simSnap.status === "won"
-                ? "border-emerald-300 bg-emerald-50/95 text-emerald-950"
-                : "border-rose-300 bg-rose-50/95 text-rose-950"
-            }`}
+            data-outcome={simSnap.status}
+            className={`${styles.panel} ${styles.result} pointer-events-auto w-full max-w-md space-y-3 overflow-y-auto p-4`}
           >
             <div className="flex items-center gap-2 text-lg font-extrabold tracking-tight">
               {simSnap.status === "won" ? (
@@ -883,11 +920,39 @@ export const LiteWorkspace: React.FC = () => {
             <p className="text-sm leading-snug opacity-90">
               {simSnap.outcomeReason}
             </p>
+            {!!simSnap.debris.length && (
+              <p className="text-sm font-semibold text-slate-800">
+                {simSnap.debris.length} {simSnap.debris.length === 1 ? "part broke" : "parts broke"} off
+              </p>
+            )}
+            {trialId === "canyon_jump" && canyonResult && (
+              <div className="grid w-full grid-cols-2 gap-2 text-sm">
+                {([
+                  ["Forward reach", "distance"],
+                  ["Sideways drift", "sideways"],
+                ] as const).map(([label, metric]) => (
+                  <div key={metric} className={`${styles.metric} px-3 py-2`}>
+                    <div className="text-xs font-medium text-slate-600">{label}</div>
+                    <div className="font-mono text-lg font-bold tabular-nums">
+                      {canyonResult[metric].toFixed(1)} m
+                    </div>
+                    {previousCanyonAttempt && sameConditions && (
+                      <div className="text-xs text-slate-600">
+                        Last run {previousCanyonAttempt[metric].toFixed(1)} m
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {previousCanyonAttempt && !sameConditions && (
+                  <p className="col-span-2 text-xs text-slate-700">Course conditions changed since the last run.</p>
+                )}
+              </div>
+            )}
             <div className="flex w-full items-center justify-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={handleEditBuild}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-slate-800"
+                className={`${styles.key} flex flex-1 items-center justify-center gap-1.5 px-2 py-2.5 text-sm font-bold`}
               >
                 <Wrench className="h-4 w-4" />
                 <span>Tweak Build</span>
@@ -895,7 +960,7 @@ export const LiteWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={handleNextTrial}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-500"
+                className={`${styles.action} flex flex-1 items-center justify-center gap-1.5 px-2 py-2.5 text-sm`}
               >
                 <span>Next Trial</span>
                 <ArrowRight className="h-4 w-4" />
@@ -906,20 +971,19 @@ export const LiteWorkspace: React.FC = () => {
       )}
 
       {/* Bottom Floating Dock */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-1.5 p-3 pb-5 sm:p-4">
+      <div className={`${styles.footer} pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-1.5 p-3 sm:p-4`}>
         {phase === "build" && (
-          <div className="pointer-events-none text-[11px] font-medium text-slate-600 drop-shadow-sm">
+          <div className={`${styles.readout} px-2 py-1 text-center text-xs font-medium`}>
             {removeMode
               ? "Tap any part to pop it off • Drag sky to orbit"
               : `${LITE_PART_SPECS[activePartKind].shortHint} • Tap blue dots to snap`}
           </div>
         )}
 
-        <div className="pointer-events-auto flex w-full max-w-2xl items-center justify-between gap-2 rounded-3xl border border-slate-200/90 bg-white/90 p-2 shadow-xl backdrop-blur-md">
+        <div className={`${styles.panel} flex pointer-events-auto w-full max-w-2xl items-center justify-between gap-2 p-2`}>
           {phase === "build" ? (
             <>
-              {/* 5 Chunky Part Pills + Remove */}
-              <div className="flex flex-1 items-center gap-1.5 overflow-x-auto">
+              <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto p-1">
                 {LITE_PLACEABLE_PARTS.map((kind) => {
                   const spec = LITE_PART_SPECS[kind];
                   const selected = !removeMode && activePartKind === kind;
@@ -931,17 +995,14 @@ export const LiteWorkspace: React.FC = () => {
                         setRemoveMode(false);
                         setActivePartKind(kind);
                       }}
-                      className={`flex min-w-[58px] flex-1 flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold transition ${
-                        selected
-                          ? "bg-slate-900 text-white shadow-md"
-                          : "bg-slate-100/90 text-slate-700 hover:bg-slate-200/80"
-                      }`}
+                      aria-pressed={selected}
+                      className={`${styles.partKey} flex min-w-14 flex-1 flex-col items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-bold`}
                     >
                       <span
-                        className="flex h-6 w-6 items-center justify-center rounded-full"
+                        className={`${styles.partIcon} flex h-7 w-7 items-center justify-center`}
                         style={{
-                          backgroundColor: selected ? spec.color : `${spec.color}22`,
-                          color: selected ? "#FFFFFF" : spec.color,
+                          backgroundColor: spec.color,
+                          color: kind === "wheel" || kind === "wedge" ? "#FFF9ED" : "#252039",
                         }}
                       >
                         {PART_ICONS[kind]}
@@ -954,38 +1015,45 @@ export const LiteWorkspace: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setRemoveMode((r) => !r)}
-                  className={`flex min-w-[54px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold transition ${
-                    removeMode
-                      ? "bg-rose-600 text-white shadow-md"
-                      : "bg-slate-100/90 text-slate-600 hover:bg-rose-50 hover:text-rose-600"
-                  }`}
+                  aria-pressed={removeMode}
+                  className={`${styles.partKey} flex min-w-14 flex-col items-center justify-center gap-1 px-2 py-1.5 text-[11px] font-bold`}
                 >
-                  <span className="flex h-6 w-6 items-center justify-center">
+                  <span className="flex h-7 w-7 items-center justify-center">
                     <Trash2 className="h-4 w-4" />
                   </span>
                   <span>Pop</span>
                 </button>
               </div>
 
-              {/* Big Emerald GO Button */}
+              <Button
+                onClick={handleRocketLaunch}
+                aria-label="Rocket Run"
+                title="Rocket Run"
+                className={`${styles.key} flex h-14 shrink-0 items-center gap-2 px-3 text-sm font-bold sm:px-4`}
+              >
+                <Rocket className="size-5" aria-hidden="true" />
+                <span className="hidden sm:inline">Rocket</span>
+              </Button>
+
               <button
                 type="button"
                 onClick={handleLaunch}
-                className="flex h-14 shrink-0 items-center gap-2 rounded-2xl bg-emerald-500 px-5 text-base font-extrabold text-white shadow-lg shadow-emerald-500/30 transition hover:bg-emerald-400 active:scale-95"
+                className={`${styles.action} flex h-14 shrink-0 items-center gap-2 px-3 text-base sm:px-5`}
               >
                 <Play className="h-5 w-5 fill-current" />
                 <span>GO!</span>
               </button>
             </>
           ) : (
-            <div className="flex w-full items-center justify-between gap-2">
+            <div className="flex w-full items-center justify-between gap-1 sm:gap-2">
               <button
                 type="button"
                 onClick={handleEditBuild}
-                className="flex h-13 items-center justify-center gap-1.5 rounded-2xl bg-slate-900 px-3.5 py-3 text-xs font-bold text-white transition hover:bg-slate-800 active:scale-95 sm:text-sm"
+                aria-label="Edit Build"
+                className={`${styles.key} flex h-13 items-center justify-center gap-1.5 px-2.5 py-3 text-xs font-bold sm:text-sm`}
               >
                 <Wrench className="h-4 w-4" />
-                <span>Edit</span>
+                <span className={styles.editLabel}>Edit</span>
               </button>
 
               {/* Touch / Mouse 3D Pilot Steer Controls */}
@@ -1002,7 +1070,7 @@ export const LiteWorkspace: React.FC = () => {
                   onPointerLeave={() => {
                     pilotControlsRef.current.steer = 0;
                   }}
-                  className="flex h-13 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-800 transition hover:bg-slate-200 active:bg-slate-300"
+                  className={`${styles.key} flex h-13 w-10 items-center justify-center touch-none sm:w-11`}
                 >
                   <ChevronLeft className="h-5 w-5" />
                 </button>
@@ -1018,7 +1086,7 @@ export const LiteWorkspace: React.FC = () => {
                   onPointerLeave={() => {
                     pilotControlsRef.current.steer = 0;
                   }}
-                  className="flex h-13 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-800 transition hover:bg-slate-200 active:bg-slate-300"
+                  className={`${styles.key} flex h-13 w-10 items-center justify-center touch-none sm:w-11`}
                 >
                   <ChevronRight className="h-5 w-5" />
                 </button>
@@ -1039,11 +1107,8 @@ export const LiteWorkspace: React.FC = () => {
                     pilotControlsRef.current.boost = false;
                     setBoostActive(false);
                   }}
-                  className={`flex h-13 flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-extrabold text-white shadow-lg transition active:scale-95 ${
-                    boostActive
-                      ? "bg-amber-500 shadow-amber-500/40"
-                      : "bg-orange-500 shadow-orange-500/30 hover:bg-orange-400"
-                  }`}
+                  data-firing={boostActive}
+                  className={`${styles.action} touch-none flex h-13 flex-1 items-center justify-center gap-2 px-2 py-3 text-sm`}
                 >
                   <Flame className="h-5 w-5 fill-current" />
                   <span>BOOST</span>
@@ -1053,7 +1118,8 @@ export const LiteWorkspace: React.FC = () => {
               <button
                 type="button"
                 onClick={handleLaunch}
-                className="flex h-13 items-center justify-center gap-1.5 rounded-2xl bg-slate-100 px-3.5 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-200 active:scale-95 sm:text-sm"
+                className={`${styles.key} flex h-13 items-center justify-center gap-1.5 px-2.5 py-3 text-xs font-bold sm:text-sm`}
+                aria-label="Retry"
                 title="Re-run Physics"
               >
                 <RotateCcw className="h-4 w-4" />

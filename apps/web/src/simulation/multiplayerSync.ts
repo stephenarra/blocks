@@ -1,3 +1,4 @@
+import type { Part } from "@blocks/core";
 import type { SimRuntimeSnapshot } from "./types";
 
 /**
@@ -19,6 +20,8 @@ export interface SimAwarenessState {
 }
 
 export type SimRemoteAction =
+  | { id: number; type: "remove_loose_parts"; ids: string[] }
+  | { id: number; type: "spawn_loose_parts"; parts: Part[]; clientId?: number }
   | {
       id: number;
       type: "activate_control";
@@ -36,21 +39,25 @@ export type SimRemoteAction =
 
 export const SIM_STATE_FIELD = "simState";
 export const SIM_ACTION_FIELD = "simAction";
+export const SANDBOX_JOINED_FIELD = "sandboxJoinedAt";
 
-/**
- * Deterministic host election: the connected peer with the lowest numeric clientID
- * is the authoritative Physics Host. If they disconnect, Awareness removes them
- * and the next lowest clientID immediately takes over with zero configuration.
- */
+// Sandbox favors the longest-present peer so a guest can receive the running world.
 export const electPhysicsHost = (awareness: SimAwarenessLike): number => {
   const states = awareness.getStates();
-  let minId = awareness.clientID;
+  const joinedAt = (id: number) => {
+    const value = states.get(id)?.[SANDBOX_JOINED_FIELD];
+    return typeof value === "number" ? value : Infinity;
+  };
+
+  let hostId = awareness.clientID;
   for (const clientId of states.keys()) {
-    if (typeof clientId === "number" && clientId < minId) {
-      minId = clientId;
+    const joined = joinedAt(clientId);
+    const hostJoined = joinedAt(hostId);
+    if (joined < hostJoined || (joined === hostJoined && clientId < hostId)) {
+      hostId = clientId;
     }
   }
-  return minId;
+  return hostId;
 };
 
 export const isLocalPhysicsHost = (awareness: SimAwarenessLike): boolean =>
@@ -87,6 +94,8 @@ export const sendRemoteSimAction = (
   action:
     | { type: "activate_control"; bodyId: string }
     | { type: "reset" }
+    | { type: "remove_loose_parts"; ids: string[] }
+    | { type: "spawn_loose_parts"; parts: Part[] }
     | { type: "set_test_running"; running: boolean }
 ): SimRemoteAction => {
   const payload: SimRemoteAction = {
@@ -116,7 +125,8 @@ export const collectNewRemoteActions = (
     const lastId = lastSeenByClient.get(clientId) ?? 0;
     if (action.id > lastId) {
       lastSeenByClient.set(clientId, action.id);
-      fresh.push(action as SimRemoteAction);
+      const payload = action as SimRemoteAction;
+      fresh.push(payload.type === "spawn_loose_parts" ? { ...payload, clientId } : payload);
     }
   }
   return fresh;

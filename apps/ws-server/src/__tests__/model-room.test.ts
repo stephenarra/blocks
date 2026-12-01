@@ -8,6 +8,8 @@ import {
   decodeSceneState,
   decodeYDoc,
   DEFAULT_LAYER_ID,
+  getPartySandboxRoomId,
+  readSceneStateFromYDoc,
 } from "@blocks/core";
 
 import { ModelRoom, type Env } from "../model-room";
@@ -176,6 +178,55 @@ describe("ModelRoom Durable Object", () => {
     expect(decoded.parts[partId]?.color).toBe("#ff0000");
     expect(decoded.parts[partId]?.position).toEqual([1, 2, 3]);
     expect(mock.getStoredMeta().dirty).toBe(false);
+  });
+
+  it("seeds a party sandbox once and persists shared edits without a model snapshot", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const mock = createMockDurableObjectState();
+    const env: Env = {
+      MODEL_ROOM: {} as DurableObjectNamespace,
+      WEB_APP_URL: "https://blocks.example.com",
+      SYNC_API_SECRET: "test-secret",
+    };
+    const roomId = getPartySandboxRoomId("ABCD");
+    const status = new Request(`https://sync.example.com/${roomId}/status`);
+    const room = new ModelRoom(mock.ctx, env);
+    await room.fetch(status);
+
+    const clientDoc = new Y.Doc();
+    Y.applyUpdate(clientDoc, mock.getStoredData()!);
+    expect(readSceneStateFromYDoc(clientDoc).parts.ramp_slope?.kind).toBe("wedge");
+    const { createdPartIds } = applyCommandToYDoc(clientDoc, {
+      type: "add_parts",
+      positions: [[4, 1, 0]],
+      color: "#ff0000",
+      layer: DEFAULT_LAYER_ID,
+    });
+
+    const sender = new FakeSocket();
+    sender.serializeAttachment({ roomId, clientIds: [] });
+    const peer = new FakeSocket();
+    mock.sockets.push(sender, peer);
+    const encoder = encoding.createEncoder();
+    encoding.writeVarUint(encoder, 0);
+    syncProtocol.writeUpdate(encoder, Y.encodeStateAsUpdate(clientDoc));
+    await room.webSocketMessage(
+      sender as unknown as WebSocket,
+      Uint8Array.from(encoding.toUint8Array(encoder)).buffer
+    );
+    expect(peer.sent).toHaveLength(1);
+
+    const reloaded = new ModelRoom(mock.ctx, env);
+    await reloaded.fetch(status);
+    const restoredDoc = new Y.Doc();
+    Y.applyUpdate(restoredDoc, mock.getStoredData()!);
+    expect(readSceneStateFromYDoc(restoredDoc).parts[createdPartIds[0]!]?.position)
+      .toEqual([4, 1, 0]);
+    expect(mock.getAlarmAt()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+    restoredDoc.destroy();
+    clientDoc.destroy();
   });
 
   it("flushes persisted dirty state after Durable Object hibernation", async () => {

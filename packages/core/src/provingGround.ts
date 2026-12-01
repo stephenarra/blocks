@@ -1,4 +1,5 @@
 import { coordKey } from "./math";
+import { buildAssemblyTopology } from "./sockets";
 import type { MaterialId } from "./materials";
 import {
   DEFAULT_ROTATION,
@@ -341,11 +342,7 @@ export const getLiteSockets = (
   mirrorX: boolean,
   bounds: LiteBuildBounds = LITE_BUILD_BOUNDS
 ): LiteSocket[] => {
-  const occupied = new Set<string>();
-  for (const part of Object.values(parts)) {
-    occupied.add(coordKey(part.position));
-  }
-
+  const topology = buildAssemblyTopology(parts);
   const socketsByCoord = new Map<string, LiteSocket>();
 
   for (const [hostId, hostPart] of Object.entries(parts)) {
@@ -364,29 +361,18 @@ export const getLiteSockets = (
 
       if (!isWithinBounds(targetPos, bounds)) continue;
       const key = coordKey(targetPos);
-      if (occupied.has(key) || socketsByCoord.has(key)) continue;
+      if (topology.partAt(targetPos) !== undefined || socketsByCoord.has(key)) continue;
 
       const autoRotation = getLiteAutoRotation(candidateKind, normal);
-      let mirrorPosition: Position | undefined;
+      const mirrored = mirrorX ? topology.openMirrorPosition(targetPos) : undefined;
+      const mirrorPosition = mirrored && isWithinBounds(mirrored, bounds) ? mirrored : undefined;
       let mirrorRotation: QuarterTurn | undefined;
-
-      if (mirrorX && targetPos[0] !== 0) {
-        const mPos: Position = [-targetPos[0], targetPos[1], targetPos[2]];
-        const mKey = coordKey(mPos);
-        if (isWithinBounds(mPos, bounds) && !occupied.has(mKey)) {
-          mirrorPosition = mPos;
-          const mirroredNormal: [number, number, number] = [
-            -normal[0],
-            normal[1],
-            normal[2],
-          ];
-          mirrorRotation =
-            candidateKind === "thruster" ||
-            candidateKind === "wedge" ||
-            candidateKind === "bumper"
-              ? getLiteAutoRotation(candidateKind, mirroredNormal)
-              : mirrorQuarterTurnX(autoRotation);
-        }
+      if (mirrorPosition) {
+        const mirroredNormal: [number, number, number] = [-normal[0], normal[1], normal[2]];
+        mirrorRotation =
+          candidateKind === "thruster" || candidateKind === "wedge" || candidateKind === "bumper"
+            ? getLiteAutoRotation(candidateKind, mirroredNormal)
+            : mirrorQuarterTurnX(autoRotation);
       }
 
       socketsByCoord.set(key, {
@@ -419,45 +405,11 @@ export const removeLitePartAndPrune = (
     if (id !== partId) remaining[id] = part;
   }
 
-  // BFS from cockpit to keep only connected parts
-  const coreEntry = Object.entries(remaining).find(
-    ([, p]) => p.kind === "cockpit"
-  );
+  const coreEntry = Object.entries(remaining).find(([, part]) => part.kind === "cockpit");
   if (!coreEntry) return remaining;
 
-  const byCoord = new Map<string, string>();
-  for (const [id, part] of Object.entries(remaining)) {
-    byCoord.set(coordKey(part.position), id);
-  }
-
-  const visited = new Set<string>([coreEntry[0]]);
-  const queue: string[] = [coreEntry[0]];
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const current = remaining[currentId];
-    if (!current) continue;
-    for (const [dx, dy, dz] of CARDINAL_NORMALS) {
-      const neighborId = byCoord.get(
-        coordKey([
-          current.position[0] + dx,
-          current.position[1] + dy,
-          current.position[2] + dz,
-        ])
-      );
-      if (neighborId && !visited.has(neighborId)) {
-        visited.add(neighborId);
-        queue.push(neighborId);
-      }
-    }
-  }
-
-  const connected: Record<string, Part> = {};
-  for (const id of visited) {
-    const p = remaining[id];
-    if (p) connected[id] = p;
-  }
-  return connected;
+  const attached = buildAssemblyTopology(remaining).connectedTo(coreEntry[0], "faces");
+  return Object.fromEntries(Array.from(attached, (id) => [id, remaining[id]!]));
 };
 
 export interface ContraptionDiagnostics {

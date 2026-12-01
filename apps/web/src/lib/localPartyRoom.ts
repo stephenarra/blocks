@@ -7,6 +7,7 @@ import {
   getGameEngine,
   getGameMode,
   validateWorldCommandForSession,
+  prepareArenaWorldCommand,
   type Assembly,
   type Command,
   type Part,
@@ -178,7 +179,9 @@ export const localApplyWorldCommand = (
     return { session, error: check.reason ?? "Command not allowed" };
   }
   const scene = cloneScene(session.scene);
-  const res = applyCommand(scene, command);
+  const prepared = prepareArenaWorldCommand(session.room.modeId, scene, command);
+  if (!prepared) return { session, error: "That action is unavailable here." };
+  const res = applyCommand(scene, prepared);
   if (!res.changed) {
     return { session, error: null };
   }
@@ -270,7 +273,7 @@ export const localTriggerEvent = (
       "runner",
       self.id,
       mode.cooperative
-        ? `${self.name} crossed the Sky Bridge to the Goal!`
+        ? `${self.name} reached the Goal with the guide!`
         : `${self.name} reached the Goal Beacon!`
     );
   }

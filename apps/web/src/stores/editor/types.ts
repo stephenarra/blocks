@@ -28,11 +28,6 @@ export interface CameraAction {
   target?: Position;
 }
 
-export interface LiveDropRequest {
-  seq: number;
-  kind: "sphere" | "patrol_bot";
-}
-
 export interface PokePartRequest {
   seq: number;
   partId: string;
@@ -54,7 +49,6 @@ export interface LocalState {
   showPerfHud: boolean;
   activeStampId: string;
   wireSourcePartId: string | null;
-  liveDropRequest: LiveDropRequest | null;
   pokePartRequest: PokePartRequest | null;
   soundEnabled: boolean;
   symmetry: SymmetryAxes;
@@ -99,7 +93,6 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   showPerfHud: false,
   activeStampId: DEFAULT_STAMP_ID,
   wireSourcePartId: null,
-  liveDropRequest: null,
   pokePartRequest: null,
   soundEnabled: true,
   symmetry: { x: false, y: false, z: false, radial4: false },

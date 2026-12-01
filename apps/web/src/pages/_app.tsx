@@ -36,8 +36,8 @@ const MyApp: AppType<{ session: Session | null }> = (props) => {
   return (
     <>
       <Head>
-        <title>Voxel Builder</title>
-        <meta name="description" content="Collaborative voxel builder" />
+        <title>Blocks</title>
+        <meta name="description" content="Build and play in 3D, solo or with friends." />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="icon" href="/favicon.ico" />
       </Head>

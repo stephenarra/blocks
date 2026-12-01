@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { createShipSceneFromBlueprint } from "@blocks/core";
+import { describe, expect, it, vi } from "vitest";
+import { createBlankCoreParts, createShipSceneFromBlueprint, type Part } from "@blocks/core";
 import { ShipFlightEngine } from "@/simulation/shipFlight";
 
 describe("ShipFlightEngine (Stage 2 Space Flight)", () => {
@@ -16,10 +16,29 @@ describe("ShipFlightEngine (Stage 2 Space Flight)", () => {
     expect(Math.abs(engine.yaw)).toBeLessThan(0.05);
   });
 
+  it("uses the build's face attachments at launch and after damage", () => {
+    const core = createBlankCoreParts();
+    const [cockpit] = Object.values(core);
+    const frame: Part = { ...cockpit!, kind: "cube", position: [1, 0, 0] };
+    const wheel: Part = { ...frame, kind: "wheel", position: [2, 0, 0], rotation: [0, 0, 0] };
+    const parts = { ...core, frame, wheel };
+    const ship = new ShipFlightEngine(parts);
+    const rocket = new ShipFlightEngine(parts, {}, 1337, "faces");
+
+    expect(ship.liveParts.has("wheel")).toBe(false);
+    expect(rocket.liveParts.has("wheel")).toBe(true);
+    rocket.step(1 / 60, { steer: 0, boost: 1, fire: false });
+    expect(rocket.distance).toBeGreaterThan(0);
+    rocket.damagePart("frame", 2);
+    expect(rocket.liveParts.has("wheel")).toBe(false);
+    expect(parts.wheel).toBe(wheel);
+  });
+
   it("shears off orphaned thruster when its supporting wing breaks and induces pull", () => {
     const scene = createShipSceneFromBlueprint("dart");
     // Star Dart parts: ship_4 = right wing [1,0,0], ship_6 = right thruster [1,0,1]
-    const engine = new ShipFlightEngine(scene.parts, {}, 42);
+    const onPartsDetached = vi.fn();
+    const engine = new ShipFlightEngine(scene.parts, { onPartsDetached }, 42);
     const initialCount = engine.liveParts.size;
 
     // Destroy the right wing (2 HP)
@@ -30,6 +49,11 @@ describe("ShipFlightEngine (Stage 2 Space Flight)", () => {
     expect(engine.liveParts.has("ship_6")).toBe(false);
     expect(engine.liveParts.size).toBe(initialCount - 2);
     expect(engine.partsLost).toBe(2);
+    expect(onPartsDetached).toHaveBeenCalledTimes(1);
+    expect(onPartsDetached).toHaveBeenCalledWith([
+      expect.objectContaining({ type: "partDetached", partId: "ship_4", cause: "damage" }),
+      expect.objectContaining({ type: "partDetached", partId: "ship_6", cause: "loss_of_support" }),
+    ]);
     // Remaining left thruster at -X now induces negative thrust imbalance
     expect(engine.diagnostics.thrustImbalance).toBeLessThan(-0.5);
   });

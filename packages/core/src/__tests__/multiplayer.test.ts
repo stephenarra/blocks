@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyCommand,
   ClientMessageSchema,
+  type Command,
   CONTRAPTION_ARENA_MODE_ID,
   DEFAULT_GAME_MODE_ID,
   DEFAULT_LAYER_ID,
@@ -12,6 +14,9 @@ import {
   TOWER_DEFENSE_MODE_ID,
   generateRoomCode,
   getArenaSpawnSlot,
+  getArenaDropPosition,
+  GUIDE_RUNNER_MODE_ID,
+  prepareArenaWorldCommand,
   getGameMode,
   isValidRoomCode,
   normalizeRoomCode,
@@ -52,6 +57,57 @@ describe("@blocks/core multiplayer primitives", () => {
     const slot2 = getArenaSpawnSlot(2, 4);
     expect(slot0.position[2]).toBeGreaterThan(0);
     expect(slot2.position[2]).toBeLessThan(0);
+  });
+
+  it("keeps the course anchored and drops independent cubes onto it", () => {
+    const scene = getGameMode(DEFAULT_GAME_MODE_ID).createInitialScene();
+    const floor = Object.values(scene.parts).find(({ position }) =>
+      position[0] === 0 && position[1] === 0 && position[2] === 5
+    );
+    expect(floor?.props?.staticBody).toBe(true);
+    const command: Command = {
+      type: "add_parts",
+      positions: [[0, 1, 5]],
+      color: "#ff0000",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: false },
+    };
+    const first = prepareArenaWorldCommand(DEFAULT_GAME_MODE_ID, scene, command, 1000);
+    if (!first || first.type !== "add_assembly") throw new Error("Expected a falling cube");
+    applyCommand(scene, first);
+    const firstDrop = scene.assemblies[first.assembly.id!]!;
+    expect(getArenaDropPosition(firstDrop, 1000)).toEqual([0, 5, 5]);
+    expect(getArenaDropPosition(firstDrop, 1500)).toEqual([0, 2, 5]);
+    expect(getArenaDropPosition(firstDrop, 2000)).toEqual([0, 1, 5]);
+
+    const second = prepareArenaWorldCommand(DEFAULT_GAME_MODE_ID, scene, command, 2000);
+    if (!second || second.type !== "add_assembly") throw new Error("Expected a second cube");
+    applyCommand(scene, second);
+    expect(getArenaDropPosition(scene.assemblies[second.assembly.id!]!, 3000)).toEqual([0, 2, 5]);
+    expect(Object.keys(scene.assemblies)).toHaveLength(2);
+  });
+
+  it("opens the selected guide gate without allowing course edits", () => {
+    const mode = getGameMode(GUIDE_RUNNER_MODE_ID);
+    const scene = mode.createInitialScene();
+    const entries = Object.entries(scene.parts);
+    const first = entries.find(([, part]) => part.props?.guideGate === "first")!;
+    const second = entries.find(([, part]) => part.props?.guideGate === "second")!;
+    const platform = entries.find(([, part]) => !part.props?.guideGate)!;
+    const remove = (id: string) => prepareArenaWorldCommand(mode.id, scene, {
+      type: "remove_parts",
+      ids: [id],
+    });
+    expect(remove(platform[0])).toBeNull();
+
+    const gate = remove(first[0]);
+    expect(gate?.type).toBe("remove_parts");
+    if (!gate) throw new Error("Expected a gate command");
+    applyCommand(scene, gate);
+    expect(Object.values(scene.parts).some((part) => part.props?.guideGate === "first")).toBe(false);
+    expect(scene.parts[second[0]]).toBeDefined();
+    expect(scene.parts[platform[0]]).toBeDefined();
+    expect(mode.buildBudget).toBe(0);
   });
 
   it("separates the party hub from playable party games", () => {

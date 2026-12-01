@@ -5,6 +5,7 @@ import {
   DEFAULT_LAYER_ID,
   PARTY_HUB_MODE_ID,
   TOWER_DEFENSE_MODE_ID,
+  GUIDE_RUNNER_MODE_ID,
   type ServerMessage,
 } from "@blocks/core";
 import { GameRoom } from "../game-room";
@@ -183,6 +184,29 @@ describe("GameRoom Durable Object", () => {
       expect(runnerWs.sent[0].buildBudgetRemaining).toBe(39);
     }
 
+    architectWs.sent.length = 0;
+    runnerWs.sent.length = 0;
+    await room.webSocketMessage(
+      architectWs as unknown as WebSocket,
+      JSON.stringify({
+        type: "world_command",
+        command: {
+          type: "add_parts",
+          positions: [[0, 1, 5]],
+          color: "#ef4444",
+          layer: DEFAULT_LAYER_ID,
+          props: { staticBody: false },
+        },
+      })
+    );
+    const drop = runnerWs.sent[0];
+    expect(drop).toEqual(architectWs.sent[0]);
+    expect(drop).toMatchObject({
+      type: "world_delta",
+      command: { type: "add_assembly", assembly: { physicsMode: "dynamic" } },
+      buildBudgetRemaining: 38,
+    });
+
     // Runner reaching goal wins the round and cancels the alarm
     architectWs.sent.length = 0;
     await room.webSocketMessage(
@@ -325,7 +349,7 @@ describe("GameRoom Durable Object", () => {
     for (const modeId of [
       CONTRAPTION_ARENA_MODE_ID,
       TOWER_DEFENSE_MODE_ID,
-      "coop_bridge",
+      GUIDE_RUNNER_MODE_ID,
       PARTY_HUB_MODE_ID,
     ]) {
       const state = await switchTo(modeId);
@@ -334,6 +358,35 @@ describe("GameRoom Durable Object", () => {
       // Same two members every time: nobody re-joined
       expect(Object.keys(state.players)).toHaveLength(2);
     }
+
+    await switchTo(GUIDE_RUNNER_MODE_ID);
+    const guideScene = [...ws2.sent].reverse().find((msg) => msg.type === "scene_reset");
+    if (guideScene?.type !== "scene_reset") throw new Error("Expected the guide course");
+    const gateId = Object.keys(guideScene.scene.parts).find(
+      (id) => guideScene.scene.parts[id]?.props?.guideGate === "first"
+    );
+    expect(gateId).toBeDefined();
+    await room.webSocketMessage(ws1 as unknown as WebSocket, JSON.stringify({
+      type: "cursor_pose",
+      cursor: { position: [0, 1, 9], partKind: "guide" },
+    }));
+    expect(ws2.sent[ws2.sent.length - 1]).toMatchObject({
+      type: "cursor_pose",
+      cursor: { position: [0, 1, 9], partKind: "guide" },
+    });
+    await room.webSocketMessage(ws1 as unknown as WebSocket, JSON.stringify({
+      type: "world_command",
+      command: { type: "remove_parts", ids: [gateId] },
+    }));
+    const gateDelta = ws2.sent[ws2.sent.length - 1];
+    expect(gateDelta).toMatchObject({ type: "world_delta", command: { type: "remove_parts" } });
+    if (gateDelta?.type !== "world_delta" || gateDelta.command.type !== "remove_parts") {
+      throw new Error("Expected the opened gate to sync");
+    }
+    expect(gateDelta.command.ids.length).toBeGreaterThan(1);
+    expect(gateDelta.command.ids.every((id) =>
+      guideScene.scene.parts[id]?.props?.guideGate === "first"
+    )).toBe(true);
 
     // Tower Defense has no GameRoom round
     await switchTo(TOWER_DEFENSE_MODE_ID);

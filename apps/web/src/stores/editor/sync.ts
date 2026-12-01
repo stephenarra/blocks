@@ -41,7 +41,8 @@ export const createRoomSync = (
   model: Model,
   onSyncFromYDoc: (
     events?: ReadonlyArray<Y.YEvent<Y.AbstractType<unknown>>>
-  ) => void
+  ) => void,
+  connect = true
 ): RoomSync => {
   const ydoc = getBaseDocument(model.data);
   let hasLocalMutation = false;
@@ -56,6 +57,7 @@ export const createRoomSync = (
   // Cloudflare Durable Object room (prevents stale tabs from cross-talking locally).
   const provider = new WebsocketProvider(wsServerUrl, model.id, ydoc, {
     disableBc: true,
+    connect,
   });
 
   const ymap = ydoc.getMap(YJS_ROOT_MAP);
@@ -84,7 +86,7 @@ export const createRoomSync = (
 
   const flush = async () => {
     // Never wake the Durable Object with a flush HTTP call if this tab made no edits
-    if (!hasLocalMutation) return;
+    if (!connect || !hasLocalMutation) return;
     if (!httpServerUrl || typeof fetch !== "function") return;
     hasLocalMutation = false;
     try {
@@ -118,7 +120,7 @@ export const createRoomSync = (
     }
   };
 
-  if (typeof window !== "undefined") {
+  if (connect && typeof window !== "undefined") {
     window.addEventListener("pagehide", handlePageHide);
     window.addEventListener("online", handleOnline);
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -133,7 +135,7 @@ export const createRoomSync = (
     capture,
     flush,
     destroy: () => {
-      if (typeof window !== "undefined") {
+      if (connect && typeof window !== "undefined") {
         window.removeEventListener("pagehide", handlePageHide);
         window.removeEventListener("online", handleOnline);
         document.removeEventListener("visibilitychange", handleVisibilityChange);

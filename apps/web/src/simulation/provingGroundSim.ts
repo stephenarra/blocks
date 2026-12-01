@@ -7,6 +7,7 @@ import {
   THRUSTER_BOOST_FORCE,
   type LitePartKind,
   type Part,
+  type PartDetachedEvent,
   type Position,
   type ProvingTrialId,
   type Quaternion,
@@ -65,6 +66,10 @@ export interface ProvingSimSnapshot {
   windmills: readonly WindmillPose[];
   clearedHoopIds: readonly string[];
   thrustersFiring: boolean;
+  firingThrusterIds: readonly string[];
+  detachments: readonly PartDetachedEvent[];
+  debris: Array<ProvingBodyPose & { id: string }>;
+  landing: { elapsed: number; position: Position; impactG: number } | null;
   speed: number;
   coreY: number;
   peakImpactG: number;
@@ -78,6 +83,7 @@ export interface ProvingSimPart {
 }
 
 interface InternalThruster {
+  id: string;
   localOffset: THREE.Vector3;
   localForceDir: THREE.Vector3;
 }
@@ -88,6 +94,9 @@ const tempQuat = new THREE.Quaternion();
 const tempEuler = new THREE.Euler();
 
 const FIXED_DT = 1 / 60;
+const BREAK_IMPULSE_PER_KG = 6;
+const MIN_CRASH_DELTA_SPEED = 6.5;
+const BUMPER_BREAK_IMPULSE_PER_KG = 12;
 
 export class ProvingGroundSimulation {
   private RAPIER: RapierModule;
@@ -127,7 +136,12 @@ export class ProvingGroundSimulation {
   private peakImpactG = 0;
   private settleTime = 0;
   private canyonLandTime = 0;
-  private thrustersFiring = false;
+  private firingThrusterIds: string[] = [];
+  private landing: ProvingSimSnapshot["landing"] = null;
+  private breakEvents?: InstanceType<RapierModule["EventQueue"]>;
+  private mounts = new Map<number, string>();
+  private detachments: PartDetachedEvent[] = [];
+  private debris = new Map<string, InstanceType<RapierModule["RigidBody"]>>();
   private disposed = false;
 
   public readonly simParts: ProvingSimPart[];
@@ -157,6 +171,8 @@ export class ProvingGroundSimulation {
       y: this.environment.gravity,
       z: 0,
     });
+
+    if (trialId === "canyon_jump") this.breakEvents = new RAPIER.EventQueue(true);
 
     // Build trial arena static & dynamic obstacles
     this.buildArena(trialId);
@@ -237,7 +253,13 @@ export class ProvingGroundSimulation {
         .setFriction(spec.friction)
         .setRestitution(spec.restitution);
 
-      this.world.createCollider(colDesc, this.contraptionBody);
+      if (this.breakEvents && kind !== "cockpit") {
+        const breakSpeed = kind === "bumper" ? BUMPER_BREAK_IMPULSE_PER_KG : BREAK_IMPULSE_PER_KG;
+        colDesc.setActiveEvents(RAPIER.ActiveEvents.CONTACT_FORCE_EVENTS)
+          .setContactForceEventThreshold(spec.mass * breakSpeed / FIXED_DT);
+      }
+      const collider = this.world.createCollider(colDesc, this.contraptionBody);
+      if (this.breakEvents && kind !== "cockpit") this.mounts.set(collider.handle, sp.id);
 
       if (kind === "cockpit") {
         coreOffset = new THREE.Vector3(lx, ly, lz);
@@ -245,6 +267,7 @@ export class ProvingGroundSimulation {
       if (kind === "thruster") {
         const dir = getThrusterForceDirection(sp.part.rotation);
         this.thrusters.push({
+          id: sp.id,
           localOffset: new THREE.Vector3(lx, ly, lz),
           localForceDir: new THREE.Vector3(dir[0], dir[1], dir[2]).normalize(),
         });
@@ -498,7 +521,11 @@ export class ProvingGroundSimulation {
   private stepFixed(dt: number, controls: PilotControls) {
     const boostHeld = controls.boost;
     if (this.status !== "running") {
-      this.world.step();
+      const before = this.contraptionBody.linvel();
+      this.world.step(this.breakEvents);
+      const after = this.contraptionBody.linvel();
+      this.detectLanding(before.y, after.y, dt);
+      this.breakOnImpact(Math.hypot(after.x - before.x, after.y - before.y, after.z - before.z));
       return;
     }
 
@@ -812,7 +839,7 @@ export class ProvingGroundSimulation {
     }
 
     // 3. Real 3D Thruster Forces (applied at each thruster's actual local offset!)
-    let firedAny = false;
+    const firingThrusterIds: string[] = [];
     const isAutoThrusterTrial =
       this.trialId === "canyon_jump" ||
       this.trialId === "boulder_push" ||
@@ -835,7 +862,7 @@ export class ProvingGroundSimulation {
         (retroBurnActive && isLiftThruster);
 
       if (!shouldFire) continue;
-      firedAny = true;
+      firingThrusterIds.push(thruster.id);
 
       const worldDir = tempVec
         .copy(thruster.localForceDir)
@@ -860,7 +887,7 @@ export class ProvingGroundSimulation {
         true
       );
     }
-    this.thrustersFiring = firedAny;
+    this.firingThrusterIds = firingThrusterIds;
 
     // 4. Real Wheel Ground Drive (scales with surface grip; supports active WASD in BattleBots!)
     if (
@@ -937,7 +964,7 @@ export class ProvingGroundSimulation {
     }
 
     // Step Rapier world
-    this.world.step();
+    this.world.step(this.breakEvents);
 
     // 5. Evaluate 3D trial win / fail conditions
     const corePos = this.getCoreWorldPosition();
@@ -947,9 +974,118 @@ export class ProvingGroundSimulation {
     if (this.elapsed > 0.15 && impactG > this.peakImpactG) {
       this.peakImpactG = impactG;
     }
+    this.detectLanding(linvel.y, afterVel.y, dt);
+    this.breakOnImpact(Math.hypot(afterVel.x - linvel.x, afterVel.y - linvel.y, afterVel.z - linvel.z));
     this.prevCoreVy = afterVel.y;
 
     this.evaluateTrialRules(corePos, afterVel, dt);
+  }
+
+  private breakOnImpact(deltaSpeed: number) {
+    if (!this.breakEvents || this.mounts.size === 0 || deltaSpeed < MIN_CRASH_DELTA_SPEED) return;
+    const struck = new Set<string>();
+    this.breakEvents.drainContactForceEvents((event) => {
+      if (this.elapsed < 0.2) return;
+      const id = this.mounts.get(event.collider1()) ?? this.mounts.get(event.collider2());
+      if (!id) return;
+      const mount = this.simParts.find((entry) => entry.id === id);
+      if (!mount) return;
+      // Rapier can emit an event because the other collider has a lower threshold.
+      const spec = LITE_PART_SPECS[mount.part.kind as LitePartKind] ?? LITE_PART_SPECS.cube;
+      const breakSpeed = mount.part.kind === "bumper" ? BUMPER_BREAK_IMPULSE_PER_KG : BREAK_IMPULSE_PER_KG;
+      if (event.totalForceMagnitude() * FIXED_DT >= spec.mass * breakSpeed) struck.add(id);
+    });
+    if (struck.size === 0) return;
+
+    const body = this.contraptionBody;
+    const velocity = body.linvel();
+    const spin = body.angvel();
+    const center = body.worldCom();
+    const angularVelocity = new THREE.Vector3(spin.x, spin.y, spin.z);
+    for (const [handle, id] of this.mounts) {
+      if (!struck.has(id)) continue;
+      const collider = this.world.getCollider(handle);
+      const position = collider.translation();
+      const rotation = collider.rotation();
+      const pointVelocity = new THREE.Vector3(
+        position.x - center.x, position.y - center.y, position.z - center.z
+      ).cross(angularVelocity).negate();
+      const colliderDesc = new this.RAPIER.ColliderDesc(collider.shape)
+        .setMass(collider.mass())
+        .setFriction(collider.friction())
+        .setRestitution(collider.restitution());
+      this.world.removeCollider(collider, true);
+      const debrisBody = this.world.createRigidBody(
+        this.RAPIER.RigidBodyDesc.dynamic()
+          .setTranslation(position.x, position.y, position.z)
+          .setRotation(rotation)
+          .setLinvel(velocity.x + pointVelocity.x, velocity.y + pointVelocity.y, velocity.z + pointVelocity.z)
+          .setAngvel(spin)
+          .setCcdEnabled(true)
+      );
+      this.world.createCollider(colliderDesc, debrisBody);
+      this.debris.set(id, debrisBody);
+      this.detachments.push({
+        type: "partDetached",
+        partId: id,
+        cause: "impact",
+        position: [position.x, position.y, position.z],
+        quaternion: [rotation.x, rotation.y, rotation.z, rotation.w],
+      });
+      this.mounts.delete(handle);
+    }
+    body.recomputeMassPropertiesFromColliders();
+
+    for (let i = this.simParts.length - 1; i >= 0; i--) {
+      const part = this.simParts[i];
+      if (part && struck.has(part.id)) this.simParts.splice(i, 1);
+    }
+    const offsetsFor = (kind: LitePartKind) => this.simParts
+      .filter(({ part }) => part.kind === kind)
+      .map(({ localOffset }) => new THREE.Vector3(...localOffset));
+    this.wheelOffsets = offsetsFor("wheel");
+    this.wingOffsets = offsetsFor("wing");
+    this.floatOffsets = offsetsFor("pontoon");
+    this.thrusters = this.thrusters.filter(({ id }) => !struck.has(id));
+    this.firingThrusterIds = this.firingThrusterIds.filter((id) => !struck.has(id));
+    const attached = Object.fromEntries(this.simParts.map(({ id, part }) => [id, part]));
+    const diagnostics = analyzeContraption(attached, this.environment);
+    this.totalMass = Math.max(1, body.mass());
+    this.areaX = diagnostics.areaX;
+    this.areaY = diagnostics.areaY;
+    this.areaZ = diagnostics.areaZ;
+  }
+
+  private detectLanding(beforeVy: number, afterVy: number, dt: number) {
+    const deceleration = afterVy - beforeVy;
+    if (
+      this.elapsed <= 0.15 ||
+      beforeVy >= -1.5 ||
+      deceleration <= 1 ||
+      this.elapsed - (this.landing?.elapsed ?? -Infinity) <= 0.25
+    ) return;
+
+    const impactG = deceleration / (dt * 9.81);
+    for (let i = 0; i < this.contraptionBody.numColliders(); i++) {
+      const collider = this.contraptionBody.collider(i);
+      this.world.contactPairsWith(collider, (other) => {
+        const parent = other.parent();
+        if (parent && !parent.isFixed()) return;
+        this.world.contactPair(collider, other, (manifold, flipped) => {
+          if (manifold.numSolverContacts() === 0) return;
+          const normalY = manifold.normal().y * (flipped ? -1 : 1);
+          if (normalY > -0.45) return;
+          const point = manifold.solverContactPoint(0);
+          if (!point) return;
+          this.landing = {
+            elapsed: this.elapsed,
+            position: [point.x, point.y, point.z],
+            impactG,
+          };
+        });
+      });
+      if (this.landing?.elapsed === this.elapsed) return;
+    }
   }
 
   private evaluateTrialRules(
@@ -1270,7 +1406,19 @@ export class ProvingGroundSimulation {
       wreckingBall,
       windmills,
       clearedHoopIds: Array.from(this.clearedHoops),
-      thrustersFiring: this.thrustersFiring,
+      thrustersFiring: this.firingThrusterIds.length > 0,
+      firingThrusterIds: this.firingThrusterIds,
+      landing: this.landing,
+      detachments: this.detachments.slice(),
+      debris: Array.from(this.debris, ([id, body]) => {
+        const position = body.translation();
+        const rotation = body.rotation();
+        return {
+          id,
+          position: [position.x, position.y, position.z],
+          quaternion: [rotation.x, rotation.y, rotation.z, rotation.w],
+        };
+      }),
       speed: Math.hypot(v.x, v.y, v.z),
       coreY: corePos.y,
       peakImpactG: this.peakImpactG,
@@ -1281,6 +1429,7 @@ export class ProvingGroundSimulation {
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.breakEvents?.free();
     this.world.free();
   }
 }

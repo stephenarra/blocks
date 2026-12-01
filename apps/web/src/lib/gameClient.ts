@@ -31,6 +31,7 @@ export class GameClient {
   private readonly callbacks: GameClientCallbacks;
   private ws: WebSocket | null = null;
   private destroyed = false;
+  private serverClockOffset: number | null = null;
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -73,6 +74,7 @@ export class GameClient {
         const msg = parsed.data;
         if (msg.type === "pong") {
           const rtt = Math.max(1, Math.round(performance.now() - msg.clientTs));
+          this.serverClockOffset = msg.serverTs + rtt / 2 - performance.now();
           this.callbacks.onRttChange?.(rtt);
           return;
         }
@@ -97,6 +99,12 @@ export class GameClient {
     ws.onerror = () => {
       // onclose will trigger reconnect cleanly
     };
+  }
+
+  getServerTime(): number {
+    return this.serverClockOffset === null
+      ? Date.now()
+      : performance.now() + this.serverClockOffset;
   }
 
   private startPingLoop() {

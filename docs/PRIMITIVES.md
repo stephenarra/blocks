@@ -113,6 +113,8 @@ export const SceneStateSchema = z.object({
 - Coordinates are centered around `(0, 0, 0)` with the ground plane at `y = -0.5`.
 - When `bounds === null`, the canvas is unbounded horizontally (`y >= 0`) and spatial chunks allocate on demand.
 - **Typed Sockets (`packages/core/src/sockets.ts`)**: `PartPort` (`normal`, `kind`, `accepts`), `OpenSocket`, and `analyzeShipDiagnostics` provide deterministic magnetic port mating, connectivity/stability checks, and blocked-exhaust/imbalance diagnostics across Lite, Shipyard, Engineering Lab, and Party modes.
+- **Assembly topology** (`buildAssemblyTopology` in `packages/core/src/sockets.ts`) derives two relationships for unit-grid socket builds. Grid adjacency supports rendering decisions such as joining coplanar wings. Compatible opposing structural, mount, axle, or pin ports define structural mates, which Shipyard diagnostics traverse to find the parts attached to the core. Shipyard and Lite renderers consume the adjacency query. In `apps/web`, appearance rules resolve per-part shapes from topology before the geometry builders create or retrieve a mesh. The topology is recreated from the current parts after edits or detachment.
+- **Snap policy**: Lite and Shipyard use the same topology queries for occupied cells and mirror targets. Lite selects exposed faces using its mount and auto-rotation rules. Shipyard selects compatible typed ports and adds exhaust and muzzle clearance feedback. Rocket Run accepts the current parts and an attachment policy. It uses that policy at launch and after impact so the runner preserves the builder’s connections.
 - **Wires & Netlists (`packages/core/src/codecs/netlist.ts`)**: `wires` connect `Part` ports across `"signal"`, `"power"`, and `"mechanical"` domains, enabling kids' logic/engineering labs and programmable multiplayer contraptions in the exact same Yjs document.
 
 ---
@@ -149,6 +151,7 @@ Powers three concepts with one primitive:
 - Lives in `apps/web/src/simulation/`.
 - Boots a fresh Rapier WASM `World` from an immutable `SceneState` snapshot on **Play**, and frees WASM memory on **Stop** without ever mutating Yjs.
 - Functional parts register `PartBehavior` hooks (`onAttach`, `onTick`, `onCollision`) into `partBehaviorRegistry` — adding `wheel`, `thruster`, `bumper`, `explosive`, or `seat` requires zero edits to the physics loop.
+- **Detachment events** use the shared `PartDetachedEvent` contract for part ID, world pose at release, and cause. Shipyard emits the events in batches after damage. Lite exposes the events since launch so effects can catch up across render ticks. Moving debris remains simulation state.
 
 ---
 
@@ -165,7 +168,8 @@ Powers three concepts with one primitive:
 
 - **Shared Primitives (`packages/core/src/multiplayer.ts`)**:
   - 4-character `RoomCode` (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`), `PlayerRole` (`architect | runner | player | spectator`), `SessionPhase` (`lobby | building | countdown | playing | round_end`), `EntityPose`, `CursorPose`, `BoltEvent`, `RoomState`, and strict Zod wire schemas (`ClientMessageSchema` / `ServerMessageSchema`).
-  - `gameModeRegistry` (`createRegistry<GameModeDefinition>()`): Pluggable game modes define roles, optional `buildDurationSec` workshop phase, round duration, build budget, spawn/goal coordinates, and `createInitialScene()`. Built-in games (`PARTY_GAMES`): `contraption_arena` (Build & Battle: 60s socket workshop → shared multiplayer arena), `architect_vs_runner` (Sabotage), `coop_bridge` (Sky Bridge Co-op), and `tower_defense` (`engine: "defense"`, runs on the DefenseRoom DO under the same room code). A **party** is one room code whose members persist while the active game changes via `set_mode`; new and emptied parties sit in `party_hub` (`engine: "hub"`, the game picker — not a game, so excluded from `PARTY_GAMES`).
+  - `gameModeRegistry` (`createRegistry<GameModeDefinition>()`): Pluggable game modes define roles, optional `buildDurationSec` workshop phase, round duration, build budget, spawn/goal coordinates, and `createInitialScene()`. Built-in games (`PARTY_GAMES`): `contraption_arena` (Build & Battle: 60s socket workshop → shared multiplayer arena), `architect_vs_runner` (Sabotage), `coop_bridge` (Guide the Runner), and `tower_defense` (`engine: "defense"`, runs on the DefenseRoom DO under the same room code). A **party** is one room code whose members persist while the active game changes via `set_mode`; new and emptied parties sit in `party_hub` (`engine: "hub"`, the game picker — not a game, so excluded from `PARTY_GAMES`).
+  - Runner courses use anchored, collidable parts. Versus drops are dynamic assemblies with server-timed vertical motion. Guide actions remove only authored gate parts, and landing markers use the cursor relay.
   - Authoritative permission/budget validator (`validateWorldCommandForSession`) shared by server and client.
 - **Two-Channel `GameRoom` Durable Object (`apps/ws-server/src/game-room.ts`, routed at `/play/<CODE>`)**:
   - **Channel 1 (World Commands & Assemblies, 0.5–5 Hz)**: Role- & budget-validated `@blocks/core` `Command`s and `submit_assembly` contraption submissions applied to in-memory `SceneState` (`scene.assemblies[playerId]`) and broadcast as `world_delta` with monotonic `seq`.

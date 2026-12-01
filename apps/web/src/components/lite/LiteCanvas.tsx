@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { Line, OrbitControls } from "@react-three/drei";
 import {
   getLiteSockets,
   getProvingTrial,
@@ -14,16 +14,20 @@ import {
   type ProvingTrialId,
   type TrialEnvironment,
 } from "@blocks/core";
-import {
-  getPartGeometry,
-  quarterTurnToRadians,
-} from "@/components/editor/parts/geometries";
+import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
+import { quarterTurnToRadians } from "@/components/editor/parts/geometries";
 import {
   ProvingGroundSimulation,
   type PilotControls,
   type ProvingSimSnapshot,
   type WindmillPose,
 } from "@/simulation/provingGroundSim";
+
+import { getLitePartGeometry } from "./litePartGeometries";
+import { TrialParticles } from "./TrialParticles";
+
+const NO_RAYCAST = () => null;
+const TAP_SLOP_PX = 8;
 
 export type LiteCameraView = "pad" | "scout";
 
@@ -38,6 +42,8 @@ export interface LiteCanvasProps {
   removeMode: boolean;
   mirrorX: boolean;
   runNonce: number;
+  previousRoute?: Position[];
+  completedRoute?: Position[];
   pilotControlsRef: React.MutableRefObject<PilotControls>;
   onSnapSocket: (socket: LiteSocket) => void;
   onRemovePart: (partId: string) => void;
@@ -49,7 +55,7 @@ const PartMesh: React.FC<{
   position: Position;
   ghost?: boolean;
   thrusterFiring?: boolean;
-  mergedWing?: boolean;
+  geometry?: THREE.BufferGeometry;
   onClick?: (e: ThreeEvent<MouseEvent>) => void;
   onContextMenu?: (e: ThreeEvent<MouseEvent>) => void;
 }> = ({
@@ -57,39 +63,40 @@ const PartMesh: React.FC<{
   position,
   ghost = false,
   thrusterFiring = false,
-  mergedWing = false,
+  geometry,
   onClick,
   onContextMenu,
 }) => {
-  const geometry = useMemo(() => getPartGeometry(part.kind), [part.kind]);
+  const shape = geometry ?? getLitePartGeometry(part.kind);
   const rotation = useMemo(
     () => quarterTurnToRadians(part.rotation),
     [part.rotation]
   );
 
+  const usesWheelPalette = !ghost && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
   const isMetallic = part.material === "metallic";
   const isGlossy = part.material === "glossy";
-  const wingScale: [number, number, number] =
-    part.kind === "wing" && mergedWing ? [1.22, 1, 1.04] : [1, 1, 1];
 
   return (
     <group position={position} rotation={rotation}>
       <mesh
-        geometry={geometry}
-        scale={wingScale}
+        geometry={shape}
         castShadow={!ghost}
         receiveShadow={!ghost}
+        raycast={ghost ? NO_RAYCAST : undefined}
         onClick={onClick}
         onContextMenu={onContextMenu}
       >
         <meshStandardMaterial
-          color={part.color}
+          color={usesWheelPalette ? "#FFFFFF" : part.color}
+          vertexColors={shape.hasAttribute("color") && !ghost}
           roughness={isMetallic ? 0.28 : isGlossy ? 0.22 : 0.72}
           metalness={isMetallic ? 0.65 : isGlossy ? 0.12 : 0.04}
           transparent={ghost}
           opacity={ghost ? 0.45 : 1}
+          depthWrite={!ghost}
           emissive={part.kind === "cockpit" ? "#0284C7" : "#000000"}
-          emissiveIntensity={part.kind === "cockpit" ? 0.28 : 0}
+          emissiveIntensity={part.kind === "cockpit" ? 0.12 : 0}
         />
       </mesh>
       {part.kind === "thruster" && thrusterFiring && !ghost && (
@@ -187,7 +194,7 @@ const TrialArenaVisuals: React.FC<{
 }) => {
   const trial = useMemo(() => getProvingTrial(trialId), [trialId]);
   const isIcy = environment.surfaceFriction <= 0.25;
-  const deckColor = isIcy ? "#BAE6FD" : "#CBD5E1";
+  const deckColor = isIcy ? "#BAE6FD" : "#B7AFC8";
   const deckRoughness = isIcy ? 0.14 : 0.82;
   const wbPos: Position = wreckingBall?.position ?? [-5.8, 2.3, 0];
   const wbPivot: Position = wreckingBall?.pivot ?? [0, 9.5, 0];
@@ -448,26 +455,26 @@ const TrialArenaVisuals: React.FC<{
           {/* Runway curbs */}
           <mesh position={[-4.6, 0.35, 6.5]} receiveShadow castShadow>
             <boxGeometry args={[0.5, 0.7, 11]} />
-            <meshStandardMaterial color="#F59E0B" roughness={0.6} />
+            <meshStandardMaterial color="#FFAA56" roughness={0.6} />
           </mesh>
           <mesh position={[4.6, 0.35, 6.5]} receiveShadow castShadow>
             <boxGeometry args={[0.5, 0.7, 11]} />
-            <meshStandardMaterial color="#F59E0B" roughness={0.6} />
+            <meshStandardMaterial color="#FFAA56" roughness={0.6} />
           </mesh>
           {/* 3D Launch Ramp */}
           <mesh position={[0, 0.15, -1.6]} rotation={[0.34, 0, 0]} receiveShadow>
             <boxGeometry args={[9, 1.7, 6.4]} />
-            <meshStandardMaterial color="#FB923C" roughness={0.6} />
+            <meshStandardMaterial color="#D87A47" roughness={0.6} />
           </mesh>
           {/* Target Mesa */}
           <mesh position={[0, -1, -19]} receiveShadow>
             <boxGeometry args={[12, 2, 14]} />
-            <meshStandardMaterial color="#10B981" roughness={0.75} />
+            <meshStandardMaterial color="#388574" roughness={0.75} />
           </mesh>
           {/* Goal Beacon */}
           <mesh position={[0, 0.06, -16]} rotation={[-Math.PI / 2, 0, 0]}>
             <ringGeometry args={[2.2, 2.8, 32]} />
-            <meshBasicMaterial color="#ECFDF5" transparent opacity={0.85} />
+            <meshBasicMaterial color="#FFF4D2" transparent opacity={0.85} />
           </mesh>
         </>
       )}
@@ -566,7 +573,7 @@ const TrialArenaVisuals: React.FC<{
 };
 
 /** Clean, calm studio turntable pad used during Build mode (decoupled from the simulation course) */
-const LiteSceneContent: React.FC<LiteCanvasProps> = ({
+const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = ({
   trialId,
   environment,
   phase,
@@ -577,17 +584,22 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
   removeMode,
   mirrorX,
   runNonce,
+  previousRoute,
+  completedRoute,
   pilotControlsRef,
   onSnapSocket,
   onRemovePart,
   onSimSnapshot,
+  canTap,
 }) => {
   const { camera } = useThree();
   const trial = useMemo(() => getProvingTrial(trialId), [trialId]);
 
   const [hoveredSocketId, setHoveredSocketId] = useState<string | null>(null);
   const [simSnap, setSimSnap] = useState<ProvingSimSnapshot | null>(null);
+  const frameSnapshot = useRef<ProvingSimSnapshot | null>(null);
   const simRef = useRef<ProvingGroundSimulation | null>(null);
+  const debrisGroups = useRef(new Map<string, THREE.Group>());
   const contraptionGroupRef = useRef<THREE.Group | null>(null);
 
   // Compute stage spawn origin (where you build in-place on the launchpad!)
@@ -652,6 +664,8 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
       return;
     }
 
+    frameSnapshot.current = null;
+    setSimSnap(null);
     let cancelled = false;
     void ProvingGroundSimulation.create(trialId, parts, environment).then((sim) => {
       if (cancelled) {
@@ -678,7 +692,15 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
   useFrame((_, delta) => {
     if (phase !== "run" || !simRef.current) return;
 
+    const prior = frameSnapshot.current;
     const snap = simRef.current.step(delta, pilotControlsRef.current);
+    frameSnapshot.current = snap;
+
+    for (const debris of snap.debris) {
+      const group = debrisGroups.current.get(debris.id);
+      group?.position.set(...debris.position);
+      group?.quaternion.set(...debris.quaternion);
+    }
 
     if (contraptionGroupRef.current) {
       contraptionGroupRef.current.position.set(...snap.contraption.position);
@@ -703,7 +725,8 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
 
     // Throttle React state updates to ~20Hz while keeping 60fps 3D transforms
     const now = performance.now();
-    if (now - lastUiReportRef.current > 45 || snap.status !== "running") {
+    if (now - lastUiReportRef.current > 45 ||
+        prior?.status !== snap.status || prior?.debris.length !== snap.debris.length) {
       lastUiReportRef.current = now;
       setSimSnap(snap);
       onSimSnapshot(snap);
@@ -711,22 +734,14 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
   });
 
   const activeSpec = LITE_PART_SPECS[activePartKind];
-
-  // Track which wing positions have an adjacent wing along X so they visually merge into one continuous airfoil
-  const wingCoords = useMemo(() => {
-    const set = new Set<string>();
-    for (const p of Object.values(parts)) {
-      if (p.kind === "wing") {
-        set.add(`${p.position[0]},${p.position[1]},${p.position[2]}`);
-      }
-    }
-    return set;
-  }, [parts]);
-
-  const isMergedWing = (p: Part): boolean =>
-    p.kind === "wing" &&
-    (wingCoords.has(`${p.position[0] - 1},${p.position[1]},${p.position[2]}`) ||
-      wingCoords.has(`${p.position[0] + 1},${p.position[1]},${p.position[2]}`));
+  const detachedKey = JSON.stringify(simSnap?.debris.map(({ id }) => id) ?? []);
+  const detachedIds = useMemo(() => new Set<string>(JSON.parse(detachedKey)), [detachedKey]);
+  const connectedGeometries = useMemo(() => {
+    const attachedParts = detachedIds.size === 0
+      ? parts
+      : Object.fromEntries(Object.entries(parts).filter(([id]) => !detachedIds.has(id)));
+    return getConnectedGeometries(attachedParts, getLitePartGeometry);
+  }, [parts, detachedIds]);
 
   // Center of mass in build-pad space
   const comLocal: Position = [
@@ -735,13 +750,15 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
     diagnostics.centerOfMass[2],
   ];
 
+  const skyColor = trialId === "canyon_jump" ? "#FBE2C7" : "#EEE6F2";
+
   return (
     <>
-      <color attach="background" args={["#E0F2FE"]} />
-      <fog attach="fog" args={["#E0F2FE", 48, 125]} />
+      <color attach="background" args={[skyColor]} />
+      <fog attach="fog" args={[skyColor, 48, 125]} />
 
       <ambientLight intensity={0.78} />
-      <hemisphereLight args={["#FFFFFF", "#94A3B8", 0.55]} />
+      <hemisphereLight args={["#FFF6E7", "#8E83A4", 0.55]} />
       <directionalLight
         position={[18, 30, 18]}
         intensity={1.2}
@@ -780,6 +797,14 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
         windmills={simSnap?.windmills}
         clearedHoopIds={simSnap?.clearedHoopIds}
       />
+      {previousRoute && previousRoute.length > 1 &&
+        (phase === "run" || cameraView === "scout") && (
+          <Line points={previousRoute} color="#6D28D9" lineWidth={3}
+            dashed dashSize={0.42} gapSize={0.27} raycast={NO_RAYCAST} />
+        )}
+      {completedRoute && completedRoute.length > 1 && (
+        <Line points={completedRoute} color="#0369A1" lineWidth={3} raycast={NO_RAYCAST} />
+      )}
       <WindStreaks
         wind={environment.wind}
         origin={simSnap ? simSnap.contraption.position : buildBasePos}
@@ -799,10 +824,10 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
                 key={id}
                 part={part}
                 position={localPos}
-                mergedWing={isMergedWing(part)}
+                geometry={connectedGeometries.get(id)}
                 onClick={(e) => {
                   e.stopPropagation();
-                  if (removeMode) {
+                  if (removeMode && canTap()) {
                     onRemovePart(id);
                   }
                 }}
@@ -842,37 +867,55 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
               socket.position[2],
             ];
             return (
-              <mesh
-                key={socket.id}
-                position={localPos}
-                onPointerOver={(e) => {
-                  e.stopPropagation();
-                  setHoveredSocketId(socket.id);
-                }}
-                onPointerOut={(e) => {
-                  e.stopPropagation();
-                  setHoveredSocketId((prev) =>
-                    prev === socket.id ? null : prev
-                  );
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSnapSocket(socket);
-                }}
-              >
-                <sphereGeometry args={[isHovered ? 0.24 : 0.16, 12, 12]} />
-                <meshBasicMaterial
-                  color={isHovered ? "#0EA5E9" : "#38BDF8"}
-                  transparent
-                  opacity={isHovered ? 0.95 : 0.55}
-                />
-              </mesh>
+              <group key={socket.id} position={localPos}>
+                <mesh
+                  onPointerOver={(e) => {
+                    e.stopPropagation();
+                    setHoveredSocketId(socket.id);
+                  }}
+                  onPointerDown={(e) => {
+                    if (e.button === 0 && canTap()) setHoveredSocketId(socket.id);
+                  }}
+                  onPointerOut={() => {
+                    setHoveredSocketId((prev) => prev === socket.id ? null : prev);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (canTap()) onSnapSocket(socket);
+                  }}
+                >
+                  <sphereGeometry args={[0.36, 12, 8]} />
+                  <meshBasicMaterial visible={false} />
+                </mesh>
+                <mesh raycast={NO_RAYCAST}>
+                  <sphereGeometry args={[isHovered ? 0.22 : 0.15, 12, 8]} />
+                  <meshBasicMaterial
+                    color={isHovered ? "#0369A1" : "#0EA5E9"}
+                    transparent opacity={isHovered ? 1 : 0.8}
+                  />
+                </mesh>
+              </group>
             );
           })}
 
           {/* Translucent Hover Ghost (+ Mirror Ghost) */}
           {hoveredSocket && (
             <>
+              <mesh
+                raycast={NO_RAYCAST}
+                position={[
+                  hoveredSocket.position[0] - hoveredSocket.normal[0] * 0.49,
+                  hoveredSocket.position[1] - minY + 0.5 - hoveredSocket.normal[1] * 0.49,
+                  hoveredSocket.position[2] - hoveredSocket.normal[2] * 0.49,
+                ]}
+                quaternion={new THREE.Quaternion().setFromUnitVectors(
+                  new THREE.Vector3(0, 0, 1),
+                  new THREE.Vector3(...hoveredSocket.normal)
+                )}
+              >
+                <ringGeometry args={[0.29, 0.36, 24]} />
+                <meshBasicMaterial color="#0284C7" side={THREE.DoubleSide} />
+              </mesh>
               <PartMesh
                 ghost
                 part={{
@@ -912,13 +955,41 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
         </group>
       )}
 
+      {phase === "run" && (
+        <TrialParticles
+          key={runNonce}
+          snapshot={frameSnapshot}
+          parts={parts}
+          minY={minY}
+          environment={environment}
+        />
+      )}
+
+      {phase === "run" && simSnap?.debris.map(({ id, position, quaternion }) => {
+        const part = parts[id];
+        if (!part) return null;
+        return (
+          <group
+            key={id}
+            position={position}
+            quaternion={quaternion}
+            ref={(group) => {
+              if (group) debrisGroups.current.set(id, group);
+              else debrisGroups.current.delete(id);
+            }}
+          >
+            <PartMesh part={{ ...part, rotation: [0, 0, 0] }} position={[0, 0, 0]} />
+          </group>
+        );
+      })}
+
       {/* Run Mode: Live Rapier Compound Rigid Body */}
       {phase === "run" && (
         <group
           ref={contraptionGroupRef}
           position={simSnap?.contraption.position ?? buildBasePos}
         >
-          {Object.entries(parts).map(([id, part]) => (
+          {Object.entries(parts).filter(([id]) => !detachedIds.has(id)).map(([id, part]) => (
             <PartMesh
               key={id}
               part={part}
@@ -927,8 +998,8 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
                 part.position[1] - minY + 0.5,
                 part.position[2],
               ]}
-              mergedWing={isMergedWing(part)}
-              thrusterFiring={Boolean(simSnap?.thrustersFiring)}
+              geometry={connectedGeometries.get(id)}
+              thrusterFiring={simSnap?.firingThrusterIds.includes(id)}
             />
           ))}
         </group>
@@ -938,15 +1009,49 @@ const LiteSceneContent: React.FC<LiteCanvasProps> = ({
 };
 
 export const LiteCanvas: React.FC<LiteCanvasProps> = (props) => {
+  const pointers = useRef(new Set<number>());
+  const tap = useRef<{ x: number; y: number; valid: boolean } | null>(null);
+  const cancelIfMoved = (event: React.PointerEvent) => {
+    const start = tap.current;
+    if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > TAP_SLOP_PX) {
+      start.valid = false;
+    }
+  };
+
   return (
-    <div className="h-full w-full touch-none select-none">
+    <div
+      className="h-full w-full touch-none select-none"
+      onPointerDownCapture={(event) => {
+        pointers.current.delete(event.pointerId);
+        if (pointers.current.size === 0) {
+          tap.current = { x: event.clientX, y: event.clientY, valid: event.button === 0 };
+        } else if (tap.current) {
+          tap.current.valid = false;
+        }
+        pointers.current.add(event.pointerId);
+      }}
+      onPointerMoveCapture={(event) => {
+        if (pointers.current.has(event.pointerId)) cancelIfMoved(event);
+      }}
+      onPointerUpCapture={(event) => {
+        pointers.current.delete(event.pointerId);
+        cancelIfMoved(event);
+      }}
+      onPointerCancelCapture={(event) => {
+        pointers.current.delete(event.pointerId);
+        if (tap.current) tap.current.valid = false;
+      }}
+      onLostPointerCapture={(event) => {
+        if (pointers.current.delete(event.pointerId) && tap.current) tap.current.valid = false;
+      }}
+    >
       <Canvas
         shadows
         dpr={[1, 2]}
         camera={{ fov: 46, near: 0.1, far: 160 }}
         onContextMenu={(e) => e.preventDefault()}
       >
-        <LiteSceneContent {...props} />
+        <LiteSceneContent {...props} canTap={() => tap.current?.valid === true} />
       </Canvas>
     </div>
   );

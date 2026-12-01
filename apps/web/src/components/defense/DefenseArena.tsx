@@ -115,8 +115,8 @@ export default function DefenseArena({ code, leading }: DefenseArenaProps) {
         ) : (
           <div className="pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/90 p-1 pr-3 shadow-xl backdrop-blur-xl">
             <Link
-              href="/defense"
-              aria-label="Back to Tower Defense lobby"
+              href="/games"
+              aria-label="Back to games"
               className="flex h-8 w-8 items-center justify-center rounded-full text-slate-300 hover:bg-slate-800 hover:text-white"
             >
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
