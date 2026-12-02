@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   applyCommand,
+  buildAssemblyFromStamp,
   createDefaultPart,
   createDefaultSceneState,
   DEFAULT_LAYER_ID,
@@ -523,6 +524,66 @@ describe("Simulation runtime (Rapier WASM)", () => {
         body.position[2] - startZ
       );
       expect(moved).toBeGreaterThan(1.0);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("syncs a newly added Tree Assembly via syncBlueprint as 1 static rigid body", async () => {
+    const state = createDefaultSceneState();
+    const runtime = await createSimulationRuntime(state);
+    try {
+      expect(runtime.bodies).toHaveLength(0);
+
+      const tree = getStampDefinition("tree");
+      const { assembly } = buildAssemblyFromStamp(tree, {
+        id: "asm_tree_live",
+        origin: [4, 0, 4],
+        color: "#22C55E",
+        layer: DEFAULT_LAYER_ID,
+      });
+      applyCommand(state, { type: "add_assembly", assembly });
+      runtime.syncBlueprint(state);
+
+      expect(runtime.bodies).toHaveLength(1);
+      const treeBody = runtime.bodies[0]!;
+      expect(treeBody.id).toBe("asm_tree_live");
+      expect(treeBody.physicsMode).toBe("static");
+      expect(treeBody.parts).toHaveLength(8);
+      expect(treeBody.position).toEqual([4, 0, 4]);
+
+      // Removing the assembly cleanly removes the rigid body
+      applyCommand(state, { type: "remove_assembly", id: "asm_tree_live" });
+      runtime.syncBlueprint(state);
+      expect(runtime.bodies).toHaveLength(0);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("groups newly added connected grid parts in syncBlueprint into 1 connected rigid body", async () => {
+    const state = createDefaultSceneState();
+    const runtime = await createSimulationRuntime(state);
+    try {
+      expect(runtime.bodies).toHaveLength(0);
+
+      // Add a 4-block connected L-shape while simulation is live
+      applyCommand(state, {
+        type: "add_parts",
+        positions: [
+          [0, 0, 0],
+          [1, 0, 0],
+          [2, 0, 0],
+          [2, 1, 0],
+        ],
+        color: "#3B82F6",
+        layer: DEFAULT_LAYER_ID,
+      });
+      runtime.syncBlueprint(state);
+
+      expect(runtime.bodies).toHaveLength(1);
+      expect(runtime.bodies[0]?.parts).toHaveLength(4);
+      expect(runtime.bodies[0]?.physicsMode).toBe("dynamic");
     } finally {
       runtime.dispose();
     }

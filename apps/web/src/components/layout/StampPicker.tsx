@@ -59,9 +59,9 @@ export const StampPicker = () => {
         </div>
       )}
       <div className="flex items-center justify-between">
-        <Label>Symbols</Label>
+        <Label>Kits &amp; Objects</Label>
         <span className="text-[10px] font-medium text-gray-400">
-          Reusable assemblies
+          Prefabs &amp; kits
         </span>
       </div>
       <div className="grid grid-cols-3 gap-1">

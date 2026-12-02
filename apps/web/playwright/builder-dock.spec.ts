@@ -35,8 +35,8 @@ for (const width of [320, 390, 640]) {
         }
       }
 
-      await dock.getByRole("button", { name: "Parts and symbols" }).click();
-      await expect(page.getByText("Parts & Symbols", { exact: true })).toBeVisible();
+      await dock.getByRole("button", { name: "Parts and kits" }).click();
+      await expect(page.getByText("Parts & Kits", { exact: true })).toBeVisible();
     });
   });
 }

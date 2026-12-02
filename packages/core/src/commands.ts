@@ -82,6 +82,14 @@ const emptyResult = (): CommandResult => ({
   updatedPartIds: [],
 });
 
+const hasPartInScene = (state: SceneState, partId: string): boolean => {
+  if (state.parts[partId]) return true;
+  for (const assembly of Object.values(state.assemblies)) {
+    if (assembly.parts[partId]) return true;
+  }
+  return false;
+};
+
 interface PartPlacement {
   position: Position;
   color: string;
@@ -504,8 +512,8 @@ export const applyCommand = (
     case "add_wire": {
       if (
         command.fromPartId === command.toPartId ||
-        !state.parts[command.fromPartId] ||
-        !state.parts[command.toPartId]
+        !hasPartInScene(state, command.fromPartId) ||
+        !hasPartInScene(state, command.toPartId)
       ) {
         return result;
       }
@@ -613,10 +621,24 @@ export const applyCommand = (
     }
 
     case "remove_assembly": {
-      if (!state.assemblies[command.id]) return result;
+      const existing = state.assemblies[command.id];
+      if (!existing) return result;
+      const removedPartIds = new Set(Object.keys(existing.parts));
       delete state.assemblies[command.id];
       result.removedAssemblyId = command.id;
       result.changed = true;
+      if (removedPartIds.size > 0 && state.wires) {
+        for (const [wireId, wire] of Object.entries(state.wires)) {
+          if (
+            removedPartIds.has(wire.fromPartId) ||
+            removedPartIds.has(wire.toPartId)
+          ) {
+            delete state.wires[wireId];
+            result.removedWireIds = result.removedWireIds ?? [];
+            result.removedWireIds.push(wireId);
+          }
+        }
+      }
       return result;
     }
 

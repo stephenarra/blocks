@@ -8,6 +8,7 @@ import {
   applyCommandToYDoc,
   applyYjsEventsToSceneState,
   BUCKET_MODE,
+  buildAssemblyFromStamp,
   buildSpatialIndex,
   COLOR_MODE,
   coordKey,
@@ -29,6 +30,7 @@ import {
   registerStamp,
   resolveSmartWirePorts,
   rotateQuarterTurn,
+  rotateStampParts,
   SELECT_MODE,
   SPHERE_MODE,
   STAMP_MODE,
@@ -43,6 +45,7 @@ import {
   type Layer,
   type MaterialId,
   type Part,
+  type PhysicsMode,
   type Position,
   type QuarterTurn,
   type Scale3,
@@ -204,6 +207,12 @@ export const createStore = (
       const layer = sharedState.parts[id]?.layer;
       return Boolean(layer && sharedState.layers[layer]?.visible);
     });
+    if (
+      localState.selectedAssemblyId &&
+      !sharedState.assemblies[localState.selectedAssemblyId]
+    ) {
+      localState.selectedAssemblyId = null;
+    }
   };
 
   let sync: ReturnType<typeof createRoomSync>;
@@ -315,6 +324,7 @@ export const createStore = (
         localState.executionMode = action.running ? "test" : "edit";
         if (action.running) {
           localState.selected = [];
+          localState.selectedAssemblyId = null;
           localState.wireSourcePartId = null;
         }
       } else if (action.type === "reset") {
@@ -447,6 +457,32 @@ export const createStore = (
 
     placeStamp: (origin: Position, stampId?: string) => {
       const stamp = getStampDefinition(stampId ?? localState.activeStampId);
+      if (stamp.placement === "assembly") {
+        const id = `asm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const { assembly, wires } = buildAssemblyFromStamp(stamp, {
+          id,
+          origin,
+          color: localState.color,
+          material: localState.material,
+          layer: localState.activeLayer,
+          rotationY: localState.partRotation[1] ?? 0,
+        });
+        actions.dispatch(
+          { type: "add_assembly", assembly },
+          { captureUndo: false }
+        );
+        for (const wire of wires) {
+          actions.dispatch(
+            {
+              type: "add_wire",
+              ...wire,
+            },
+            { captureUndo: false }
+          );
+        }
+        actions.endStroke();
+        return;
+      }
       actions.dispatch({
         type: "stamp_parts",
         origin,
@@ -460,7 +496,14 @@ export const createStore = (
     },
 
     connectWirePart: (partId?: string) => {
-      if (!partId || !sharedState.parts[partId]) {
+      const findPart = (id: string): Part | undefined => {
+        if (sharedState.parts[id]) return sharedState.parts[id];
+        for (const asm of Object.values(sharedState.assemblies)) {
+          if (asm.parts[id]) return asm.parts[id];
+        }
+        return undefined;
+      };
+      if (!partId || !findPart(partId)) {
         localState.wireSourcePartId = null;
         return;
       }
@@ -473,8 +516,8 @@ export const createStore = (
         localState.wireSourcePartId = null;
         return;
       }
-      const fromPart = sharedState.parts[localState.wireSourcePartId];
-      const toPart = sharedState.parts[partId];
+      const fromPart = findPart(localState.wireSourcePartId);
+      const toPart = findPart(partId);
       if (!fromPart || !toPart) {
         localState.wireSourcePartId = null;
         return;
@@ -574,7 +617,185 @@ export const createStore = (
     },
 
     removeAssembly: (id: string) => {
+      if (localState.selectedAssemblyId === id) {
+        localState.selectedAssemblyId = null;
+      }
       return actions.dispatch({ type: "remove_assembly", id });
+    },
+
+    selectAssembly: (id: string | null) => {
+      localState.selectedAssemblyId =
+        id && sharedState.assemblies[id] ? id : null;
+      if (localState.selectedAssemblyId) {
+        localState.selected = [];
+      }
+    },
+
+    nudgeSelectedAssembly: (delta: Position) => {
+      const id = localState.selectedAssemblyId;
+      if (!id) return;
+      const assembly = sharedState.assemblies[id];
+      if (!assembly) return;
+      const [dx, dy, dz] = delta;
+      const nextPos: Position = [
+        assembly.transform.position[0] + dx,
+        Math.max(0, assembly.transform.position[1] + dy),
+        assembly.transform.position[2] + dz,
+      ];
+      actions.updateAssembly(id, {
+        transform: {
+          ...assembly.transform,
+          position: nextPos,
+        },
+      });
+      playPlaceSound(0);
+    },
+
+    rotateSelectedAssembly: (axis: "x" | "y" | "z" = "y", delta = 1) => {
+      const id = localState.selectedAssemblyId;
+      if (!id) return;
+      const assembly = sharedState.assemblies[id];
+      if (!assembly) return;
+      const entries = Object.entries(assembly.parts);
+      if (entries.length === 0) return;
+      const stampParts: StampPart[] = entries.map(([, part]) => ({
+        offset: [part.position[0], part.position[1], part.position[2]],
+        color: part.color,
+        kind: part.kind,
+        material: part.material,
+        rotation: [...part.rotation],
+        ...(part.scale ? { scale: [...part.scale] } : {}),
+        ...(part.label ? { label: part.label } : {}),
+        ...(part.studs ? { studs: true } : {}),
+        ...(part.props ? { props: { ...part.props } } : {}),
+      }));
+      const rotated =
+        axis === "y"
+          ? rotateStampParts(stampParts, delta)
+          : stampParts.map((sp) => ({
+              ...sp,
+              rotation: rotateQuarterTurn(sp.rotation, axis, delta),
+            }));
+      const nextParts: Record<string, Part> = {};
+      entries.forEach(([partId, origPart], idx) => {
+        const r = rotated[idx]!;
+        nextParts[partId] = createDefaultPart({
+          ...origPart,
+          position: [...r.offset],
+          rotation: r.rotation ?? [...origPart.rotation],
+          scale: r.scale ? [...r.scale] : undefined,
+        });
+      });
+      actions.updateAssembly(id, { parts: nextParts });
+      playRotateSound();
+    },
+
+    setSelectedAssemblyPhysicsMode: (mode: PhysicsMode) => {
+      const id = localState.selectedAssemblyId;
+      if (!id || !sharedState.assemblies[id]) return;
+      actions.updateAssembly(id, { physicsMode: mode });
+    },
+
+    paintAssembly: (id: string): CommandResult => {
+      const assembly = sharedState.assemblies[id];
+      if (!assembly) {
+        return {
+          changed: false,
+          createdPartIds: [],
+          removedPartIds: [],
+          updatedPartIds: [],
+        };
+      }
+      const nextParts: Record<string, Part> = {};
+      for (const [partId, part] of Object.entries(assembly.parts)) {
+        nextParts[partId] = {
+          ...part,
+          color: localState.color,
+          material: localState.material,
+        };
+      }
+      playPaintSound();
+      return actions.updateAssembly(id, { parts: nextParts });
+    },
+
+    ungroupSelectedAssembly: () => {
+      const id = localState.selectedAssemblyId;
+      if (!id) return;
+      const assembly = sharedState.assemblies[id];
+      if (!assembly) return;
+
+      const entries = Object.entries(assembly.parts);
+      const wiresToRemap = Object.values(sharedState.wires ?? {}).filter((w) =>
+        Boolean(assembly.parts[w.fromPartId] || assembly.parts[w.toPartId])
+      );
+
+      const oldToNew = new Map<string, string>();
+      const createdIds: string[] = [];
+
+      for (const [oldId, part] of entries) {
+        const worldPos: Position = [
+          assembly.transform.position[0] + part.position[0],
+          assembly.transform.position[1] + part.position[1],
+          assembly.transform.position[2] + part.position[2],
+        ];
+        const res = actions.dispatch(
+          {
+            type: "add_parts",
+            positions: [worldPos],
+            color: part.color,
+            layer: part.layer,
+            material: part.material,
+            kind: part.kind,
+            rotation: [...part.rotation],
+            ...(part.scale ? { scale: [...part.scale] } : {}),
+            ...(part.props ? { props: { ...part.props } } : {}),
+          },
+          { captureUndo: false }
+        );
+        const newId = res.createdPartIds[0];
+        if (newId) {
+          oldToNew.set(oldId, newId);
+          createdIds.push(newId);
+          if (part.label || part.studs) {
+            actions.dispatch(
+              {
+                type: "update_parts",
+                ids: [newId],
+                patch: {
+                  ...(part.label ? { label: part.label } : {}),
+                  ...(part.studs ? { studs: true } : {}),
+                },
+              },
+              { captureUndo: false }
+            );
+          }
+        }
+      }
+
+      actions.dispatch({ type: "remove_assembly", id }, { captureUndo: false });
+
+      for (const wire of wiresToRemap) {
+        const fromPartId = oldToNew.get(wire.fromPartId) ?? wire.fromPartId;
+        const toPartId = oldToNew.get(wire.toPartId) ?? wire.toPartId;
+        actions.dispatch(
+          {
+            type: "add_wire",
+            fromPartId,
+            toPartId,
+            ...(wire.fromPort ? { fromPort: wire.fromPort } : {}),
+            ...(wire.toPort ? { toPort: wire.toPort } : {}),
+            ...(wire.kind ? { kind: wire.kind } : {}),
+            ...(wire.label ? { label: wire.label } : {}),
+            ...(wire.color ? { color: wire.color } : {}),
+          },
+          { captureUndo: false }
+        );
+      }
+
+      actions.endStroke();
+      localState.selectedAssemblyId = null;
+      localState.selected = createdIds;
+      localState.mode = SELECT_MODE;
     },
 
     removeCubes: (ids: string[], options?: DispatchOptions) => {
@@ -633,6 +854,11 @@ export const createStore = (
     },
 
     removeSelected: () => {
+      if (localState.selectedAssemblyId) {
+        actions.removeAssembly(localState.selectedAssemblyId);
+        localState.selectedAssemblyId = null;
+        return;
+      }
       if (!localState.selected.length) return;
       actions.removeCubes([...localState.selected]);
       localState.selected = [];
@@ -771,6 +997,8 @@ export const createStore = (
         id: `custom_${Date.now().toString(36)}`,
         label: label?.trim() || `Custom (${selectedParts.length})`,
         category: "custom",
+        placement: "assembly",
+        physicsMode: "dynamic",
         parts: stampParts,
       };
 
@@ -869,6 +1097,10 @@ export const createStore = (
     },
 
     rotatePart: (axis: "x" | "y" | "z" = "y", delta = 1) => {
+      if (localState.selectedAssemblyId) {
+        actions.rotateSelectedAssembly(axis, delta);
+        return;
+      }
       const next = rotateQuarterTurn(localState.partRotation, axis, delta);
       localState.partRotation = next;
       sync.provider.awareness.setLocalStateField("partRotation", [...next]);
@@ -965,6 +1197,7 @@ export const createStore = (
       if (uiMode === "lite") {
         localState.detailScale = 1;
         localState.selected = [];
+        localState.selectedAssemblyId = null;
         localState.wireSourcePartId = null;
         if (localState.mode !== DRAW_MODE && localState.mode !== ERASE_MODE) {
           localState.mode = DRAW_MODE;
@@ -985,6 +1218,7 @@ export const createStore = (
       localState.playMode = running;
       if (executionMode === "test") {
         localState.selected = [];
+        localState.selectedAssemblyId = null;
         localState.wireSourcePartId = null;
       }
       if (
@@ -1011,6 +1245,7 @@ export const createStore = (
     setWorkspaceMode: (workspaceMode: WorkspaceMode) => {
       actions.dispatch({ type: "set_workspace_mode", mode: workspaceMode });
       localState.selected = [];
+      localState.selectedAssemblyId = null;
       localState.wireSourcePartId = null;
       if (!sandbox) {
         localState.executionMode = "edit";
@@ -1145,6 +1380,7 @@ export const createStore = (
     setMode: (mode: ToolMode) => {
       if (mode !== SELECT_MODE) {
         localState.selected = [];
+        localState.selectedAssemblyId = null;
       }
       sync.provider.awareness.setLocalStateField("mode", mode);
       localState.mode = mode;
@@ -1194,6 +1430,7 @@ export const createStore = (
     },
 
     selectCubes: (ids: string[], append?: boolean) => {
+      localState.selectedAssemblyId = null;
       localState.selected = append ? xor(localState.selected, ids) : ids;
     },
 

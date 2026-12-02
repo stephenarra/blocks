@@ -1,8 +1,20 @@
 import { z } from "zod";
 import { DecalIdSchema } from "./decals";
-import { MaterialIdSchema } from "./materials";
-import { QuarterTurnSchema, rotateQuarterTurn, type QuarterTurn } from "./parts";
+import {
+  DEFAULT_MATERIAL_ID,
+  MaterialIdSchema,
+  type MaterialId,
+} from "./materials";
+import {
+  DEFAULT_PART_KIND,
+  DEFAULT_ROTATION,
+  normalizeRotation,
+  QuarterTurnSchema,
+  rotateQuarterTurn,
+  type QuarterTurn,
+} from "./parts";
 import { createRegistry } from "./registry";
+import type { Assembly, Part, PhysicsMode } from "./schema";
 
 export const StampPartSchema = z.object({
   offset: z.tuple([z.number(), z.number(), z.number()]),
@@ -26,13 +38,7 @@ export const StampPartSchema = z.object({
 });
 export type StampPart = z.infer<typeof StampPartSchema>;
 
-export type StampCategory =
-  | "nature"
-  | "vehicle"
-  | "character"
-  | "structure"
-  | "chassis"
-  | "custom";
+export type StampCategory = "prop" | "vehicle" | "kit" | "custom";
 
 export interface StampWireSpec {
   fromIndex: number;
@@ -48,6 +54,8 @@ export interface StampDefinition {
   id: string;
   label: string;
   category: StampCategory;
+  placement?: "assembly" | "parts";
+  physicsMode?: PhysicsMode;
   parts: readonly StampPart[];
   /** Optional pre-wired signal links referencing indices in `parts` */
   wires?: readonly StampWireSpec[];
@@ -57,7 +65,9 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
   {
     id: "tree",
     label: "Tree",
-    category: "nature",
+    category: "prop",
+    placement: "assembly",
+    physicsMode: "static",
     parts: [
       { offset: [0, 0, 0], color: "#854D0E", kind: "cylinder" },
       { offset: [0, 1, 0], color: "#854D0E", kind: "cylinder" },
@@ -73,8 +83,16 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
     id: "rocket",
     label: "Rocket",
     category: "vehicle",
+    placement: "assembly",
+    physicsMode: "dynamic",
     parts: [
-      { offset: [0, 0, 0], color: "#F97316", kind: "cylinder", material: "emissive" },
+      {
+        offset: [0, 0, 0],
+        color: "#F97316",
+        kind: "thruster",
+        material: "emissive",
+        props: { thrustForce: 420, thrustDir: [0, 1, 0] },
+      },
       { offset: [1, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 0, 0] },
       { offset: [-1, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 2, 0] },
       { offset: [0, 0, 1], color: "#EF4444", kind: "wedge", rotation: [0, 3, 0] },
@@ -85,190 +103,44 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
     ],
   },
   {
-    id: "car",
-    label: "Mini Car",
+    id: "chassis_brick_racer",
+    label: "Brick Racer",
     category: "vehicle",
+    placement: "assembly",
+    physicsMode: "dynamic",
     parts: [
-      // 4 wheels
-      { offset: [-1, 0, -1], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      { offset: [1, 0, -1], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      { offset: [-1, 0, 1], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      { offset: [1, 0, 1], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      // Chassis
-      { offset: [-1, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [0, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [1, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
-      // Cabin & windshield
-      { offset: [0, 1, 0], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
-      { offset: [-1, 1, 0], useActiveColor: true, kind: "cube", material: "glossy" },
+      // 0-3: Ring wheels (flush against the 6x1x2 brick chassis sides at z = ±1.5)
+      { offset: [-2, 0, -1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      { offset: [2, 0, -1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      { offset: [-2, 0, 1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      { offset: [2, 0, 1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
+      // 4: Main studded 6x2 brick chassis
+      { offset: [0, 0, 0], color: "#EF4444", kind: "cube", scale: [6, 1, 2], material: "glossy", studs: true },
+      // 5: Smooth racing stripe plate on hood
+      { offset: [2, 1, 0], color: "#F8FAFC", kind: "plate", scale: [2, 1, 1], material: "glossy" },
+      // 6: Front aerodynamic slope (flush at x = +3.5)
+      { offset: [3.5, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 0, 0], scale: [1, 1, 2], material: "glossy" },
+      // 7: Rear inverted diffuser (flipped wedge flush at x = -3.5)
+      { offset: [-3.5, 0, 0], color: "#1E293B", kind: "wedge", rotation: [0, 0, 2], scale: [1, 1, 2], material: "metallic" },
+      // 8: Glass cockpit canopy
+      { offset: [0, 1, 0], color: "#38BDF8", kind: "dome", scale: [2, 1, 2], material: "glass" },
+      // 9: Rollbar arch
+      { offset: [-1.5, 1, 0], color: "#CBD5E1", kind: "arch", scale: [1, 1, 2], material: "metallic" },
+      // 10: Exhaust cone
+      { offset: [-3.5, 1, 0], color: "#F59E0B", kind: "cone", rotation: [0, 0, 1], material: "metallic" },
+      // 11-12: Dynamic Boost Switch -> Forward-pushing Rear Thruster!
+      { offset: [0, 2, 0], color: "#06B6D4", kind: "switch", material: "glossy", label: "BOOST_SW", props: { staticBody: false } },
+      { offset: [-2.5, 1, 0], color: "#EF4444", kind: "thruster", material: "metallic", label: "BOOSTER", props: { thrustForce: 600, thrustDir: [1, 0.04, 0] } },
     ],
-  },
-  {
-    id: "eyes",
-    label: "Eyes",
-    category: "character",
-    parts: [
-      { offset: [-1, 0, 0], color: "#FFFFFF", kind: "dome", rotation: [1, 0, 0], material: "glossy" },
-      { offset: [1, 0, 0], color: "#FFFFFF", kind: "dome", rotation: [1, 0, 0], material: "glossy" },
-    ],
-  },
-  {
-    id: "archway",
-    label: "Archway",
-    category: "structure",
-    parts: [
-      { offset: [-1, 0, 0], useActiveColor: true, kind: "cube" },
-      { offset: [1, 0, 0], useActiveColor: true, kind: "cube" },
-      { offset: [-1, 1, 0], useActiveColor: true, kind: "cube" },
-      { offset: [0, 1, 0], useActiveColor: true, kind: "arch" },
-      { offset: [1, 1, 0], useActiveColor: true, kind: "cube" },
-    ],
-  },
-  {
-    id: "tower",
-    label: "Turret",
-    category: "structure",
-    parts: [
-      { offset: [0, 0, 0], useActiveColor: true, kind: "cylinder" },
-      { offset: [0, 1, 0], useActiveColor: true, kind: "cylinder" },
-      { offset: [0, 2, 0], useActiveColor: true, kind: "cube" },
-      { offset: [0, 3, 0], color: "#EF4444", kind: "dome" },
-    ],
-  },
-  {
-    id: "chair",
-    label: "Chair",
-    category: "structure",
-    parts: [
-      { offset: [0, 0, 0], useActiveColor: true, kind: "stairs" },
-      { offset: [0, 1, 0], useActiveColor: true, kind: "plate", rotation: [0, 0, 3] },
-    ],
-  },
-  {
-    id: "flower",
-    label: "Flower",
-    category: "nature",
-    parts: [
-      { offset: [0, 0, 0], color: "#22C55E", kind: "cylinder" },
-      { offset: [0, 1, 0], color: "#FACC15", kind: "dome" },
-      { offset: [1, 1, 0], color: "#EC4899", kind: "plate" },
-      { offset: [-1, 1, 0], color: "#EC4899", kind: "plate" },
-      { offset: [0, 1, 1], color: "#EC4899", kind: "plate" },
-      { offset: [0, 1, -1], color: "#EC4899", kind: "plate" },
-    ],
-  },
-  // Starter Chassis Templates — fast starting silhouettes for Toybox & Party Rush
-  {
-    id: "chassis_car",
-    label: "Car Chassis",
-    category: "chassis",
-    parts: [
-      // 4 wide wheels
-      { offset: [-2, 0, -2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      { offset: [2, 0, -2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      { offset: [-2, 0, 2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      { offset: [2, 0, 2], color: "#1E293B", kind: "cylinder", rotation: [1, 0, 0] },
-      // Floor pan & axles
-      { offset: [-2, 0, -1], color: "#475569", kind: "plate", material: "metallic" },
-      { offset: [-2, 0, 0], color: "#475569", kind: "plate", material: "metallic" },
-      { offset: [-2, 0, 1], color: "#475569", kind: "plate", material: "metallic" },
-      { offset: [-1, 0, -1], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [-1, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [-1, 0, 1], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [0, 0, -1], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [0, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [0, 0, 1], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [1, 0, -1], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [1, 0, 0], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [1, 0, 1], useActiveColor: true, kind: "plate", material: "glossy" },
-      { offset: [2, 0, -1], color: "#475569", kind: "plate", material: "metallic" },
-      { offset: [2, 0, 0], color: "#475569", kind: "plate", material: "metallic" },
-      { offset: [2, 0, 1], color: "#475569", kind: "plate", material: "metallic" },
-      // Sloped nose & rear deck
-      { offset: [3, 0, -1], useActiveColor: true, kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
-      { offset: [3, 0, 0], useActiveColor: true, kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
-      { offset: [3, 0, 1], useActiveColor: true, kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
-      // Windshield
-      { offset: [1, 1, -1], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
-      { offset: [1, 1, 0], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
-      { offset: [1, 1, 1], color: "#7DD3FC", kind: "wedge", rotation: [0, 0, 0], material: "glass" },
-    ],
-  },
-  {
-    id: "chassis_rocket",
-    label: "Rocket Base",
-    category: "chassis",
-    parts: [
-      // Glowing engine nozzle
-      { offset: [0, 0, 0], color: "#F97316", kind: "cylinder", material: "emissive" },
-      // 4 stabilizer fins
-      { offset: [2, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 0, 0], material: "glossy" },
-      { offset: [-2, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 2, 0], material: "glossy" },
-      { offset: [0, 0, 2], color: "#EF4444", kind: "wedge", rotation: [0, 3, 0], material: "glossy" },
-      { offset: [0, 0, -2], color: "#EF4444", kind: "wedge", rotation: [0, 1, 0], material: "glossy" },
-      { offset: [1, 0, 0], color: "#CBD5E1", kind: "cube", material: "metallic" },
-      { offset: [-1, 0, 0], color: "#CBD5E1", kind: "cube", material: "metallic" },
-      { offset: [0, 0, 1], color: "#CBD5E1", kind: "cube", material: "metallic" },
-      { offset: [0, 0, -1], color: "#CBD5E1", kind: "cube", material: "metallic" },
-      // Fuselage core
-      { offset: [0, 1, 0], useActiveColor: true, kind: "cylinder", material: "glossy" },
-      { offset: [0, 2, 0], useActiveColor: true, kind: "cylinder", material: "glossy" },
-      { offset: [0, 3, 0], color: "#38BDF8", kind: "cylinder", material: "glass" },
-      { offset: [0, 4, 0], color: "#EF4444", kind: "dome", material: "glossy" },
-    ],
-  },
-  {
-    id: "chassis_mech",
-    label: "Mech Frame",
-    category: "chassis",
-    parts: [
-      // Feet & legs
-      { offset: [-1, 0, 0], color: "#334155", kind: "cube", material: "metallic" },
-      { offset: [1, 0, 0], color: "#334155", kind: "cube", material: "metallic" },
-      { offset: [-1, 1, 0], color: "#64748B", kind: "cylinder", material: "metallic" },
-      { offset: [1, 1, 0], color: "#64748B", kind: "cylinder", material: "metallic" },
-      // Pelvis & Torso
-      { offset: [0, 2, 0], color: "#475569", kind: "cube", material: "metallic" },
-      { offset: [-1, 3, 0], useActiveColor: true, kind: "cube", material: "glossy" },
-      { offset: [0, 3, 0], useActiveColor: true, kind: "cube", material: "glossy" },
-      { offset: [1, 3, 0], useActiveColor: true, kind: "cube", material: "glossy" },
-      // Shoulder mounts & visor
-      { offset: [-2, 3, 0], color: "#94A3B8", kind: "dome", rotation: [0, 0, 1], material: "metallic" },
-      { offset: [2, 3, 0], color: "#94A3B8", kind: "dome", rotation: [0, 0, 3], material: "metallic" },
-      { offset: [0, 4, 0], color: "#38BDF8", kind: "cube", material: "emissive" },
-    ],
-  },
-  {
-    id: "chassis_house",
-    label: "Cottage Base",
-    category: "chassis",
-    parts: [
-      // Corners & walls (3x3 footprint with open front arch)
-      { offset: [-2, 0, -2], useActiveColor: true, kind: "cube" },
-      { offset: [-1, 0, -2], useActiveColor: true, kind: "cube" },
-      { offset: [0, 0, -2], useActiveColor: true, kind: "cube" },
-      { offset: [1, 0, -2], useActiveColor: true, kind: "cube" },
-      { offset: [2, 0, -2], useActiveColor: true, kind: "cube" },
-      { offset: [-2, 0, -1], useActiveColor: true, kind: "cube" },
-      { offset: [2, 0, -1], useActiveColor: true, kind: "cube" },
-      { offset: [-2, 0, 0], useActiveColor: true, kind: "cube" },
-      { offset: [2, 0, 0], useActiveColor: true, kind: "cube" },
-      { offset: [-2, 0, 1], useActiveColor: true, kind: "cube" },
-      { offset: [2, 0, 1], useActiveColor: true, kind: "cube" },
-      { offset: [-2, 0, 2], useActiveColor: true, kind: "cube" },
-      { offset: [-1, 0, 2], useActiveColor: true, kind: "cube" },
-      { offset: [1, 0, 2], useActiveColor: true, kind: "cube" },
-      { offset: [2, 0, 2], useActiveColor: true, kind: "cube" },
-      // Doorway arch
-      { offset: [-1, 1, 2], useActiveColor: true, kind: "cube" },
-      { offset: [0, 1, 2], useActiveColor: true, kind: "arch" },
-      { offset: [1, 1, 2], useActiveColor: true, kind: "cube" },
+    wires: [
+      { fromIndex: 11, toIndex: 12, fromPort: "out", toPort: "in", kind: "power", label: "IGNITION", color: "#EF4444" },
     ],
   },
   {
     id: "chassis_marble_maze",
     label: "Marble Run",
-    category: "chassis",
+    category: "kit",
+    placement: "parts",
     parts: [
       // Elevated sloped launch ramp
       { offset: [-3, 3, 0], color: "#38BDF8", kind: "wedge", rotation: [0, 0, 0], scale: [2, 1, 2], material: "glossy" },
@@ -289,29 +161,10 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
     ],
   },
   {
-    id: "chassis_patrol_arena",
-    label: "Patrol Arena",
-    category: "chassis",
-    parts: [
-      // Corner defense bumpers
-      { offset: [-4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
-      { offset: [4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
-      { offset: [-4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
-      { offset: [4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
-      // Center guard turret
-      { offset: [0, 0, 0], color: "#38BDF8", kind: "turret", material: "metallic" },
-      // Autonomous patrolling bots
-      { offset: [-2, 0, -2], color: "#F97316", kind: "patrol_bot", material: "glossy" },
-      { offset: [2, 0, 2], color: "#22C55E", kind: "patrol_bot", material: "glossy" },
-      { offset: [-2, 0, 2], color: "#A855F7", kind: "patrol_bot", material: "glossy" },
-      // Loose physics balls to knock around
-      { offset: [2, 1, -2], color: "#FACC15", kind: "sphere", material: "glossy" },
-    ],
-  },
-  {
     id: "chassis_chain_reaction",
     label: "Chain Reaction",
-    category: "chassis",
+    category: "kit",
+    placement: "parts",
     parts: [
       // 0: Clickable Switch console on the left
       { offset: [-4, 0, 2], color: "#06B6D4", kind: "switch", material: "glossy" },
@@ -342,42 +195,32 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
       { fromIndex: 4, toIndex: 7, color: "#22D3EE" },
     ],
   },
-  // ── Engineering, Circuit & Motor Starter Sets ──────────────────────────────
   {
-    id: "chassis_half_adder",
-    label: "Logic Half-Adder",
-    category: "chassis",
+    id: "chassis_patrol_arena",
+    label: "Patrol Arena",
+    category: "kit",
+    placement: "parts",
     parts: [
-      // 0-1: Two clickable input switches (A and B)
-      { offset: [-4, 1, -2], color: "#06B6D4", kind: "switch", material: "glossy", label: "SW_A" },
-      { offset: [-4, 1, 2], color: "#06B6D4", kind: "switch", material: "glossy", label: "SW_B" },
-      // 2-3: XOR gate (SUM) and AND gate (CARRY)
-      { offset: [0, 1, -2], color: "#6366F1", kind: "xor_gate", material: "glossy", label: "U_XOR" },
-      { offset: [0, 1, 2], color: "#3B82F6", kind: "and_gate", material: "glossy", label: "U_AND" },
-      // 4-5: Output Signal Lamps (SUM and CARRY)
-      { offset: [4, 1, -2], color: "#FACC15", kind: "lamp", material: "emissive", label: "LED_SUM" },
-      { offset: [4, 1, 2], color: "#22D3EE", kind: "lamp", material: "emissive", label: "LED_CARRY" },
-      // 6: NOT gate + zero-indicator lamp (lights when CARRY is LOW)
-      { offset: [2, 1, 4], color: "#F59E0B", kind: "not_gate", material: "glossy", label: "U_NOT" },
-      { offset: [4, 1, 4], color: "#F43F5E", kind: "lamp", material: "emissive", label: "LED_IDLE" },
-      // 8: PCB green breadboard baseplate
-      { offset: [0, 0, 1], color: "#15803D", kind: "plate", scale: [10, 1, 8], material: "matte" },
-    ],
-    wires: [
-      { fromIndex: 0, toIndex: 2, fromPort: "out", toPort: "in_a", kind: "signal", label: "A", color: "#06B6D4" },
-      { fromIndex: 0, toIndex: 3, fromPort: "out", toPort: "in_a", kind: "signal", label: "A", color: "#06B6D4" },
-      { fromIndex: 1, toIndex: 2, fromPort: "out", toPort: "in_b", kind: "signal", label: "B", color: "#38BDF8" },
-      { fromIndex: 1, toIndex: 3, fromPort: "out", toPort: "in_b", kind: "signal", label: "B", color: "#38BDF8" },
-      { fromIndex: 2, toIndex: 4, fromPort: "out", toPort: "in", kind: "signal", label: "SUM", color: "#FACC15" },
-      { fromIndex: 3, toIndex: 5, fromPort: "out", toPort: "in", kind: "signal", label: "CARRY", color: "#22D3EE" },
-      { fromIndex: 3, toIndex: 6, fromPort: "out", toPort: "in", kind: "signal", color: "#F59E0B" },
-      { fromIndex: 6, toIndex: 7, fromPort: "out", toPort: "in", kind: "signal", color: "#F43F5E" },
+      // Corner defense bumpers
+      { offset: [-4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [4, 0, -4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [-4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      { offset: [4, 0, 4], color: "#F43F5E", kind: "bumper", material: "emissive" },
+      // Center guard turret
+      { offset: [0, 0, 0], color: "#38BDF8", kind: "turret", material: "metallic" },
+      // Autonomous patrolling bots
+      { offset: [-2, 0, -2], color: "#F97316", kind: "patrol_bot", material: "glossy" },
+      { offset: [2, 0, 2], color: "#22C55E", kind: "patrol_bot", material: "glossy" },
+      { offset: [-2, 0, 2], color: "#A855F7", kind: "patrol_bot", material: "glossy" },
+      // Loose physics balls to knock around
+      { offset: [2, 1, -2], color: "#FACC15", kind: "sphere", material: "glossy" },
     ],
   },
   {
     id: "chassis_motor_spinner",
     label: "Motor Carousel",
-    category: "chassis",
+    category: "kit",
+    placement: "parts",
     parts: [
       // 0: Master power switch
       { offset: [-5, 0, 3], color: "#06B6D4", kind: "switch", material: "glossy", label: "PWR_SW" },
@@ -414,69 +257,35 @@ export const BUILTIN_STAMPS: readonly StampDefinition[] = [
     ],
   },
   {
-    id: "chassis_piston_relay",
-    label: "Piston Relay",
-    category: "chassis",
+    id: "chassis_half_adder",
+    label: "Logic Half-Adder",
+    category: "kit",
+    placement: "parts",
     parts: [
-      // 0: Clock generator
-      { offset: [-5, 0, 2], color: "#8B5CF6", kind: "clock", material: "glossy", label: "CLK", props: { frequency: 0.85 } },
-      // 1: First reciprocating piston (pushes marbles forward + up)
-      { offset: [-2, 0, 0], color: "#F97316", kind: "piston", material: "metallic", label: "P1", props: { pushForce: 11, pushDir: [0.55, 0.85, 0] } },
-      // 2: Delay stage 1
-      { offset: [-1, 0, 2], color: "#14B8A6", kind: "delay", material: "glossy", label: "D1", props: { delaySec: 0.45 } },
-      // 3: Second reciprocating piston
-      { offset: [1, 0, 0], color: "#F97316", kind: "piston", material: "metallic", label: "P2", props: { pushForce: 12, pushDir: [0.55, 0.85, 0] } },
-      // 4: Delay stage 2
-      { offset: [2, 0, 2], color: "#14B8A6", kind: "delay", material: "glossy", label: "D2", props: { delaySec: 0.45 } },
-      // 5: End-of-line Launcher & Signal Lamp
-      { offset: [4, 0, 0], color: "#EF4444", kind: "launcher", material: "metallic", label: "LAUNCH" },
-      { offset: [4, 2, -2], color: "#FACC15", kind: "lamp", material: "emissive", label: "BEACON" },
-      // 7-8: Side guard rails keeping marbles inside the relay lane
-      { offset: [1, 0, -1], color: "#CBD5E1", kind: "cube", scale: [8, 1, 1], material: "metallic", props: { staticBody: true } },
-      { offset: [1, 0, 1], color: "#CBD5E1", kind: "cube", scale: [8, 1, 1], material: "metallic", props: { staticBody: true } },
-      // 9-10: Poised physics marbles
-      { offset: [-2, 1.5, 0], color: "#EC4899", kind: "sphere", material: "glossy" },
-      { offset: [1, 1.5, 0], color: "#22C55E", kind: "sphere", material: "glossy" },
+      // 0-1: Two clickable input switches (A and B)
+      { offset: [-4, 1, -2], color: "#06B6D4", kind: "switch", material: "glossy", label: "SW_A" },
+      { offset: [-4, 1, 2], color: "#06B6D4", kind: "switch", material: "glossy", label: "SW_B" },
+      // 2-3: XOR gate (SUM) and AND gate (CARRY)
+      { offset: [0, 1, -2], color: "#6366F1", kind: "xor_gate", material: "glossy", label: "U_XOR" },
+      { offset: [0, 1, 2], color: "#3B82F6", kind: "and_gate", material: "glossy", label: "U_AND" },
+      // 4-5: Output Signal Lamps (SUM and CARRY)
+      { offset: [4, 1, -2], color: "#FACC15", kind: "lamp", material: "emissive", label: "LED_SUM" },
+      { offset: [4, 1, 2], color: "#22D3EE", kind: "lamp", material: "emissive", label: "LED_CARRY" },
+      // 6: NOT gate + zero-indicator lamp (lights when CARRY is LOW)
+      { offset: [2, 1, 4], color: "#F59E0B", kind: "not_gate", material: "glossy", label: "U_NOT" },
+      { offset: [4, 1, 4], color: "#F43F5E", kind: "lamp", material: "emissive", label: "LED_IDLE" },
+      // 8: PCB green breadboard baseplate
+      { offset: [0, 0, 1], color: "#15803D", kind: "plate", scale: [10, 1, 8], material: "matte" },
     ],
     wires: [
-      { fromIndex: 0, toIndex: 1, fromPort: "out", toPort: "in", kind: "signal", color: "#8B5CF6" },
-      { fromIndex: 0, toIndex: 2, fromPort: "out", toPort: "in", kind: "signal", color: "#14B8A6" },
-      { fromIndex: 2, toIndex: 3, fromPort: "out", toPort: "in", kind: "signal", color: "#F97316" },
-      { fromIndex: 2, toIndex: 4, fromPort: "out", toPort: "in", kind: "signal", color: "#14B8A6" },
-      { fromIndex: 4, toIndex: 5, fromPort: "out", toPort: "in", kind: "power", color: "#EF4444" },
-      { fromIndex: 4, toIndex: 6, fromPort: "out", toPort: "in", kind: "signal", color: "#FACC15" },
-    ],
-  },
-  {
-    id: "chassis_brick_racer",
-    label: "Studded Brick Racer",
-    category: "chassis",
-    parts: [
-      // 0-3: Ring wheels (flush against the 6x1x2 brick chassis sides at z = ±1.5)
-      { offset: [-2, 0, -1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
-      { offset: [2, 0, -1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
-      { offset: [-2, 0, 1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
-      { offset: [2, 0, 1.5], color: "#1E293B", kind: "ring", rotation: [1, 0, 0], material: "matte" },
-      // 4: Main studded 6x2 brick chassis
-      { offset: [0, 0, 0], color: "#EF4444", kind: "cube", scale: [6, 1, 2], material: "glossy", studs: true },
-      // 5: Smooth racing stripe plate on hood
-      { offset: [2, 1, 0], color: "#F8FAFC", kind: "plate", scale: [2, 1, 1], material: "glossy" },
-      // 6: Front aerodynamic slope (flush at x = +3.5)
-      { offset: [3.5, 0, 0], color: "#EF4444", kind: "wedge", rotation: [0, 0, 0], scale: [1, 1, 2], material: "glossy" },
-      // 7: Rear inverted diffuser (flipped wedge flush at x = -3.5)
-      { offset: [-3.5, 0, 0], color: "#1E293B", kind: "wedge", rotation: [0, 0, 2], scale: [1, 1, 2], material: "metallic" },
-      // 8: Glass cockpit canopy
-      { offset: [0, 1, 0], color: "#38BDF8", kind: "dome", scale: [2, 1, 2], material: "glass" },
-      // 9: Rollbar arch
-      { offset: [-1.5, 1, 0], color: "#CBD5E1", kind: "arch", scale: [1, 1, 2], material: "metallic" },
-      // 10: Exhaust cone
-      { offset: [-3.5, 1, 0], color: "#F59E0B", kind: "cone", rotation: [0, 0, 1], material: "metallic" },
-      // 11-12: Dynamic Boost Switch -> Forward-pushing Rear Thruster!
-      { offset: [0, 2, 0], color: "#06B6D4", kind: "switch", material: "glossy", label: "BOOST_SW", props: { staticBody: false } },
-      { offset: [-2.5, 1, 0], color: "#EF4444", kind: "thruster", material: "metallic", label: "BOOSTER", props: { thrustForce: 600, thrustDir: [1, 0.04, 0] } },
-    ],
-    wires: [
-      { fromIndex: 11, toIndex: 12, fromPort: "out", toPort: "in", kind: "power", label: "IGNITION", color: "#EF4444" },
+      { fromIndex: 0, toIndex: 2, fromPort: "out", toPort: "in_a", kind: "signal", label: "A", color: "#06B6D4" },
+      { fromIndex: 0, toIndex: 3, fromPort: "out", toPort: "in_a", kind: "signal", label: "A", color: "#06B6D4" },
+      { fromIndex: 1, toIndex: 2, fromPort: "out", toPort: "in_b", kind: "signal", label: "B", color: "#38BDF8" },
+      { fromIndex: 1, toIndex: 3, fromPort: "out", toPort: "in_b", kind: "signal", label: "B", color: "#38BDF8" },
+      { fromIndex: 2, toIndex: 4, fromPort: "out", toPort: "in", kind: "signal", label: "SUM", color: "#FACC15" },
+      { fromIndex: 3, toIndex: 5, fromPort: "out", toPort: "in", kind: "signal", label: "CARRY", color: "#22D3EE" },
+      { fromIndex: 3, toIndex: 6, fromPort: "out", toPort: "in", kind: "signal", color: "#F59E0B" },
+      { fromIndex: 6, toIndex: 7, fromPort: "out", toPort: "in", kind: "signal", color: "#F43F5E" },
     ],
   },
 ];
@@ -541,9 +350,104 @@ export const rotateStampParts = (
           : undefined;
     return {
       ...part,
-      offset: [x, y, z],
+      offset: [x === 0 ? 0 : x, y === 0 ? 0 : y, z === 0 ? 0 : z],
       rotation: nextRotation,
       ...(nextScale ? { scale: nextScale } : {}),
     };
   });
+};
+
+export interface BuildAssemblyFromStampOptions {
+  id: string;
+  origin: [number, number, number];
+  color: string;
+  material?: MaterialId;
+  layer: string;
+  rotationY?: number;
+}
+
+export interface BuiltAssemblyWire {
+  fromPartId: string;
+  toPartId: string;
+  fromPort?: string;
+  toPort?: string;
+  kind?: StampWireSpec["kind"];
+  label?: string;
+  color?: string;
+}
+
+/**
+ * Converts a StampDefinition into a single composable Assembly object and mapped wires.
+ */
+export const buildAssemblyFromStamp = (
+  stamp: StampDefinition,
+  options: BuildAssemblyFromStampOptions
+): { assembly: Assembly; wires: BuiltAssemblyWire[] } => {
+  const rotated = rotateStampParts(stamp.parts, options.rotationY ?? 0);
+  const parts: Record<string, Part> = {};
+
+  rotated.forEach((part, idx) => {
+    const partId = `${options.id}_p${idx}`;
+    const normalizedRot = normalizeRotation(part.rotation) ?? [
+      ...DEFAULT_ROTATION,
+    ];
+    const isUnit =
+      !part.scale ||
+      (part.scale[0] === 1 && part.scale[1] === 1 && part.scale[2] === 1);
+
+    parts[partId] = {
+      position: [part.offset[0], part.offset[1], part.offset[2]],
+      color: part.useActiveColor ? options.color : part.color ?? options.color,
+      layer: options.layer,
+      kind: part.kind ?? DEFAULT_PART_KIND,
+      material: part.material ?? options.material ?? DEFAULT_MATERIAL_ID,
+      rotation: normalizedRot,
+      ...(!isUnit && part.scale
+        ? { scale: [part.scale[0], part.scale[1], part.scale[2]] }
+        : {}),
+      ...(part.label ? { label: part.label } : {}),
+      ...(part.studs ? { studs: true } : {}),
+      ...(part.props && Object.keys(part.props).length > 0
+        ? { props: { ...part.props } }
+        : {}),
+    };
+  });
+
+  const wires: BuiltAssemblyWire[] = [];
+  if (stamp.wires && stamp.wires.length > 0) {
+    for (const w of stamp.wires) {
+      if (
+        w.fromIndex < 0 ||
+        w.fromIndex >= rotated.length ||
+        w.toIndex < 0 ||
+        w.toIndex >= rotated.length ||
+        w.fromIndex === w.toIndex
+      ) {
+        continue;
+      }
+      wires.push({
+        fromPartId: `${options.id}_p${w.fromIndex}`,
+        toPartId: `${options.id}_p${w.toIndex}`,
+        ...(w.fromPort ? { fromPort: w.fromPort } : {}),
+        ...(w.toPort ? { toPort: w.toPort } : {}),
+        ...(w.kind ? { kind: w.kind } : {}),
+        ...(w.label ? { label: w.label } : {}),
+        ...(w.color ? { color: w.color } : {}),
+      });
+    }
+  }
+
+  const assembly: Assembly = {
+    id: options.id,
+    name: stamp.label,
+    parts,
+    transform: {
+      position: [options.origin[0], options.origin[1], options.origin[2]],
+      quaternion: [0, 0, 0, 1],
+      scale: 1,
+    },
+    physicsMode: stamp.physicsMode ?? "static",
+  };
+
+  return { assembly, wires };
 };

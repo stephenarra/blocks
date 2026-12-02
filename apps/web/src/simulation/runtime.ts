@@ -7,6 +7,7 @@ import {
   getVisibleParts,
   resolveActiveBehaviors,
   sampleEnvironmentFieldAt,
+  type Assembly,
   type BehaviorInstance,
   type EnvironmentField,
   type PhysicsMode,
@@ -234,7 +235,18 @@ export const createSimulationRuntime = async (
   const toggledParts = new Set<string>();
   let wires = Object.values(sceneState.wires ?? {});
   let liveSpawnSeq = 0;
+  const ephemeralLiveBodyIds = new Set<string>();
   const looseParts = new Map<string, Part>();
+  const assemblySignatures = new Map<
+    string,
+    {
+      physicsMode: PhysicsMode;
+      position: Position;
+      quaternion: Quaternion;
+      scale: number;
+      partsKey: string;
+    }
+  >();
   let bodiesVersion = 1;
 
   const spawnLiveBody = (
@@ -244,6 +256,7 @@ export const createSimulationRuntime = async (
   ) => {
     liveSpawnSeq += 1;
     const id = `live_${kind}_${liveSpawnSeq}`;
+    ephemeralLiveBodyIds.add(id);
     const part: SimulatedPart = {
       id: `${id}_part`,
       position: [...position],
@@ -508,7 +521,13 @@ export const createSimulationRuntime = async (
   }
 
   // 2. Spawn explicit Assemblies with their configured physicsMode and transforms
-  for (const assembly of Object.values(sceneState.assemblies)) {
+  const getAssemblyPartsKey = (assembly: Assembly): string =>
+    JSON.stringify({
+      parts: assembly.parts,
+      behaviors: assembly.behaviors ?? null,
+    });
+
+  const spawnAssemblyBody = (assembly: Assembly) => {
     const parts: SimulatedPart[] = Object.entries(assembly.parts).map(
       ([partId, part]) => ({
         ...part,
@@ -516,6 +535,7 @@ export const createSimulationRuntime = async (
         localPosition: [part.position[0], part.position[1], part.position[2]],
       })
     );
+    if (parts.length === 0) return;
     spawnBody(
       assembly.id,
       assembly.name,
@@ -526,6 +546,32 @@ export const createSimulationRuntime = async (
       parts,
       assembly.behaviors
     );
+    assemblySignatures.set(assembly.id, {
+      physicsMode: assembly.physicsMode,
+      position: [...assembly.transform.position],
+      quaternion: [...assembly.transform.quaternion],
+      scale: assembly.transform.scale,
+      partsKey: getAssemblyPartsKey(assembly),
+    });
+  };
+
+  const removeAssemblyBody = (assemblyId: string) => {
+    const entry = entries.get(assemblyId);
+    if (entry) {
+      world.removeRigidBody(entry.rigidBody);
+      for (const part of entry.body.parts) {
+        partToBodyId.delete(part.id);
+        emittedSignals.delete(part.id);
+        incomingSignals.delete(part.id);
+        toggledParts.delete(part.id);
+      }
+      entries.delete(assemblyId);
+    }
+    assemblySignatures.delete(assemblyId);
+  };
+
+  for (const assembly of Object.values(sceneState.assemblies)) {
+    spawnAssemblyBody(assembly);
   }
 
   const removeLoosePart = (id: string): boolean => {
@@ -850,7 +896,13 @@ export const createSimulationRuntime = async (
 
       // 2. Remove deleted blueprint parts from the live world
       for (const [partId, bodyId] of Array.from(partToBodyId.entries())) {
-        if (bodyId.startsWith("live_") || looseParts.has(bodyId)) continue;
+        if (
+          ephemeralLiveBodyIds.has(bodyId) ||
+          looseParts.has(bodyId) ||
+          assemblySignatures.has(bodyId)
+        ) {
+          continue;
+        }
         if (nextById.has(partId)) continue;
 
         partToBodyId.delete(partId);
@@ -888,26 +940,12 @@ export const createSimulationRuntime = async (
         }
       }
 
-      // 3. Hot-inject newly added parts & update visual/static edits on existing parts
+      // 3. Collect newly added grid parts & update visual/static edits on existing parts
+      const addedParts: Array<Part & { id: string }> = [];
       for (const part of nextVisible) {
         const existingBodyId = partToBodyId.get(part.id);
         if (!existingBodyId) {
-          const isStatic = isPartStatic(part);
-          const newBodyId = `bp_${part.id}`;
-          const simPart: SimulatedPart = {
-            ...part,
-            localPosition: [0, 0, 0],
-          };
-          spawnBody(
-            newBodyId,
-            newBodyId,
-            isStatic ? "static" : "dynamic",
-            [part.position[0], part.position[1], part.position[2]],
-            [0, 0, 0, 1],
-            1,
-            [simPart]
-          );
-          mutated = true;
+          addedParts.push(part);
           continue;
         }
 
@@ -1005,6 +1043,63 @@ export const createSimulationRuntime = async (
             part.position[1],
             part.position[2],
           ];
+          mutated = true;
+        }
+      }
+
+      if (addedParts.length > 0) {
+        const addedGroups = partitionConnectedComponents(addedParts);
+        for (const group of addedGroups) {
+          liveSpawnSeq += 1;
+          const newBodyId = `live_grp_${liveSpawnSeq}`;
+          const isStaticGroup = group.parts.some((p) => isPartStatic(p));
+          spawnBody(
+            newBodyId,
+            newBodyId,
+            isStaticGroup ? "static" : "dynamic",
+            group.centroid,
+            [0, 0, 0, 1],
+            1,
+            group.parts
+          );
+          mutated = true;
+        }
+      }
+
+      // 4. Sync Assemblies (spawn new, remove deleted, rebuild modified)
+      for (const assemblyId of Array.from(assemblySignatures.keys())) {
+        if (!nextState.assemblies[assemblyId]) {
+          removeAssemblyBody(assemblyId);
+          mutated = true;
+        }
+      }
+
+      for (const assembly of Object.values(nextState.assemblies)) {
+        const prevSig = assemblySignatures.get(assembly.id);
+        if (!prevSig) {
+          if (Object.keys(assembly.parts).length > 0) {
+            spawnAssemblyBody(assembly);
+            mutated = true;
+          }
+          continue;
+        }
+        const nextPartsKey = getAssemblyPartsKey(assembly);
+        const transformChanged =
+          prevSig.position[0] !== assembly.transform.position[0] ||
+          prevSig.position[1] !== assembly.transform.position[1] ||
+          prevSig.position[2] !== assembly.transform.position[2] ||
+          prevSig.quaternion[0] !== assembly.transform.quaternion[0] ||
+          prevSig.quaternion[1] !== assembly.transform.quaternion[1] ||
+          prevSig.quaternion[2] !== assembly.transform.quaternion[2] ||
+          prevSig.quaternion[3] !== assembly.transform.quaternion[3] ||
+          prevSig.scale !== assembly.transform.scale;
+        if (
+          prevSig.physicsMode !== assembly.physicsMode ||
+          prevSig.partsKey !== nextPartsKey ||
+          transformChanged
+        ) {
+          removeAssemblyBody(assembly.id);
+          spawnAssemblyBody(assembly);
           mutated = true;
         }
       }

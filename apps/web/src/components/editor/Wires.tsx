@@ -169,19 +169,40 @@ interface WiresProps {
  * Renders glowing 3D curved signal wires between connected parts in both Edit and Play modes.
  */
 export default function Wires({ activeSignals, activeWires }: WiresProps) {
-  const { parts, wires, layers } = useSharedState();
+  const { parts, assemblies, wires, layers } = useSharedState();
   const { mode, wireSourcePartId, hoverCubePosition, playMode } =
     useLocalState();
   const { removeWire } = useActions();
 
+  const resolveScenePart = (id: string) => {
+    const direct = parts[id];
+    if (direct) return direct;
+    for (const assembly of Object.values(assemblies)) {
+      const asmPart = assembly.parts[id];
+      if (asmPart) {
+        return {
+          ...asmPart,
+          position: [
+            asmPart.position[0] + assembly.transform.position[0],
+            asmPart.position[1] + assembly.transform.position[1],
+            asmPart.position[2] + assembly.transform.position[2],
+          ] as const,
+        };
+      }
+    }
+    return undefined;
+  };
+
   const wireList = Object.values(wires ?? {});
-  const sourcePart = wireSourcePartId ? parts[wireSourcePartId] : undefined;
+  const sourcePart = wireSourcePartId
+    ? resolveScenePart(wireSourcePartId)
+    : undefined;
 
   return (
     <group name="signal_wires">
       {wireList.map((wire) => {
-        const fromPart = parts[wire.fromPartId];
-        const toPart = parts[wire.toPartId];
+        const fromPart = resolveScenePart(wire.fromPartId);
+        const toPart = resolveScenePart(wire.toPartId);
         if (!fromPart || !toPart) return null;
         if (
           !layers[fromPart.layer]?.visible ||

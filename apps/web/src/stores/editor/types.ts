@@ -55,6 +55,7 @@ export interface LocalState {
   position: Position | null;
   activeLayer: string;
   selected: string[];
+  selectedAssemblyId: string | null;
   mode: ToolMode;
   uiMode: EditorUiMode;
   executionMode: ExecutionMode;
@@ -99,6 +100,7 @@ export const DEFAULT_LOCAL_STATE: LocalState = {
   position: null,
   activeLayer: DEFAULT_LAYER_ID,
   selected: [],
+  selectedAssemblyId: null,
   mode: DRAW_MODE,
   uiMode: "studio",
   executionMode: "edit",

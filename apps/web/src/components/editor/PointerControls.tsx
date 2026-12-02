@@ -115,6 +115,17 @@ const getDominantDirection = (
   return [0, 0, tempNormal.z >= 0 ? 1 : -1];
 };
 
+const findAssemblyId = (object: THREE.Object3D | null): string | undefined => {
+  let cur: THREE.Object3D | null = object;
+  while (cur) {
+    if (cur.name.startsWith("assembly:")) {
+      return cur.name.slice("assembly:".length);
+    }
+    cur = cur.parent;
+  }
+  return undefined;
+};
+
 const resolveHit = (
   evt: R3FEvent,
   hoverOut: boolean,
@@ -228,15 +239,32 @@ const resolveHit = (
 
     if (!targetPos) return null;
 
+    const assemblyId = findAssemblyId(evt.object.parent);
+
     return {
       position: targetPos,
       cubeId,
+      ...(assemblyId ? { assemblyId } : {}),
       cubePosition,
       faceDirection,
       autoRotation:
         autoOrient && faceDirection
           ? getAutoRotationForNormal(partKind, faceDirection)
           : undefined,
+      shiftKey: evt.shiftKey,
+    };
+  }
+
+  const assemblyId = findAssemblyId(evt.object.parent);
+  if (assemblyId) {
+    const snapped = snapPosition(
+      [evt.point.x, evt.point.y, evt.point.z],
+      bounds,
+      detailScale
+    );
+    return {
+      position: snapped,
+      assemblyId,
       shiftKey: evt.shiftKey,
     };
   }
@@ -948,7 +976,10 @@ export default function PointerControls({
           if (isMultiTouchActive() || evt.delta > 8) return;
           if (mode !== DRAW_MODE) return;
           const hit = getHit(evt);
-          if (hit?.cubeId) {
+          if (hit?.assemblyId) {
+            evt.stopPropagation();
+            actions.removeAssembly(hit.assemblyId);
+          } else if (hit?.cubeId) {
             evt.stopPropagation();
             actions.removeCubes([hit.cubeId]);
           }

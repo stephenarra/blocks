@@ -191,10 +191,10 @@ describe("Parts & Assemblies", () => {
     const { store } = renderWithProviders(<Scene />);
     store.actions.setStampId("tree");
     store.actions.placeStamp([5, 0, 5]);
-    expect(Object.keys(store.sharedState.parts).length).toBeGreaterThan(5);
+    expect(Object.keys(store.sharedState.assemblies).length).toBe(1);
 
     store.actions.undo();
-    expect(Object.keys(store.sharedState.parts).length).toBe(0);
+    expect(Object.keys(store.sharedState.assemblies).length).toBe(0);
 
     expect(store.localState.soundEnabled).toBe(true);
     store.actions.toggleSound();
@@ -418,24 +418,72 @@ describe("3D Brush Strokes, Workplane & Tool Tiers", () => {
     expect(store.localState.mode).toBe(DRAW_MODE);
   });
 
-  it("supports Starter Chassis, Stretch X/Y/Z, Duplicate, and Eyedropper on selected parts", () => {
+  it("supports Curated Stamps/Assemblies, Assembly editing, Stretch X/Y/Z, Duplicate, and Eyedropper", () => {
     const { store } = renderWithProviders(<Scene />);
 
-    // 4 Starter Chassis templates available
-    const chassis = listStampDefinitions("chassis");
-    expect(chassis.map((c) => c.id)).toEqual(
-      expect.arrayContaining([
-        "chassis_car",
-        "chassis_rocket",
-        "chassis_mech",
-        "chassis_house",
-      ])
-    );
+    // 8 curated stamps split across props/vehicles (assemblies) and playable kits (parts)
+    const allStamps = listStampDefinitions();
+    expect(allStamps.map((s) => s.id)).toEqual([
+      "tree",
+      "rocket",
+      "chassis_brick_racer",
+      "chassis_marble_maze",
+      "chassis_chain_reaction",
+      "chassis_patrol_arena",
+      "chassis_motor_spinner",
+      "chassis_half_adder",
+    ]);
+    expect(listStampDefinitions("kit")).toHaveLength(5);
 
-    // Spawn Car Chassis at origin atomically
-    store.actions.placeStamp([0, 0, 0], "chassis_car");
-    const countAfterChassis = Object.keys(store.sharedState.parts).length;
-    expect(countAfterChassis).toBeGreaterThan(15);
+    // Stamping Tree creates 1 static Assembly (0 loose grid parts)
+    store.actions.placeStamp([2, 0, 3], "tree");
+    const assemblyIds = Object.keys(store.sharedState.assemblies);
+    expect(assemblyIds).toHaveLength(1);
+    expect(Object.keys(store.sharedState.parts)).toHaveLength(0);
+    const treeAsm = store.sharedState.assemblies[assemblyIds[0]!]!;
+    expect(treeAsm.name).toBe("Tree");
+    expect(treeAsm.physicsMode).toBe("static");
+    expect(Object.keys(treeAsm.parts)).toHaveLength(8);
+
+    // Select, nudge, rotate, toggle physicsMode, and ungroup the Assembly
+    store.actions.selectAssembly(treeAsm.id);
+    expect(store.localState.selectedAssemblyId).toBe(treeAsm.id);
+
+    store.actions.nudgeSelectedAssembly([1, 0, -1]);
+    expect(store.sharedState.assemblies[treeAsm.id]?.transform.position).toEqual([3, 0, 2]);
+
+    store.actions.setSelectedAssemblyPhysicsMode("dynamic");
+    expect(store.sharedState.assemblies[treeAsm.id]?.physicsMode).toBe("dynamic");
+
+    store.actions.rotateSelectedAssembly("y", 1);
+    store.actions.ungroupSelectedAssembly();
+    expect(Object.keys(store.sharedState.assemblies)).toHaveLength(0);
+    expect(Object.keys(store.sharedState.parts)).toHaveLength(8);
+    expect(store.localState.selected).toHaveLength(8);
+    expect(store.localState.selectedAssemblyId).toBeNull();
+
+    // Stamping Marble Run creates loose parts in sharedState.parts
+    store.actions.reset();
+    store.actions.placeStamp([0, 0, 0], "chassis_marble_maze");
+    expect(Object.keys(store.sharedState.assemblies)).toHaveLength(0);
+    expect(Object.keys(store.sharedState.parts).length).toBeGreaterThan(8);
+
+    // Stamping Brick Racer creates 1 dynamic Assembly + preserved ignition wire
+    store.actions.reset();
+    store.actions.placeStamp([0, 0, 0], "chassis_brick_racer");
+    const [racerId] = Object.keys(store.sharedState.assemblies);
+    expect(racerId).toBeDefined();
+    expect(store.sharedState.assemblies[racerId!]?.physicsMode).toBe("dynamic");
+    expect(Object.keys(store.sharedState.wires ?? {})).toHaveLength(1);
+
+    // Ungrouping Brick Racer preserves and remaps its ignition wire
+    store.actions.selectAssembly(racerId!);
+    store.actions.ungroupSelectedAssembly();
+    expect(Object.keys(store.sharedState.assemblies)).toHaveLength(0);
+    const remappedWires = Object.values(store.sharedState.wires ?? {});
+    expect(remappedWires).toHaveLength(1);
+    expect(store.sharedState.parts[remappedWires[0]!.fromPartId]).toBeDefined();
+    expect(store.sharedState.parts[remappedWires[0]!.toPartId]).toBeDefined();
 
     // Reset & test Stretch + Duplicate + Eyedropper on a single part
     store.actions.reset();

@@ -39,9 +39,9 @@ import { useActions, useLocalState } from "@/stores/editor/useStore";
 
 const SHAPE_PARTS = listPartDefinitions("shape");
 const KITBASH_STAMPS = listStampDefinitions().filter(
-  (s) => s.category !== "chassis"
+  (s) => s.category !== "kit"
 );
-const STARTER_CHASSIS = listStampDefinitions("chassis");
+const STARTER_CHASSIS = listStampDefinitions("kit");
 
 interface CommandPaletteProps {
   open: boolean;

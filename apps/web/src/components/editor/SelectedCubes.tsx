@@ -5,6 +5,7 @@ import { type Position, type QuarterTurn, type Scale3 } from "@blocks/core";
 import {
   useActions,
   useLocalState,
+  useSelectedAssembly,
   useSelectedCubes,
 } from "@/stores/editor/useStore";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
@@ -91,9 +92,24 @@ const MoveHandle = ({
 };
 
 const SelectedCubes = () => {
-  const data = useSelectedCubes();
+  const partData = useSelectedCubes();
+  const selectedAssembly = useSelectedAssembly();
   const { detailScale } = useLocalState();
-  const { nudgeSelected } = useActions();
+  const { nudgeSelected, nudgeSelectedAssembly } = useActions();
+
+  const data = selectedAssembly
+    ? Object.entries(selectedAssembly.parts).map(([id, part]) => ({
+        id,
+        ...part,
+        position: [
+          part.position[0] + selectedAssembly.transform.position[0],
+          part.position[1] + selectedAssembly.transform.position[1],
+          part.position[2] + selectedAssembly.transform.position[2],
+        ] as Position,
+      }))
+    : partData;
+
+  const onNudge = selectedAssembly ? nudgeSelectedAssembly : nudgeSelected;
 
   if (data.length === 0) return null;
 
@@ -147,7 +163,7 @@ const SelectedCubes = () => {
           color="#ef4444"
           rotation={[0, 0, -Math.PI / 2]}
           step={detailScale}
-          onNudge={nudgeSelected}
+          onNudge={onNudge}
         />
         <MoveHandle
           center={center}
@@ -156,7 +172,7 @@ const SelectedCubes = () => {
           color="#ef4444"
           rotation={[0, 0, Math.PI / 2]}
           step={detailScale}
-          onNudge={nudgeSelected}
+          onNudge={onNudge}
         />
         <MoveHandle
           center={center}
@@ -165,7 +181,7 @@ const SelectedCubes = () => {
           color="#22c55e"
           rotation={[0, 0, 0]}
           step={detailScale}
-          onNudge={nudgeSelected}
+          onNudge={onNudge}
         />
         <MoveHandle
           center={center}
@@ -174,7 +190,7 @@ const SelectedCubes = () => {
           color="#22c55e"
           rotation={[Math.PI, 0, 0]}
           step={detailScale}
-          onNudge={nudgeSelected}
+          onNudge={onNudge}
         />
         <MoveHandle
           center={center}
@@ -183,7 +199,7 @@ const SelectedCubes = () => {
           color="#3b82f6"
           rotation={[Math.PI / 2, 0, 0]}
           step={detailScale}
-          onNudge={nudgeSelected}
+          onNudge={onNudge}
         />
         <MoveHandle
           center={center}
@@ -192,7 +208,7 @@ const SelectedCubes = () => {
           color="#3b82f6"
           rotation={[-Math.PI / 2, 0, 0]}
           step={detailScale}
-          onNudge={nudgeSelected}
+          onNudge={onNudge}
         />
       </group>
     </>

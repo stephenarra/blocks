@@ -8,6 +8,8 @@ export interface ToolHit {
   position: Position;
   /** Hit cube id if the raycast hit an existing cube */
   cubeId?: string;
+  /** Hit assembly id if the raycast hit an assembly group */
+  assemblyId?: string;
   /** Hit cube grid position if the raycast hit an existing cube */
   cubePosition?: Position;
   /** Outward face normal direction if the raycast hit a cube face */

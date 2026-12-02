@@ -33,6 +33,10 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     hoverOut: false,
     supportsDrag: true,
     onClick: (actions, hit) => {
+      if (hit.assemblyId) {
+        actions.selectAssembly(hit.assemblyId);
+        return;
+      }
       actions.selectCubes(hit.cubeId ? [hit.cubeId] : [], hit.shiftKey);
     },
     onDragEnd: (actions, drag) => {
@@ -65,6 +69,10 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     supportsDrag: true,
     supportsStroke: true,
     onClick: (actions, hit) => {
+      if (hit.assemblyId) {
+        actions.removeAssembly(hit.assemblyId);
+        return;
+      }
       if (hit.cubeId) {
         actions.removeCubes([hit.cubeId]);
       }
@@ -83,6 +91,10 @@ export const TOOLS: Record<ToolMode, ToolDefinition> = {
     supportsDrag: true,
     supportsStroke: true,
     onClick: (actions, hit) => {
+      if (hit.assemblyId) {
+        actions.paintAssembly(hit.assemblyId);
+        return;
+      }
       if (hit.cubeId) {
         actions.updateCubesColor([hit.cubeId]);
       }

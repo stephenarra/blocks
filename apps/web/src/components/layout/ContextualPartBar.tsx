@@ -1,6 +1,15 @@
 "use client";
 
-import { BookmarkPlus, Cable, Copy, Pipette, RotateCw, Trash2, X } from "lucide-react";
+import {
+  BookmarkPlus,
+  Cable,
+  Copy,
+  Pipette,
+  RotateCw,
+  Trash2,
+  Ungroup,
+  X,
+} from "lucide-react";
 import {
   getPartSensorConfig,
   isTriggerPartKind,
@@ -21,6 +30,7 @@ import { toast } from "@ui-sdk/react/toast";
 import {
   useActions,
   useLocalState,
+  useSelectedAssembly,
   useSharedState,
 } from "@/stores/editor/useStore";
 
@@ -43,6 +53,7 @@ const MODE_LABELS: Record<WireTriggerMode, string> = {
 export const ContextualPartBar = () => {
   const { selected } = useLocalState();
   const { parts, wires } = useSharedState();
+  const selectedAssembly = useSelectedAssembly();
   const {
     rotatePart,
     stretchSelected,
@@ -54,7 +65,112 @@ export const ContextualPartBar = () => {
     updateSelectedProps,
     updateWire,
     startWireFromSelected,
+    selectAssembly,
+    rotateSelectedAssembly,
+    setSelectedAssemblyPhysicsMode,
+    ungroupSelectedAssembly,
   } = useActions();
+
+  if (selected.length === 0 && selectedAssembly) {
+    const isDynamic = selectedAssembly.physicsMode === "dynamic";
+    return (
+      <Toolbar
+        data-testid="contextual-assembly-bar"
+        aria-label="Selected object actions"
+        className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-1 rounded-2xl border border-purple-200/90 bg-white/95 px-2 py-1 shadow-xl backdrop-blur-xl sm:rounded-full"
+      >
+        <span className="px-1.5 text-[11px] font-bold text-purple-700">
+          {selectedAssembly.name}
+        </span>
+
+        <ToolbarSeparator className="hidden h-4 w-px bg-slate-200 sm:block" />
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ToolbarButton
+                aria-label="Rotate object 90 degrees"
+                onClick={() => rotateSelectedAssembly("y", 1)}
+                className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-full border-none px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:h-8 sm:min-w-0"
+              />
+            }
+          >
+            <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Rotate</span>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={8}>
+            Rotate 90° (R)
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ToolbarButton
+                aria-label="Toggle object physics mode"
+                onClick={() =>
+                  setSelectedAssemblyPhysicsMode(isDynamic ? "static" : "dynamic")
+                }
+                className={
+                  isDynamic
+                    ? "flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full border-none bg-amber-50 px-2.5 text-xs font-bold text-amber-700 hover:bg-amber-100 sm:h-8 sm:min-w-0"
+                    : "flex h-11 min-w-11 shrink-0 items-center justify-center rounded-full border-none bg-slate-100 px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-200 sm:h-8 sm:min-w-0"
+                }
+              />
+            }
+          >
+            <span>{isDynamic ? "Dynamic" : "Static"}</span>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={8}>
+            Switch between Static and Dynamic physics
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ToolbarButton
+                aria-label="Ungroup object into blocks"
+                onClick={ungroupSelectedAssembly}
+                className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-full border-none px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 sm:h-8 sm:min-w-0"
+              />
+            }
+          >
+            <Ungroup className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Ungroup</span>
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={8}>
+            Break object into editable blocks
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ToolbarButton
+                aria-label="Delete selected object"
+                onClick={removeSelected}
+                className="flex size-11 shrink-0 items-center justify-center rounded-full border-none text-rose-600 hover:bg-rose-50 sm:size-8"
+              />
+            }
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="top" sideOffset={8}>
+            Delete (Backspace)
+          </TooltipContent>
+        </Tooltip>
+
+        <ToolbarButton
+          aria-label="Clear object selection"
+          onClick={() => selectAssembly(null)}
+          className="flex size-11 shrink-0 items-center justify-center rounded-full border-none text-slate-400 hover:bg-slate-100 hover:text-slate-700 sm:size-8"
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+        </ToolbarButton>
+      </Toolbar>
+    );
+  }
 
   if (selected.length === 0) return null;
 

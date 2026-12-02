@@ -4,6 +4,7 @@ import {
   applyCommand,
   applyCommandToYDoc,
   applyYjsEventsToSceneState,
+  buildAssemblyFromStamp,
   buildSpatialIndex,
   chunkCoordsForPosition,
   CommandSchema,
@@ -753,5 +754,89 @@ describe("@blocks/core Yjs codec", () => {
       position: [12, 9, -14],
       target: [0, 2, 0],
     });
+  });
+
+  it("curates BUILTIN_STAMPS, builds rotated Assemblies with wired parts, and cleans up assembly wires on removal", () => {
+    const stamps = listStampDefinitions();
+    expect(stamps.map((s) => s.id)).toEqual([
+      "tree",
+      "rocket",
+      "chassis_brick_racer",
+      "chassis_marble_maze",
+      "chassis_chain_reaction",
+      "chassis_patrol_arena",
+      "chassis_motor_spinner",
+      "chassis_half_adder",
+    ]);
+
+    const tree = getStampDefinition("tree");
+    expect(tree.placement).toBe("assembly");
+    expect(tree.physicsMode).toBe("static");
+
+    const rocket = getStampDefinition("rocket");
+    expect(rocket.placement).toBe("assembly");
+    expect(rocket.physicsMode).toBe("dynamic");
+    expect(rocket.parts[0]?.kind).toBe("thruster");
+    expect(rocket.parts[0]?.props).toEqual({
+      thrustForce: 420,
+      thrustDir: [0, 1, 0],
+    });
+
+    const racer = getStampDefinition("chassis_brick_racer");
+    expect(racer.placement).toBe("assembly");
+    expect(racer.physicsMode).toBe("dynamic");
+
+    const built = buildAssemblyFromStamp(racer, {
+      id: "asm_racer_1",
+      origin: [4, 0, -2],
+      color: "#EF4444",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+      rotationY: 1,
+    });
+
+    expect(built.assembly.id).toBe("asm_racer_1");
+    expect(built.assembly.name).toBe("Brick Racer");
+    expect(built.assembly.physicsMode).toBe("dynamic");
+    expect(built.assembly.transform.position).toEqual([4, 0, -2]);
+    expect(Object.keys(built.assembly.parts)).toHaveLength(racer.parts.length);
+    // Part 6 had offset [3.5, 0, 0]; rotated +90 deg around Y -> [0, 0, -3.5]
+    expect(built.assembly.parts["asm_racer_1_p6"]?.position).toEqual([0, 0, -3.5]);
+    expect(built.wires).toEqual([
+      {
+        fromPartId: "asm_racer_1_p11",
+        toPartId: "asm_racer_1_p12",
+        fromPort: "out",
+        toPort: "in",
+        kind: "power",
+        label: "IGNITION",
+        color: "#EF4444",
+      },
+    ]);
+
+    // Wiring parts inside an Assembly succeeds via Yjs and removing the Assembly cleans up its wires
+    const ydoc = createEmptyYDoc();
+    const addAsmRes = applyCommandToYDoc(ydoc, {
+      type: "add_assembly",
+      assembly: built.assembly,
+    });
+    expect(addAsmRes.changed).toBe(true);
+
+    const addWireRes = applyCommandToYDoc(ydoc, {
+      type: "add_wire",
+      ...built.wires[0]!,
+    });
+    expect(addWireRes.changed).toBe(true);
+    expect(Object.keys(readSceneStateFromYDoc(ydoc).wires ?? {})).toHaveLength(1);
+
+    const removeAsmRes = applyCommandToYDoc(ydoc, {
+      type: "remove_assembly",
+      id: "asm_racer_1",
+    });
+    expect(removeAsmRes.changed).toBe(true);
+    expect(removeAsmRes.removedWireIds).toEqual(addWireRes.createdWireIds);
+    expect(readSceneStateFromYDoc(ydoc).assemblies["asm_racer_1"]).toBeUndefined();
+    expect(Object.keys(readSceneStateFromYDoc(ydoc).wires ?? {})).toHaveLength(0);
+    ydoc.destroy();
   });
 });

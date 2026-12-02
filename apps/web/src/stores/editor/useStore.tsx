@@ -173,6 +173,15 @@ export const useAssemblies = () => {
   return useMemo(() => Object.values(assemblies), [assemblies]);
 };
 
+export const useSelectedAssembly = () => {
+  const { assemblies } = useSharedState();
+  const { selectedAssemblyId } = useLocalState();
+  return useMemo(
+    () => (selectedAssemblyId ? assemblies[selectedAssemblyId] ?? null : null),
+    [assemblies, selectedAssemblyId]
+  );
+};
+
 export const useSelectedCubes = () => {
   const { parts } = useSharedState();
   const { selected } = useLocalState();
