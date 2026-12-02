@@ -549,6 +549,14 @@ export default function PlayablePostcard({
                 <span>Play Physics</span>
               </button>
 
+              <Link
+                href={`/m/${encodeURIComponent(model.id)}/vs/preset-wedge-rammer`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 px-4 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/30 active:scale-95"
+              >
+                <Swords className="h-3.5 w-3.5" />
+                <span>Duel in Gauntlet</span>
+              </Link>
+
               {isShip && (
                 <>
                   <button

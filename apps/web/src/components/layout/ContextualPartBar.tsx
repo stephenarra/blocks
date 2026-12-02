@@ -1,6 +1,16 @@
 "use client";
 
-import { BookmarkPlus, Copy, Pipette, RotateCw, Trash2, X } from "lucide-react";
+import { BookmarkPlus, Cable, Copy, Pipette, RotateCw, Trash2, X } from "lucide-react";
+import {
+  getPartSensorConfig,
+  isTriggerPartKind,
+  isVisualSensorPartKind,
+  SENSOR_TARGET_MODES,
+  WIRE_MODE_COLORS,
+  WIRE_TRIGGER_MODES,
+  type SensorTargetMode,
+  type WireTriggerMode,
+} from "@blocks/core";
 import {
   Toolbar,
   ToolbarButton,
@@ -16,9 +26,23 @@ import {
 
 const formatFactor = (n: number) => (n === 0.5 ? "½" : String(n));
 
+const TARGET_LABELS: Record<SensorTargetMode, string> = {
+  rival: "Rival",
+  ground: "Ground",
+  wall: "Wall",
+  any: "Any",
+};
+
+const MODE_LABELS: Record<WireTriggerMode, string> = {
+  while_active: "While Active",
+  pulse: "Pulse 1s",
+  toggle: "Toggle",
+  invert: "Invert",
+};
+
 export const ContextualPartBar = () => {
   const { selected } = useLocalState();
-  const { parts } = useSharedState();
+  const { parts, wires } = useSharedState();
   const {
     rotatePart,
     stretchSelected,
@@ -27,12 +51,51 @@ export const ContextualPartBar = () => {
     pickFromSelected,
     removeSelected,
     selectCubes,
+    updateSelectedProps,
+    updateWire,
+    startWireFromSelected,
   } = useActions();
 
   if (selected.length === 0) return null;
 
-  const firstPart = selected[0] ? parts[selected[0]] : undefined;
+  const firstId = selected[0];
+  const firstPart = firstId ? parts[firstId] : undefined;
   const scale = firstPart?.scale ?? [1, 1, 1];
+  const isSensor = Boolean(firstPart && isVisualSensorPartKind(firstPart.kind));
+  const isTrigger = Boolean(firstPart && isTriggerPartKind(firstPart.kind));
+  const sensorCfg = firstPart && isSensor ? getPartSensorConfig(firstPart) : null;
+
+  const cycleTarget = () => {
+    if (!firstId || !sensorCfg) return;
+    const idx = SENSOR_TARGET_MODES.indexOf(sensorCfg.target);
+    const nextTarget =
+      SENSOR_TARGET_MODES[(idx + 1) % SENSOR_TARGET_MODES.length]!;
+    updateSelectedProps({ target: nextTarget });
+    for (const wire of Object.values(wires ?? {})) {
+      if (wire.fromPartId === firstId) {
+        updateWire(wire.id, { condition: { target: nextTarget } });
+      }
+    }
+  };
+
+  const cycleMode = () => {
+    if (!firstId || !sensorCfg) return;
+    const idx = WIRE_TRIGGER_MODES.indexOf(sensorCfg.mode);
+    const nextMode =
+      WIRE_TRIGGER_MODES[(idx + 1) % WIRE_TRIGGER_MODES.length]!;
+    updateSelectedProps({ mode: nextMode });
+    for (const wire of Object.values(wires ?? {})) {
+      if (wire.fromPartId === firstId) {
+        updateWire(wire.id, {
+          condition: {
+            mode: nextMode,
+            ...(nextMode === "pulse" ? { pulseDurationSec: 1.0 } : {}),
+          },
+          color: WIRE_MODE_COLORS[nextMode],
+        });
+      }
+    }
+  };
 
   return (
     <Toolbar
@@ -43,6 +106,39 @@ export const ContextualPartBar = () => {
       <span className="px-1.5 text-[11px] font-bold text-blue-600">
         {selected.length} {selected.length === 1 ? "part" : "parts"}
       </span>
+
+      {isTrigger && (
+        <>
+          <ToolbarSeparator className="hidden h-4 w-px bg-slate-200 sm:block" />
+          <ToolbarButton
+            aria-label="Wire trigger to action"
+            onClick={startWireFromSelected}
+            className="flex h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-full border-none bg-cyan-50 px-2.5 text-xs font-bold text-cyan-700 hover:bg-cyan-100 sm:h-8 sm:min-w-0"
+          >
+            <Cable className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Wire →</span>
+          </ToolbarButton>
+        </>
+      )}
+
+      {sensorCfg && (
+        <div className="flex shrink-0 items-center gap-1 rounded-full bg-slate-100 p-0.5 text-[11px] font-bold">
+          <ToolbarButton
+            aria-label="Cycle sensor target"
+            onClick={cycleTarget}
+            className="h-10 rounded-full border-none bg-white px-2 text-rose-600 shadow-sm hover:bg-rose-50 sm:h-7"
+          >
+            When: {TARGET_LABELS[sensorCfg.target]}
+          </ToolbarButton>
+          <ToolbarButton
+            aria-label="Cycle wire trigger mode"
+            onClick={cycleMode}
+            className="h-10 rounded-full border-none bg-white px-2 text-cyan-700 shadow-sm hover:bg-cyan-50 sm:h-7"
+          >
+            Do: {MODE_LABELS[sensorCfg.mode]}
+          </ToolbarButton>
+        </div>
+      )}
 
       <ToolbarSeparator className="hidden h-4 w-px bg-slate-200 sm:block" />
 

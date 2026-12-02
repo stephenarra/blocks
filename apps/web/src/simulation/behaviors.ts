@@ -1,4 +1,11 @@
-import { createRegistry, DEFAULT_PART_KIND } from "@blocks/core";
+import * as THREE from "three";
+import {
+  createRegistry,
+  DEFAULT_PART_KIND,
+  getPartSensorConfig,
+  rotateVectorByQuarterTurn,
+  type QuarterTurn,
+} from "@blocks/core";
 import type { PartBehavior, SimulationPartContext } from "./types";
 
 const readParam = (
@@ -225,14 +232,84 @@ const createWheelBehavior = (): PartBehavior => ({
   },
 });
 
+const sensorTempQuat = new THREE.Quaternion();
+const sensorTempVec = new THREE.Vector3();
+
 const createSensorBehavior = (): PartBehavior => ({
   kind: "sensor",
   onTick: (_dt, _input, ctx) => {
-    const radius = Number(readParam(ctx, "triggerRadius", 1.4)) || 1.4;
-    const nearby = ctx
-      .queryNearbyBodies(radius)
-      .some((b) => b.physicsMode === "dynamic");
-    ctx.emitSignal(nearby);
+    const cfg = getPartSensorConfig(ctx.part);
+    const sensorKind = String(readParam(ctx, "sensorKind", ctx.part.kind));
+    const [bx, by, bz] = ctx.getTranslation();
+    const [qx, qy, qz, qw] = ctx.getRotation();
+    sensorTempQuat.set(qx, qy, qz, qw);
+
+    // Tilt sensor: triggers when body up-vector tilts beyond tiltAngleDeg from world +Y
+    if (sensorKind === "tilt_sensor") {
+      const thresholdDeg = Number(readParam(ctx, "tiltAngleDeg", cfg.tiltAngleDeg)) || 25;
+      sensorTempVec.set(0, 1, 0).applyQuaternion(sensorTempQuat).normalize();
+      const cosAngle = Math.max(-1, Math.min(1, sensorTempVec.y));
+      const tiltDeg = (Math.acos(cosAngle) * 180) / Math.PI;
+      ctx.emitSignal(tiltDeg >= thresholdDeg);
+      return;
+    }
+
+    // Altitude sensor: triggers when world Y >= altitudeY
+    if (sensorKind === "altitude_sensor") {
+      const altitudeY = Number(readParam(ctx, "altitudeY", cfg.altitudeY));
+      const worldY = by + ctx.part.localPosition[1];
+      ctx.emitSignal(worldY >= altitudeY);
+      return;
+    }
+
+    // Proximity / Touch / Pressure Plate detection with target & FOV cone filtering
+    const range =
+      Number(readParam(ctx, "range", readParam(ctx, "triggerRadius", cfg.range))) ||
+      cfg.range;
+    const fov = Number(readParam(ctx, "fov", cfg.fov)) || cfg.fov;
+    const target = String(readParam(ctx, "target", cfg.target));
+
+    if (target === "ground") {
+      const worldY = by + ctx.part.localPosition[1];
+      ctx.emitSignal(worldY <= range - 0.5);
+      return;
+    }
+
+    const localForward = rotateVectorByQuarterTurn(
+      [0, 0, -1],
+      ctx.part.rotation as QuarterTurn
+    );
+    sensorTempVec
+      .set(localForward[0], localForward[1], localForward[2])
+      .applyQuaternion(sensorTempQuat)
+      .normalize();
+    const fx = sensorTempVec.x;
+    const fy = sensorTempVec.y;
+    const fz = sensorTempVec.z;
+
+    const halfFovCos =
+      fov >= 355 ? -1 : Math.cos(((fov * 0.5) * Math.PI) / 180);
+
+    const nearby = ctx.queryNearbyBodies(range);
+    const detected = nearby.some((b) => {
+      if (target === "rival" && b.physicsMode !== "dynamic") return false;
+      if (target === "wall" && b.physicsMode !== "static") return false;
+      if (target === "any" && b.physicsMode !== "dynamic") {
+        // Preserve backward compatibility: pressure_plate / touch_bumper detect dynamic bodies
+        if (sensorKind === "pressure_plate") return false;
+      }
+
+      if (halfFovCos <= -0.99) return true;
+      const dx = b.position[0] - bx;
+      const dy = b.position[1] - by;
+      const dz = b.position[2] - bz;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist < 0.001) return true;
+      const dot = (dx * fx + dy * fy + dz * fz) / dist;
+      return dot >= halfFovCos;
+    });
+
+    ctx.emitSignal(detected);
   },
 });
 
@@ -520,6 +597,11 @@ const LEGACY_PART_KIND_BEHAVIOR_ALIAS: Record<string, string> = {
   patrol_bot: "patrol",
   motor: "spinner",
   pressure_plate: "sensor",
+  proximity_eye: "sensor",
+  touch_bumper: "sensor",
+  tilt_sensor: "sensor",
+  altitude_sensor: "sensor",
+  timer_pulse: "clock",
   and_gate: "logic_gate",
   or_gate: "logic_gate",
   not_gate: "logic_gate",

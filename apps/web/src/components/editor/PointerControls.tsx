@@ -14,6 +14,7 @@ import {
   getBoundingBoxFromPoints,
   getFaceDirection,
   snapPosition,
+  WIRE_MODE,
   type DetailScale,
   type Position,
   type QuarterTurn,
@@ -73,7 +74,12 @@ interface PullDragInfo {
   hasMoved: boolean;
 }
 
-type DragInfo = BoxDragInfo | StrokeDragInfo | PullDragInfo;
+interface WireDragInfo {
+  kind: "wire";
+  sourcePartId: string;
+}
+
+type DragInfo = BoxDragInfo | StrokeDragInfo | PullDragInfo | WireDragInfo;
 
 const tempNormal = new THREE.Vector3();
 const tempWorldPos = new THREE.Vector3();
@@ -521,14 +527,15 @@ export default function PointerControls({
       onPointerMove: ({ event }) => {
         const evt = event as unknown as R3FEvent;
         if (isMultiTouchActive()) return;
-        if (evt.object.type === "Object" || dragInfo.current) return;
+        if (evt.object.type === "Object") return;
+        if (dragInfo.current && dragInfo.current.kind !== "wire") return;
         evt.stopPropagation();
 
         const hit = getHit(evt);
         actions.setPosition(hit ? hit.position : null);
         actions.setHoverRotation(hit?.autoRotation ?? null);
         actions.setHoverFace(
-          hit?.cubePosition ?? null,
+          hit?.cubePosition ?? hit?.position ?? null,
           hit?.cubePosition ? hit.faceDirection ?? null : null
         );
       },
@@ -554,6 +561,23 @@ export default function PointerControls({
           }
         }
         evt.stopPropagation();
+
+        // 1-Drag "When -> Do" Wiring on touch & mouse without pin-picker friction
+        if (mode === WIRE_MODE && evt.object.name === "cube") {
+          const hit = getHit(evt);
+          if (hit?.cubeId) {
+            if (defaultControls) {
+              defaultControls.enabled = false;
+            }
+            dragInfo.current = {
+              kind: "wire",
+              sourcePartId: hit.cubeId,
+            };
+            actions.setWireSourcePart(hit.cubeId);
+            actions.setHoverFace(hit.cubePosition ?? hit.position, hit.faceDirection ?? null);
+          }
+          return;
+        }
 
         // Surface-aware Live Push/Pull on existing block faces in Sculpt mode
         if (useFacePull && evt.object.name === "cube") {
@@ -609,6 +633,21 @@ export default function PointerControls({
             multiTouchCooldownUntil.current = Date.now() + 280;
           }
         }
+        // Complete 1-drag "When -> Do" wire connection when releasing on a different part
+        if (dragInfo.current?.kind === "wire") {
+          const sourceId = dragInfo.current.sourcePartId;
+          dragInfo.current = null;
+          if (defaultControls) {
+            defaultControls.enabled = true;
+          }
+          const hit = getHit(evt);
+          if (hit?.cubeId && hit.cubeId !== sourceId) {
+            actions.connectWirePart(hit.cubeId);
+            suppressClickUntil.current = Date.now() + 180;
+          }
+          return;
+        }
+
         // If the user simply tapped a cube face without dragging, release OrbitControls so click places cleanly
         if (dragInfo.current?.kind === "pull" && !dragInfo.current.hasMoved) {
           dragInfo.current = null;
@@ -733,8 +772,8 @@ export default function PointerControls({
           return;
         }
         if (!dragInfo.current) return;
-        // Pull drags are tracked on `window` so pulling straight up into empty sky works seamlessly
-        if (dragInfo.current.kind === "pull") return;
+        // Pull and wire drags are handled separately
+        if (dragInfo.current.kind === "pull" || dragInfo.current.kind === "wire") return;
         const evt = event as unknown as R3FEvent;
 
         if (!supportsActiveDrag) return;
@@ -843,6 +882,10 @@ export default function PointerControls({
 
         if (dragInfo.current?.kind === "pull") {
           finishPull();
+          return;
+        }
+
+        if (dragInfo.current?.kind === "wire") {
           return;
         }
 

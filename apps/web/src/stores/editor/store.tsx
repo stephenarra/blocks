@@ -27,6 +27,7 @@ import {
   getStampDefinition,
   readSceneStateFromYDoc,
   registerStamp,
+  resolveSmartWirePorts,
   rotateQuarterTurn,
   SELECT_MODE,
   SPHERE_MODE,
@@ -37,6 +38,7 @@ import {
   type Command,
   type CommandResult,
   type DetailScale,
+  type EnvironmentField,
   type ExecutionMode,
   type Layer,
   type MaterialId,
@@ -50,6 +52,8 @@ import {
   type StampPart,
   type SymmetryAxes,
   type ToolMode,
+  type WireCondition,
+  type WireKind,
   type WorkspaceMode,
   type WorldBounds,
 } from "@blocks/core";
@@ -470,14 +474,51 @@ export const createStore = (
         return;
       }
       const fromPart = sharedState.parts[localState.wireSourcePartId];
+      const toPart = sharedState.parts[partId];
+      if (!fromPart || !toPart) {
+        localState.wireSourcePartId = null;
+        return;
+      }
+      const binding = resolveSmartWirePorts(
+        localState.wireSourcePartId,
+        fromPart,
+        partId,
+        toPart,
+        Object.values(sharedState.wires ?? {})
+      );
       actions.dispatch({
         type: "add_wire",
-        fromPartId: localState.wireSourcePartId,
-        toPartId: partId,
-        color: fromPart?.color ?? "#06B6D4",
+        fromPartId: binding.fromPartId,
+        toPartId: binding.toPartId,
+        ...(binding.fromPort ? { fromPort: binding.fromPort } : {}),
+        ...(binding.toPort ? { toPort: binding.toPort } : {}),
+        ...(binding.condition ? { condition: binding.condition } : {}),
+        color: binding.color,
       });
       localState.wireSourcePartId = null;
       playStampSound();
+    },
+
+    setWireSourcePart: (partId: string | null) => {
+      localState.wireSourcePartId = partId;
+    },
+
+    updateWire: (
+      id: string,
+      patch: {
+        fromPort?: string;
+        toPort?: string;
+        kind?: WireKind;
+        condition?: WireCondition;
+        label?: string;
+        color?: string;
+      }
+    ) => {
+      actions.dispatch({ type: "update_wire", id, patch });
+    },
+
+    setEnvironmentField: (field: EnvironmentField | null) => {
+      actions.dispatch({ type: "set_environment_field", field });
     },
 
     removeWire: (id: string) => {

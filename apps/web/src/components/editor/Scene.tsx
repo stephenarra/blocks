@@ -1,15 +1,18 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, GizmoHelper, GizmoViewcube, PerformanceMonitor } from "@react-three/drei";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
+import { isVisualSensorPartKind, WIRE_MODE } from "@blocks/core";
 
 import Cubes from "./Cubes";
 import Background from "./Background";
+import EnvironmentFieldVisuals from "./EnvironmentFieldVisuals";
 import UserIndication from "./UserIndication";
 import KeyboardEvents from "./KeyboardEvents";
 import PointerControls from "./PointerControls";
 import SelectedCubes from "./SelectedCubes";
+import SensorVolumes, { type SensorVisualEntry } from "./SensorVolumes";
 import PlaySimulation from "./PlaySimulation";
 import Wires from "./Wires";
 import { PerfSampler } from "./PerfHud";
@@ -94,7 +97,9 @@ export default function Scene() {
       ) : (
         <PointerControls {...dragProps}>
           <Background />
+          <EnvironmentFieldVisuals field={sharedState.environmentField as never} />
           <Cubes batchOneChunk={batchOneChunk} />
+          <EditSensorVolumes />
           <Wires />
         </PointerControls>
       )}
@@ -104,6 +109,31 @@ export default function Scene() {
     </Canvas>
   );
 }
+
+const EditSensorVolumes = () => {
+  const { parts, layers } = useSharedState();
+  const { selected, hoverCubePosition, mode } = useLocalState();
+
+  const entries = useMemo<SensorVisualEntry[]>(() => {
+    const selectedSet = new Set(selected);
+    const list: SensorVisualEntry[] = [];
+    for (const [id, part] of Object.entries(parts)) {
+      if (!isVisualSensorPartKind(part.kind)) continue;
+      if (!layers[part.layer]?.visible) continue;
+      const isHovered =
+        Boolean(hoverCubePosition) &&
+        part.position[0] === hoverCubePosition![0] &&
+        part.position[1] === hoverCubePosition![1] &&
+        part.position[2] === hoverCubePosition![2];
+      if (mode === WIRE_MODE || selectedSet.has(id) || isHovered) {
+        list.push({ id, part: part as never });
+      }
+    }
+    return list;
+  }, [parts, layers, selected, hoverCubePosition, mode]);
+
+  return <SensorVolumes sensors={entries} playMode={false} />;
+};
 
 const isEditableTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) return false;

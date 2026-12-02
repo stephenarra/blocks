@@ -5,6 +5,7 @@ import {
   getPartDefinition,
   rotateVectorByQuarterTurn,
   WIRE_MODE,
+  WIRE_MODE_COLORS,
   type Position,
   type QuarterTurn,
   type Wire,
@@ -56,6 +57,8 @@ interface WireArcProps {
   onRemove?: (id: string) => void;
 }
 
+const PULSE_OFFSETS = [0, 0.33, 0.66] as const;
+
 const WireArc = ({
   wire,
   from,
@@ -64,7 +67,7 @@ const WireArc = ({
   removable,
   onRemove,
 }: WireArcProps) => {
-  const pulseRef = useRef<THREE.Mesh>(null);
+  const pulseRefs = useRef<Array<THREE.Mesh | null>>([]);
   const pulseT = useRef(Math.random());
 
   const { curve, geometry } = useMemo(() => {
@@ -77,24 +80,32 @@ const WireArc = ({
       .multiplyScalar(0.5)
       .add(new THREE.Vector3(0, Math.min(2.6, 0.45 + dist * 0.22), 0));
     const bezier = new THREE.QuadraticBezierCurve3(start, mid, end);
-    const geo = new THREE.TubeGeometry(bezier, 24, active ? 0.065 : 0.045, 8, false);
+    const geo = new THREE.TubeGeometry(bezier, 24, active ? 0.068 : 0.045, 8, false);
     return { curve: bezier, geometry: geo };
   }, [from, to, active]);
 
   useFrame((_, delta) => {
-    if (!pulseRef.current) return;
-    if (!active) {
-      pulseRef.current.visible = false;
-      return;
+    const speed = wire.condition?.mode === "pulse" ? 2.4 : 1.75;
+    pulseT.current = (pulseT.current + delta * speed) % 1;
+    for (let i = 0; i < PULSE_OFFSETS.length; i++) {
+      const bead = pulseRefs.current[i];
+      if (!bead) continue;
+      if (!active) {
+        bead.visible = false;
+        continue;
+      }
+      bead.visible = true;
+      const t = (pulseT.current + PULSE_OFFSETS[i]!) % 1;
+      const pt = curve.getPoint(t);
+      bead.position.copy(pt);
     }
-    pulseRef.current.visible = true;
-    pulseT.current = (pulseT.current + delta * 1.8) % 1;
-    const pt = curve.getPoint(pulseT.current);
-    pulseRef.current.position.copy(pt);
   });
 
+  const modeColor = wire.condition?.mode
+    ? WIRE_MODE_COLORS[wire.condition.mode]
+    : undefined;
   const baseColor =
-    wire.color ?? WIRE_KIND_COLORS[wire.kind ?? "signal"] ?? "#06B6D4";
+    modeColor ?? wire.color ?? WIRE_KIND_COLORS[wire.kind ?? "signal"] ?? "#06B6D4";
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     if (!removable || !onRemove) return;
@@ -132,23 +143,32 @@ const WireArc = ({
           emissiveIntensity={active ? 2.4 : 0.8}
         />
       </mesh>
-      {/* Travelling light pulse bead when wire is active in Play Mode */}
-      <mesh ref={pulseRef} visible={false}>
-        <sphereGeometry args={[0.14, 12, 12]} />
-        <meshBasicMaterial color="#ffffff" />
-      </mesh>
+      {/* Animated stream of traveling light pulses along the 3D catenary wire */}
+      {PULSE_OFFSETS.map((_, i) => (
+        <mesh
+          key={i}
+          ref={(el) => {
+            pulseRefs.current[i] = el;
+          }}
+          visible={false}
+        >
+          <sphereGeometry args={[i === 0 ? 0.14 : 0.1, 12, 12]} />
+          <meshBasicMaterial color="#ffffff" />
+        </mesh>
+      ))}
     </group>
   );
 };
 
 interface WiresProps {
   activeSignals?: ReadonlySet<string>;
+  activeWires?: ReadonlySet<string>;
 }
 
 /**
  * Renders glowing 3D curved signal wires between connected parts in both Edit and Play modes.
  */
-export default function Wires({ activeSignals }: WiresProps) {
+export default function Wires({ activeSignals, activeWires }: WiresProps) {
   const { parts, wires, layers } = useSharedState();
   const { mode, wireSourcePartId, hoverCubePosition, playMode } =
     useLocalState();
@@ -169,7 +189,9 @@ export default function Wires({ activeSignals }: WiresProps) {
         ) {
           return null;
         }
-        const isActive = Boolean(activeSignals?.has(wire.fromPartId));
+        const isActive = activeWires
+          ? activeWires.has(wire.id)
+          : Boolean(activeSignals?.has(wire.fromPartId));
         return (
           <WireArc
             key={wire.id}
