@@ -1,6 +1,29 @@
 import { z } from "zod";
 import type { Position } from "./schema";
-import type { TrialEnvironment } from "./provingGround";
+
+export interface TrialUpdraftZone {
+  center: Position;
+  radius: number;
+  height: number;
+  lift: number;
+}
+
+export interface TrialEnvironment {
+  /** Vertical gravity acceleration in m/s² (negative = downward, e.g. -9.8 Earth, -4.5 Moon, -16 Heavy) */
+  gravity: number;
+  /** 3D wind velocity vector in m/s (e.g. [9, 0, 0] = strong crosswind blowing +X) */
+  wind: Position;
+  /** Atmospheric air density multiplier (0.1 = Vacuum/Mars, 1.0 = Earth, 2.6 = Thick/Parachute) */
+  airDensity: number;
+  /** Arena surface friction (0.12 = Ice, 0.65 = Standard, 0.95 = High-Grip) */
+  surfaceFriction: number;
+  /** Optional water plane elevation Y (null/undefined = dry course) */
+  waterLevel?: number | null;
+  /** Optional water current velocity [vx, 0, vz] when waterLevel is active */
+  waterCurrent?: Position;
+  /** Optional vertical thermal updraft columns */
+  updrafts?: readonly TrialUpdraftZone[];
+}
 
 /**
  * Formalized 3D EnvironmentField & localized EnvironmentZones.

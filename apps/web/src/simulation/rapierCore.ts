@@ -70,6 +70,19 @@ export interface WireSignalGraphInput {
 
 const tempEuler = new THREE.Euler();
 const tempQuat = new THREE.Quaternion();
+const tempAxis = new THREE.Vector3();
+
+/**
+ * Converts an axis-angle rotation into a Rapier quaternion.
+ */
+export const axisAngleToRapierRotation = (
+  axis: Position,
+  angleRad: number
+): RapierQuaternion => {
+  tempAxis.set(axis[0], axis[1], axis[2]);
+  tempQuat.setFromAxisAngle(tempAxis, angleRad);
+  return { x: tempQuat.x, y: tempQuat.y, z: tempQuat.z, w: tempQuat.w };
+};
 
 /**
  * Converts a discrete XYZ quarter-turn tuple `[rx, ry, rz]` into a Rapier quaternion.

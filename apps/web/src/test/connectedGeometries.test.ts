@@ -3,7 +3,7 @@ import { rotateVectorByQuarterTurn, type Part, type Position, type QuarterTurn }
 import { resolveConnectedAppearance } from "@/components/editor/parts/connectedAppearance";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
 import { getPartGeometry } from "@/components/editor/parts/geometries";
-import { getLitePartGeometry } from "@/components/lite/litePartGeometries";
+import { getLitePartGeometry } from "@/components/viewport/partGeometries";
 
 function part(kind: string, position: Position, rotation: QuarterTurn = [0, 0, 0]): Part {
   return { kind, position, rotation, color: "#fff", layer: "layer_1", material: "matte" };

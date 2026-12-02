@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { LitePartKind } from "@blocks/core";
-import { getPartGeometry } from "@/components/editor/parts/geometries";
+import { getPartGeometry as getEditorPartGeometry } from "@/components/editor/parts/geometries";
 
 const HALF_PI = Math.PI / 2;
 type Profile = readonly (readonly [number, number])[];
@@ -111,8 +111,8 @@ const factories: Record<LitePartKind, () => THREE.BufferGeometry> = {
 
 const cache = new Map<LitePartKind, THREE.BufferGeometry>();
 
-export function getLitePartGeometry(kind: string) {
-  if (!Object.hasOwn(factories, kind)) return getPartGeometry(kind);
+export function getPartGeometry(kind: string) {
+  if (!Object.hasOwn(factories, kind)) return getEditorPartGeometry(kind);
 
   const partKind = kind as LitePartKind;
   let geometry = cache.get(partKind);
@@ -122,3 +122,5 @@ export function getLitePartGeometry(kind: string) {
   }
   return geometry;
 }
+
+export const getLitePartGeometry = getPartGeometry;

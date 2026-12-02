@@ -15,7 +15,7 @@ import {
   type TrialEnvironment,
 } from "@blocks/core";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
-import { BlocksViewport, PartMesh } from "@/components/viewport";
+import { BlocksViewport, getLitePartGeometry, PartMesh } from "@/components/viewport";
 import {
   ProvingGroundSimulation,
   type PilotControls,
@@ -23,7 +23,6 @@ import {
   type WindmillPose,
 } from "@/simulation/provingGroundSim";
 
-import { getLitePartGeometry } from "./litePartGeometries";
 import { TrialParticles } from "./TrialParticles";
 
 const NO_RAYCAST = () => null;

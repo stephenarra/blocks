@@ -10,8 +10,6 @@ import {
 } from "@blocks/core";
 import { Euler, Quaternion } from "three";
 
-import type { PlayRunner } from "./scenario";
-
 export interface FlightInput {
   /** -1 (steer left) to +1 (steer right) */
   steer: number;
@@ -125,9 +123,7 @@ const MAX_ASTEROIDS = 28;
  * thrust imbalance, blaster clearance, and breakable wings all obey the exact
  * blueprint built in the Shipyard.
  */
-export class ShipFlightEngine
-  implements PlayRunner<ShipFlightSnapshot, FlightInput>
-{
+export class ShipFlightEngine {
   status: FlightStatus = "flying";
   x = 0;
   z = 0;

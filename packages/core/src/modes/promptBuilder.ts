@@ -1,18 +1,18 @@
-import { applyCommand } from "./commands";
-import type { DecalId } from "./decals";
-import type { MaterialId } from "./materials";
-import type { QuarterTurn } from "./parts";
+import { applyCommand } from "../commands";
+import type { DecalId } from "../decals";
+import type { MaterialId } from "../materials";
+import type { QuarterTurn } from "../parts";
 import {
   createDefaultSceneState,
   DEFAULT_LAYER_ID,
   type Command,
   type Part,
   type Position,
-} from "./schema";
+} from "../schema";
 import {
   analyzeShipDiagnostics,
   type ShipDiagnostics,
-} from "./sockets";
+} from "../sockets";
 
 export type PromptContraptionTheme =
   | "shark"

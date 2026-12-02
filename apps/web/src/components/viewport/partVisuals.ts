@@ -4,8 +4,8 @@ import {
   LITE_PART_SPECS,
   type Part,
 } from "@blocks/core";
-import { getPartGeometry } from "@/components/editor/parts/geometries";
-import { getLitePartGeometry } from "@/components/lite/litePartGeometries";
+import { getPartGeometry as getEditorPartGeometry } from "@/components/editor/parts/geometries";
+import { getPartGeometry as getWorkshopPartGeometry } from "./partGeometries";
 import { getWorkshopPartFinish } from "@/components/workshop/partFinish";
 
 export type VisualStyle = "studio" | "workshop" | "space";
@@ -42,8 +42,8 @@ export function resolvePartGeometry(
   style: VisualStyle = "studio"
 ): THREE.BufferGeometry {
   return style === "workshop"
-    ? getLitePartGeometry(kind)
-    : getPartGeometry(kind);
+    ? getWorkshopPartGeometry(kind)
+    : getEditorPartGeometry(kind);
 }
 
 /**

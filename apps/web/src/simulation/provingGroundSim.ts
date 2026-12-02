@@ -10,7 +10,6 @@ import {
   type PartDetachedEvent,
   type Position,
   type ProvingTrialId,
-  type Quaternion,
   type TrialEnvironment,
   type TrialFailureTelemetry,
 } from "@blocks/core";
@@ -18,16 +17,14 @@ import * as THREE from "three";
 
 import { loadRapier, type RapierModule } from "./rapier";
 import {
+  axisAngleToRapierRotation,
   createWorldWithGravity,
   quarterTurnToRapierRotation,
   readRigidBodyPose,
+  type RapierBodyPose,
 } from "./rapierCore";
-import type { PlayRunner } from "./scenario";
 
-export interface ProvingBodyPose {
-  position: Position;
-  quaternion: Quaternion;
-}
+export type ProvingBodyPose = RapierBodyPose;
 
 export interface PilotControls {
   boost: boolean;
@@ -92,9 +89,7 @@ const BREAK_IMPULSE_PER_KG = 6;
 const MIN_CRASH_DELTA_SPEED = 6.5;
 const BUMPER_BREAK_IMPULSE_PER_KG = 12;
 
-export class ProvingGroundSimulation
-  implements PlayRunner<ProvingSimSnapshot, boolean | PilotControls>
-{
+export class ProvingGroundSimulation {
   private RAPIER: RapierModule;
   private world: InstanceType<RapierModule["World"]>;
   private trialId: ProvingTrialId;
@@ -330,13 +325,7 @@ export class ProvingGroundSimulation
       .setFriction(friction)
       .setRestitution(restitution);
     if (rotX !== 0) {
-      tempQuat.setFromAxisAngle(new THREE.Vector3(1, 0, 0), rotX);
-      col.setRotation({
-        x: tempQuat.x,
-        y: tempQuat.y,
-        z: tempQuat.z,
-        w: tempQuat.w,
-      });
+      col.setRotation(axisAngleToRapierRotation([1, 0, 0], rotX));
     }
     this.world.createCollider(col, body);
   }
@@ -575,13 +564,9 @@ export class ProvingGroundSimulation
 
     for (const wm of this.windmillEntries) {
       const angle = wm.phase + this.elapsed * wm.speed;
-      tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), angle);
-      wm.body.setNextKinematicRotation({
-        x: tempQuat.x,
-        y: tempQuat.y,
-        z: tempQuat.z,
-        w: tempQuat.w,
-      });
+      wm.body.setNextKinematicRotation(
+        axisAngleToRapierRotation([0, 1, 0], angle)
+      );
     }
 
     // 1b. Update AI Rival BattleBot hunting & ramming behavior

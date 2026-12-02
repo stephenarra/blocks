@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import { BlocksViewport } from "@/components/viewport";
 import {
   canPlaceDefenseTower,
   DEFENSE_ENEMY_SPECS,
@@ -375,15 +376,14 @@ export const DefenseScene = ({
   const selectedSpec = DEFENSE_TOWER_SPECS[selectedKind];
 
   return (
-    <Canvas
-      shadows
+    <BlocksViewport
+      visualStyle="studio"
+      lighting="custom"
+      background="#0B1120"
+      fog={["#0B1120", 30, 65]}
       camera={{ fov: 42, position: [0, 18, 17], near: 0.2, far: 200 }}
-      className="h-full w-full touch-none select-none"
       onPointerMissed={() => onSelectTower(null)}
     >
-      <color attach="background" args={["#0B1120"]} />
-      <fog attach="fog" args={["#0B1120", 30, 65]} />
-
       <ambientLight intensity={0.6} />
       <directionalLight
         position={[12, 22, 10]}
@@ -515,6 +515,6 @@ export const DefenseScene = ({
         maxPolarAngle={Math.PI / 2.25}
         screenSpacePanning={false}
       />
-    </Canvas>
+    </BlocksViewport>
   );
 };

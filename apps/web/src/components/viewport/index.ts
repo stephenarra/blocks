@@ -1,5 +1,6 @@
 export { BlocksViewport, type BlocksViewportProps } from "./BlocksViewport";
 export { PartMesh, type PartMeshProps } from "./PartMesh";
+export { getLitePartGeometry, getPartGeometry } from "./partGeometries";
 export {
   resolvePartGeometry,
   resolvePartMaterialProps,

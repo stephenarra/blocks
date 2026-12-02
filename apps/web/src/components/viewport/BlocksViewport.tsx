@@ -5,15 +5,19 @@ import type { VisualStyle } from "./partVisuals";
 
 export interface BlocksViewportProps {
   visualStyle?: VisualStyle;
+  lighting?: "preset" | "custom";
   camera?: CanvasProps["camera"];
   className?: string;
+  style?: React.CSSProperties;
   dpr?: CanvasProps["dpr"];
+  gl?: CanvasProps["gl"];
   shadows?: CanvasProps["shadows"];
   background?: string;
   fog?: [color: string, near: number, far: number] | false;
   showStarfield?: boolean;
   starfieldAnchorZ?: number;
   onContextMenu?: React.MouseEventHandler<HTMLDivElement>;
+  onPointerMissed?: CanvasProps["onPointerMissed"];
   children?: React.ReactNode;
 }
 
@@ -94,15 +98,19 @@ const ViewportLightingRig: React.FC<{ visualStyle: VisualStyle }> = ({
 
 export const BlocksViewport: React.FC<BlocksViewportProps> = ({
   visualStyle = "studio",
+  lighting = "preset",
   camera,
   className = "h-full w-full touch-none select-none",
+  style,
   dpr = [1, 2],
+  gl,
   shadows = true,
   background,
   fog,
   showStarfield,
   starfieldAnchorZ = 0,
   onContextMenu = (e) => e.preventDefault(),
+  onPointerMissed,
   children,
 }) => {
   const resolvedBg = background ?? DEFAULT_BACKGROUNDS[visualStyle];
@@ -116,13 +124,16 @@ export const BlocksViewport: React.FC<BlocksViewportProps> = ({
     <Canvas
       shadows={shadows}
       dpr={dpr}
+      gl={gl}
       className={className}
+      style={style}
       camera={camera}
       onContextMenu={onContextMenu}
+      onPointerMissed={onPointerMissed}
     >
       <color attach="background" args={[resolvedBg]} />
       {resolvedFog && <fog attach="fog" args={resolvedFog} />}
-      <ViewportLightingRig visualStyle={visualStyle} />
+      {lighting === "preset" && <ViewportLightingRig visualStyle={visualStyle} />}
       {shouldShowStarfield && <Starfield anchorZ={starfieldAnchorZ} />}
       {children}
     </Canvas>

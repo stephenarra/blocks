@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -25,6 +25,7 @@ import {
   type SessionPhase,
 } from "@blocks/core";
 import { CubesRenderer } from "@/components/editor/Cubes";
+import { BlocksViewport } from "@/components/viewport";
 import { playEraseSound, playLaunchSound } from "@/lib/sound";
 import {
   createSimulationRuntime,
@@ -985,8 +986,6 @@ const ScrapyardSimulationContent = ({
 
   return (
     <>
-      <color attach="background" args={["#0A0D14"]} />
-      <fog attach="fog" args={["#0A0D14", 35, 95]} />
       <ambientLight intensity={Math.PI * 0.45} />
       <directionalLight
         castShadow
@@ -1119,13 +1118,16 @@ export default function ScrapyardArenaCanvas(
   props: ScrapyardArenaCanvasProps
 ) {
   return (
-    <Canvas
-      shadows
+    <BlocksViewport
+      visualStyle="studio"
+      lighting="custom"
+      background="#0A0D14"
+      fog={["#0A0D14", 35, 95]}
       dpr={[1, 2]}
       camera={{ fov: 50, position: [0, 16, 22] }}
       className="h-full w-full"
     >
       <ScrapyardSimulationContent {...props} />
-    </Canvas>
+    </BlocksViewport>
   );
 }

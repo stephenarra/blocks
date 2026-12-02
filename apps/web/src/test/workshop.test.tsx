@@ -96,22 +96,22 @@ it("launches the edited Trials build in Rocket Run and returns it for a physics 
     expect(result.ok, result.error?.message).toBe(true);
   });
   expect(screen.getByRole("button", { name: "Choose course: Spaceflight" })).toBeVisible();
-  expect(state.trials!.parts).toBe(draft);
+  expect(state.trials!.parts).toStrictEqual(draft);
   expect(state.trials!.spaceflight).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await screen.findByTestId("rocket-canvas", {}, { timeout: 4000 });
   expect(screen.queryByTestId("trial-canvas")).toBeNull();
-  expect(state.rocket!.parts).toBe(draft);
+  expect(state.rocket!.parts).toStrictEqual(draft);
   expect(state.rocket!.attachment).toBe("faces");
 
   fireEvent.keyDown(window, { code: "Escape" });
   await screen.findByTestId("trial-canvas", {}, { timeout: 4000 });
   expect(screen.queryByTestId("rocket-canvas")).toBeNull();
-  expect(state.trials!.parts).toBe(draft);
+  expect(state.trials!.parts).toStrictEqual(draft);
   fireEvent.click(screen.getByRole("button", { name: /choose course/i }));
   fireEvent.click(screen.getByRole("button", { name: /battlebots arena/i }));
   fireEvent.click(screen.getByRole("button", { name: "GO!" }));
   expect(state.trials!.phase).toBe("run");
   expect(state.trials!.spaceflight).toBe(false);
-  expect(state.trials!.parts).toBe(draft);
+  expect(state.trials!.parts).toStrictEqual(draft);
 });

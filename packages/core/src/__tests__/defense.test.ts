@@ -11,7 +11,7 @@ import {
   startDefenseMatch,
   stepDefenseState,
   upgradeDefenseTower,
-} from "../defense";
+} from "../modes/defense";
 
 describe("@blocks/core Tower Defense authoritative simulation", () => {
   it("blocks tower placement on the enemy road and supports place, upgrade, and sell", () => {

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { LITE_PLACEABLE_PARTS } from "@blocks/core";
 import type { BufferGeometry } from "three";
 import { getPartGeometry } from "@/components/editor/parts/geometries";
-import { getLitePartGeometry } from "@/components/lite/litePartGeometries";
+import { getLitePartGeometry } from "@/components/viewport/partGeometries";
 
 function triangles(geometry: BufferGeometry) {
   return (geometry.index?.count ?? geometry.getAttribute("position").count) / 3;

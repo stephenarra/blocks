@@ -1,4 +1,4 @@
-import { applyCommand } from "./commands";
+import { applyCommand } from "../commands";
 import {
   CONTRAPTION_ARENA_MODE_ID,
   createInitialScrapyardSalvage,
@@ -18,9 +18,9 @@ import {
   type RoundResult,
   type ServerMessage,
 } from "./multiplayer";
-import { getPartDefinition, type QuarterTurn } from "./parts";
-import type { Assembly, Command, Part, Position, SceneState } from "./schema";
-import { createShipSceneFromBlueprint, type SalvagePickup } from "./sockets";
+import { getPartDefinition, type QuarterTurn } from "../parts";
+import type { Assembly, Command, Part, Position, SceneState } from "../schema";
+import { createShipSceneFromBlueprint, type SalvagePickup } from "../sockets";
 
 export const ROOM_PLAYER_COLORS = [
   "#38BDF8",

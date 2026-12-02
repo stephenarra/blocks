@@ -8,18 +8,18 @@ import {
   type Part,
   type Position,
   type QuarterTurn,
-  type Quaternion,
   type Wire,
   type WireSignalState,
 } from "@blocks/core";
 import { loadRapier, type RapierModule } from "./rapier";
 import {
+  axisAngleToRapierRotation,
   createPartColliderDesc,
   createWorldWithGravity,
   readRigidBodyPose,
   stepWireSignalGraph,
+  type RapierBodyPose,
 } from "./rapierCore";
-import type { PlayRunner } from "./scenario";
 
 export type GauntletOutcome =
   | "fighting"
@@ -27,10 +27,7 @@ export type GauntletOutcome =
   | "opponent_win"
   | "draw";
 
-export interface GauntletBodyPose {
-  position: Position;
-  quaternion: Quaternion;
-}
+export type GauntletBodyPose = RapierBodyPose;
 
 export interface GauntletSimSnapshot {
   elapsed: number;
@@ -56,8 +53,7 @@ export interface GauntletFighterInput {
   wires: Record<string, Wire>;
 }
 
-export interface GauntletSimulation
-  extends PlayRunner<GauntletSimSnapshot, number> {
+export interface GauntletSimulation {
   readonly snapshot: GauntletSimSnapshot;
   step: (dt: number, timeScale?: number) => GauntletSimSnapshot;
   dispose: () => void;
@@ -164,13 +160,9 @@ export const createGauntletSimulation = async (
     startZ: number,
     rotY: number
   ): FighterInternal => {
-    const q = new THREE.Quaternion().setFromAxisAngle(
-      new THREE.Vector3(0, 1, 0),
-      rotY
-    );
     const rbDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(0, 1.15, startZ)
-      .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
+      .setRotation(axisAngleToRapierRotation([0, 1, 0], rotY))
       .setLinearDamping(0.25)
       .setAngularDamping(0.5);
     const body = world.createRigidBody(rbDesc);

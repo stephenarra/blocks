@@ -3,14 +3,13 @@ import type { Part, Wire, WireSignalState } from "@blocks/core";
 
 import { loadRapier } from "../rapier";
 import {
+  axisAngleToRapierRotation,
   createPartColliderDesc,
   createWorldWithGravity,
   quarterTurnToRapierRotation,
   readRigidBodyPose,
   stepWireSignalGraph,
 } from "../rapierCore";
-import { ShipFlightEngine } from "../shipFlight";
-import type { PlayRunner } from "../scenario";
 import type { InputSignalSummary } from "../types";
 
 const makePart = (overrides: Partial<Part> = {}): Part => ({
@@ -38,6 +37,12 @@ describe("rapierCore", () => {
     expect(yaw90).not.toBeNull();
     expect(yaw90!.y).toBeCloseTo(Math.SQRT1_2, 5);
     expect(yaw90!.w).toBeCloseTo(Math.SQRT1_2, 5);
+
+    const axisYaw90 = axisAngleToRapierRotation([0, 1, 0], Math.PI / 2);
+    expect(axisYaw90.x).toBeCloseTo(0, 5);
+    expect(axisYaw90.y).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(axisYaw90.z).toBeCloseTo(0, 5);
+    expect(axisYaw90.w).toBeCloseTo(Math.SQRT1_2, 5);
   });
 
   it("creates worlds with gravity and reads rigid body poses", async () => {
@@ -183,23 +188,5 @@ describe("rapierCore", () => {
       incomingWireStats,
     });
     expect(activeWires.has("w3")).toBe(false);
-  });
-
-  it("exposes PlayRunner contract on ShipFlightEngine", () => {
-    const engine: PlayRunner<ReturnType<ShipFlightEngine["step"]>, { steer: number; boost: number; fire: boolean }> =
-      new ShipFlightEngine(
-        {
-          core: makePart({ kind: "cockpit", position: [0, 0, 0] }),
-          thr: makePart({ kind: "thruster", position: [0, 0, 1] }),
-        },
-        {},
-        7
-      );
-
-    expect(engine.snapshot.status).toBe("flying");
-    const next = engine.step(0.016, { steer: 0, boost: 1, fire: false });
-    expect(next.elapsed).toBeGreaterThan(0);
-    expect(next.livePartCount).toBe(2);
-    engine.dispose();
   });
 });

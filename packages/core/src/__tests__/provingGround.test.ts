@@ -10,7 +10,7 @@ import {
   normalizePartsToFloor,
   PROVING_TRIALS,
   removeLitePartAndPrune,
-} from "../provingGround";
+} from "../modes/provingGround";
 import { findWheelSuspensionHost } from "../sockets";
 import { rotateVectorByQuarterTurn } from "../parts";
 

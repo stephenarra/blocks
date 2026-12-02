@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame, useThree } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -15,6 +15,7 @@ import {
   type SessionPhase,
 } from "@blocks/core";
 import { CubesRenderer } from "@/components/editor/Cubes";
+import { BlocksViewport } from "@/components/viewport";
 import { playEraseSound, playLaunchSound } from "@/lib/sound";
 
 export interface ArenaControlInput {
@@ -479,8 +480,6 @@ const ArenaSimulationContent = ({
 
   return (
     <>
-      <color attach="background" args={["#070B14"]} />
-      <fog attach="fog" args={["#070B14", 35, 90]} />
       <ambientLight intensity={Math.PI * 0.45} />
       <directionalLight castShadow position={[14, 26, 12]} intensity={Math.PI * 0.9} />
       <pointLight position={[0, 8, 0]} intensity={Math.PI * 0.5} color="#38BDF8" />
@@ -561,13 +560,16 @@ export default function ContraptionArenaCanvas(
   props: ContraptionArenaCanvasProps
 ) {
   return (
-    <Canvas
-      shadows
+    <BlocksViewport
+      visualStyle="studio"
+      lighting="custom"
+      background="#070B14"
+      fog={["#070B14", 35, 90]}
       dpr={[1, 2]}
       camera={{ fov: 50, position: [0, 16, 22] }}
       className="h-full w-full"
     >
       <ArenaSimulationContent {...props} />
-    </Canvas>
+    </BlocksViewport>
   );
 }

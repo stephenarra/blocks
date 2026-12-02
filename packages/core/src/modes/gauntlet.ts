@@ -2,7 +2,7 @@ import {
   createDefaultEnvironmentField,
   type EnvironmentField,
   type EnvironmentZone,
-} from "./environment";
+} from "../environment";
 import {
   createDefaultPart,
   DEFAULT_LAYER_ID,
@@ -11,8 +11,8 @@ import {
   type Part,
   type SceneState,
   type Wire,
-} from "./schema";
-import { getVisibleParts } from "./spatial";
+} from "../schema";
+import { getVisibleParts } from "../spatial";
 
 /**
  * Daily Physics Gauntlet — Deterministic Seeded Contraption Auto-Battler

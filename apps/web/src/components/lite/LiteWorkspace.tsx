@@ -64,7 +64,7 @@ import {
   type Position,
   type ProvingTrialId,
 } from "@blocks/core";
-import { getLitePartGeometry } from "@/components/lite/litePartGeometries";
+import { getLitePartGeometry, useSceneDocument } from "@/components/viewport";
 import { LiteCanvas, type LiteCameraView } from "@/components/lite/LiteCanvas";
 import type {
   PilotControls,
@@ -128,7 +128,6 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
     trial: [trialId, setTrialId],
     trialBuilds: [buildsByTrial, setBuildsByTrial],
     trialEnvironments: [envByTrial, setEnvByTrial],
-    trialHistory: [history, setHistory],
     wonTrials: [wonTrials, setWonTrials],
   } = useWorkshopDrafts();
   const [phase, setPhase] = useState<"build" | "run" | "rocket">("build");
@@ -160,7 +159,26 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
     () => spaceflight ? createSpaceflightStarterParts() : createTrialStarterParts(trialId),
     [spaceflight, trialId]
   );
-  const parts = draft ?? starter;
+  const {
+    doc,
+    parts,
+    replaceParts,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+  } = useSceneDocument(() => sceneFromParts(draft ?? starter), {
+    maxHistory: 25,
+  });
+
+  const contextKey = `${trialId}:${spaceflight}`;
+  const prevContextKeyRef = useRef(contextKey);
+  useEffect(() => {
+    if (prevContextKeyRef.current === contextKey) return;
+    prevContextKeyRef.current = contextKey;
+    replaceParts(buildsByTrial[trialId] ?? starter, { recordHistory: false });
+  }, [contextKey, buildsByTrial, trialId, starter, replaceParts]);
+
   const trial = useMemo(() => getProvingTrial(trialId), [trialId]);
   const courseName = spaceflight ? "Spaceflight" : trial.name;
   const environment = envByTrial[trialId];
@@ -247,11 +265,11 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
   }, [trialId, phase, setEnvByTrial]);
 
   const setCurrentParts = useCallback(
-    (next: Record<string, Part> | undefined) => {
-      setHistory((previous) => [...previous.slice(-24), draft]);
+    (next: Record<string, Part>) => {
+      replaceParts(next, { recordHistory: true });
       setBuildsByTrial((previous) => ({ ...previous, [trialId]: next }));
     },
-    [draft, trialId, setBuildsByTrial, setHistory]
+    [replaceParts, trialId, setBuildsByTrial]
   );
 
   const handleClearToCore = useCallback(() => {
@@ -291,10 +309,9 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
     setCanyonResult(null);
     setPhase("build");
     setSimSnap(null);
-    if (nextId !== trialId) setHistory([]);
     pilotControlsRef.current = { boost: false, steer: 0, pitch: 0 };
     setBoostActive(false);
-  }, [setHistory, setTrialId, trialId]);
+  }, [setTrialId]);
 
   const handleSnapSocket = useCallback(
     (socket: LiteSocket) => {
@@ -367,17 +384,33 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
   );
 
   const handleUndo = useCallback(() => {
-    if (history.length === 0) return;
+    if (!canUndo) return;
     playUndoSound();
-    setBuildsByTrial((previous) => ({ ...previous, [trialId]: history.at(-1) }));
-    setHistory((previous) => previous.slice(0, -1));
-  }, [history, trialId, setBuildsByTrial, setHistory]);
+    if (undo()) {
+      setBuildsByTrial((previous) => ({
+        ...previous,
+        [trialId]: { ...doc.getState().parts },
+      }));
+    }
+  }, [canUndo, undo, trialId, setBuildsByTrial, doc]);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo) return;
+    playUndoSound();
+    if (redo()) {
+      setBuildsByTrial((previous) => ({
+        ...previous,
+        [trialId]: { ...doc.getState().parts },
+      }));
+    }
+  }, [canRedo, redo, trialId, setBuildsByTrial, doc]);
 
   const handleReset = useCallback(() => {
     if (draft === undefined) return;
     playUndoSound();
-    setCurrentParts(undefined);
-  }, [draft, setCurrentParts]);
+    replaceParts(starter, { recordHistory: true });
+    setBuildsByTrial((previous) => ({ ...previous, [trialId]: undefined }));
+  }, [draft, replaceParts, starter, setBuildsByTrial, trialId]);
 
   const handleLaunch = useCallback(() => {
     if (spaceflight) {
@@ -528,7 +561,14 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
         handleEditBuild();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && phase === "build") {
         e.preventDefault();
-        handleUndo();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y" && phase === "build") {
+        e.preventDefault();
+        handleRedo();
       } else if (phase === "run") {
         const k = e.key.toLowerCase();
         if (k === "a" || e.key === "ArrowLeft") pilotControlsRef.current.steer = -1;
@@ -574,7 +614,7 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
     };
-  }, [phase, handleLaunch, handleEditBuild, handleUndo]);
+  }, [phase, handleLaunch, handleEditBuild, handleUndo, handleRedo]);
 
   if (phase === "rocket") {
     return (
@@ -705,7 +745,7 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
                 <button
                   type="button"
                   onClick={handleUndo}
-                  disabled={history.length === 0}
+                  disabled={!canUndo}
                   className={`${styles.key} flex h-9 w-9 items-center justify-center disabled:opacity-35`}
                   title="Undo"
                 >

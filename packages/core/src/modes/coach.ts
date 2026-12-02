@@ -1,10 +1,10 @@
-import { applyCommand } from "./commands";
-import { coordKey } from "./math";
-import { getPartDefinition } from "./parts";
+import { applyCommand } from "../commands";
+import type { TrialEnvironment } from "../environment";
+import { coordKey } from "../math";
+import { getPartDefinition } from "../parts";
 import {
   analyzeContraption,
   type ContraptionDiagnostics,
-  type TrialEnvironment,
 } from "./provingGround";
 import {
   createDefaultSceneState,
@@ -12,11 +12,11 @@ import {
   type Command,
   type Part,
   type Position,
-} from "./schema";
+} from "../schema";
 import {
   analyzeShipDiagnostics,
   type ShipDiagnostics,
-} from "./sockets";
+} from "../sockets";
 
 /**
  * Lightweight failure & flight telemetry captured by `Simulation` during a trial run.

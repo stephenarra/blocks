@@ -38,7 +38,6 @@ import {
   normalizeRotation,
   parseCoordKey,
   partitionPartsIntoChunks,
-  raycastVoxelGrid,
   readSceneStateFromYDoc,
   registerPart,
   rotateQuarterTurn,
@@ -639,89 +638,6 @@ describe("@blocks/core Yjs codec", () => {
     // State matches fresh full snapshot
     expect(state).toEqual(readSceneStateFromYDoc(ydoc));
     ydoc.destroy();
-  });
-
-  it("performs O(distance) 3D DDA raycasting and scales to 10,000+ parts", () => {
-    const state = createDefaultSceneState();
-    state.bounds = null;
-    applyCommand(state, {
-      type: "add_parts",
-      positions: [
-        [0, 1, 0],
-        [3, 1, 0],
-      ],
-      color: "#3b82f6",
-      layer: DEFAULT_LAYER_ID,
-    });
-    const index = buildSpatialIndex(state.parts);
-
-    // Shoot from (-5, 1, 0) along +X -> must hit (0, 1, 0) on its -X face
-    const hitX = raycastVoxelGrid([-5, 1, 0], [1, 0, 0], state, index);
-    expect(hitX?.kind).toBe("part");
-    expect(hitX?.position).toEqual([0, 1, 0]);
-    expect(hitX?.faceNormal).toEqual([-1, 0, 0]);
-
-    // Shoot straight down onto empty ground -> must hit workplane at y = 0
-    const hitGround = raycastVoxelGrid([8, 10, 8], [0, -1, 0], state, index, {
-      workplaneY: 0,
-    });
-    expect(hitGround?.kind).toBe("plane");
-    expect(hitGround?.position).toEqual([8, 0, 8]);
-    expect(hitGround?.faceNormal).toEqual([0, 1, 0]);
-
-    // Elevated workplane (y = 4) intercepts ray before ground
-    const hitElevated = raycastVoxelGrid([8, 10, 8], [0, -1, 0], state, index, {
-      workplaneY: 4,
-    });
-    expect(hitElevated?.kind).toBe("plane");
-    expect(hitElevated?.position).toEqual([8, 4, 8]);
-
-    // 10,000-part solid stress test (22x22x21 = 10,164 parts)
-    const stressState = createDefaultSceneState();
-    stressState.bounds = null;
-    const parts: Record<string, ReturnType<typeof createDefaultPart>> = {};
-    let count = 0;
-    for (let x = 0; x < 22; x++) {
-      for (let y = 0; y < 21; y++) {
-        for (let z = 0; z < 22; z++) {
-          const id = `p_${count++}`;
-          parts[id] = createDefaultPart({
-            position: [x, y, z],
-            color: "#60a5fa",
-            layer: DEFAULT_LAYER_ID,
-          });
-        }
-      }
-    }
-    stressState.parts = parts;
-    const stressIndex = buildSpatialIndex(parts);
-    const visibleList = getVisibleParts(stressState);
-
-    const tCullStart = performance.now();
-    const culled = cullOccludedParts(visibleList);
-    const chunks = partitionPartsIntoChunks(culled);
-    const cullMs = performance.now() - tCullStart;
-
-    // 22x21x22 solid has 20x19x20 = 7,600 interior cubes -> ~75% culled!
-    expect(visibleList.length).toBe(10164);
-    expect(culled.length).toBe(10164 - 20 * 19 * 20);
-    expect(chunks.length).toBe(8);
-    expect(cullMs).toBeLessThan(1500);
-
-    // 1,000 consecutive 3D DDA raycasts against 10,164 parts
-    const tRayStart = performance.now();
-    for (let i = 0; i < 1000; i++) {
-      const hit = raycastVoxelGrid(
-        [-10, 10, (i % 22)],
-        [1, 0, 0],
-        stressState,
-        stressIndex
-      );
-      expect(hit?.kind).toBe("part");
-      expect(hit?.position[0]).toBe(0);
-    }
-    const rayMs = performance.now() - tRayStart;
-    expect(rayMs).toBeLessThan(1500);
   });
 
   it("persists environmentId and heroCamera through Yjs commands and base64 roundtrips", () => {

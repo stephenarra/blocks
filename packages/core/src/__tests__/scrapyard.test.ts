@@ -31,10 +31,9 @@ describe("Scrapyard Rumble core primitives", () => {
 
     expect(experienceProfileRegistry.has("scrapyard_rumble")).toBe(true);
     const profile = experienceProfileRegistry.get("scrapyard_rumble");
-    expect(profile.capabilities).toContain("socket_snap");
-    expect(profile.capabilities).toContain("rapier_physics");
-    expect(profile.capabilities).toContain("environment_forces");
-    expect(profile.capabilities).toContain("two_channel_arena");
+    expect(profile.snapMode).toBe("socket");
+    expect(profile.defaultExecutionMode).toBe("live");
+    expect(profile.multiplayer).toBe("two_channel_arena");
   });
 
   it("provides starter core, initial perimeter scrap piles, and Boss Cannibalize assembly", () => {

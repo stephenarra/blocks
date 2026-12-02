@@ -1,8 +1,8 @@
 import { z } from "zod";
-import { createRegistry } from "./registry";
-import { QuarterTurnSchema } from "./parts";
-import { createDefaultEnvironmentField } from "./environment";
-import { SalvagePickupSchema, type SalvagePickup } from "./sockets";
+import { createRegistry } from "../registry";
+import { QuarterTurnSchema } from "../parts";
+import { createDefaultEnvironmentField } from "../environment";
+import { SalvagePickupSchema, type SalvagePickup } from "../sockets";
 import {
   CommandSchema,
   createDefaultSceneState,
@@ -17,8 +17,8 @@ import {
   type Part,
   type Position,
   type SceneState,
-} from "./schema";
-import { applyCommand, generatePartId } from "./commands";
+} from "../schema";
+import { applyCommand, generatePartId } from "../commands";
 
 // ---------------------------------------------------------------------------
 // Room Codes (4-character human-friendly, excludes ambiguous O/0/I/1)

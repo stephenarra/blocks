@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, type ThreeEvent, useFrame, useThree } from "@react-three/fiber";
+import { type ThreeEvent, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -21,6 +21,7 @@ import {
   type SessionPhase,
 } from "@blocks/core";
 import { CubesRenderer, type CubeRenderItem } from "@/components/editor/Cubes";
+import { BlocksViewport } from "@/components/viewport";
 import { playEraseSound, playPlaceSound } from "@/lib/sound";
 import {
   createRunnerPhysics,
@@ -523,15 +524,13 @@ export default function PlayArenaCanvas({
   };
 
   return (
-    <Canvas
-      shadows
-      className="h-full w-full touch-none select-none"
+    <BlocksViewport
+      visualStyle="studio"
+      lighting="custom"
+      background="#0B1120"
+      fog={["#0B1120", 35, 95]}
       camera={{ fov: 48, position: [14, 16, 18], near: 0.2, far: 200 }}
-      onContextMenu={(e) => e.preventDefault()}
     >
-      <color attach="background" args={["#0B1120"]} />
-      <fog attach="fog" args={["#0B1120", 35, 95]} />
-
       <hemisphereLight args={["#BAE6FD", "#1E293B", 0.9]} />
       <directionalLight
         castShadow
@@ -681,6 +680,6 @@ export default function PlayArenaCanvas({
           maxPolarAngle={Math.PI / 2 - 0.05}
         />
       )}
-    </Canvas>
+    </BlocksViewport>
   );
 }
