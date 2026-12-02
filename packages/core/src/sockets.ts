@@ -284,7 +284,7 @@ export const wheelMountScore = (
 
 /** True when a part can host structural or wheel-suspension attachments. */
 export const canPartHostAttachments = (kind: string): boolean =>
-  kind !== "wheel" && kind !== "thruster";
+  kind !== "wheel" && kind !== "thruster" && kind !== "booster_xl";
 
 /**
  * Chassis cell a wheel at `position` would hang from. Face contact outranks a
@@ -414,8 +414,15 @@ export const computeBestSocketRotation = (
     if (hasMatingPortAtRotation(candidateKind, axle, hostPort, hostNormal)) return axle;
   }
 
-  // Shield face is local -Z. Point it outward, including roofs and belly plates.
-  if (candidateKind === "shield") {
+  // Shield and forward-mounted mechanical/creature faces are local -Z. Point outward.
+  if (
+    candidateKind === "shield" ||
+    candidateKind === "sawblade" ||
+    candidateKind === "flipper_arm" ||
+    candidateKind === "drill_cone" ||
+    candidateKind === "eye" ||
+    candidateKind === "fang"
+  ) {
     const facing: QuarterTurn | null =
       hostNormal[1] > 0 ? [1, 0, 0]
       : hostNormal[1] < 0 ? [3, 0, 0]
@@ -802,6 +809,9 @@ export const analyzeShip = (
     readiness,
   };
 };
+
+/** Alias for `analyzeShip` used by the Physics Coach & diagnostics pipeline. */
+export const analyzeShipDiagnostics = analyzeShip;
 
 // ── Starter Ship Blueprints ───────────────────────────────────────────────────
 

@@ -454,10 +454,168 @@ export const PISTON_RIG: RigDefinition = {
   ],
 };
 
+export const SAWBLADE_RIG: RigDefinition = {
+  id: "sawblade",
+  label: "Spinning Sawblade",
+  referenceSpeed: 1,
+  faceVelocity: false,
+  nodes: [
+    {
+      id: "mount_housing",
+      parentId: null,
+      pivot: [0, 0, 0.24],
+      offset: [0, 0, 0],
+      partKind: "cube",
+      color: "#475569",
+      material: "metallic",
+      scale: [0.46, 0.32, 0.44],
+    },
+    {
+      id: "blade_disc",
+      parentId: "mount_housing",
+      pivot: [0, 0, -0.34],
+      offset: [0, 0, 0],
+      partKind: "sawblade",
+      material: "metallic",
+      scale: [1.05, 1.05, 1.05],
+      motion: {
+        type: "spin",
+        axis: "y",
+        rate: 12,
+        speedFactor: 6,
+      },
+    },
+    {
+      id: "arbor_cap",
+      parentId: "blade_disc",
+      pivot: [0, 0.06, 0],
+      partKind: "cylinder",
+      color: "#EF4444",
+      material: "glossy",
+      scale: [0.22, 0.2, 0.22],
+    },
+  ],
+};
+
+export const FLIPPER_ARM_RIG: RigDefinition = {
+  id: "flipper_arm",
+  label: "Flipper Arm",
+  referenceSpeed: 1,
+  faceVelocity: false,
+  nodes: [
+    {
+      id: "hinge_base",
+      parentId: null,
+      pivot: [0, -0.22, 0.28],
+      offset: [0, 0, 0],
+      partKind: "cube",
+      color: "#334155",
+      material: "metallic",
+      scale: [0.64, 0.36, 0.38],
+    },
+    {
+      id: "flipper_paddle",
+      parentId: "hinge_base",
+      pivot: [0, 0.06, -0.14],
+      offset: [0, 0.04, -0.34],
+      partKind: "wedge",
+      material: "metallic",
+      scale: [0.76, 0.26, 0.78],
+      rotation: [0, Math.PI / 2, 0],
+      motion: {
+        type: "swing",
+        axis: "x",
+        amplitude: 0.62,
+        frequency: 1.4,
+        speedScaled: true,
+        idleFactor: 0.15,
+      },
+    },
+  ],
+};
+
+export const DRILL_CONE_RIG: RigDefinition = {
+  id: "drill_cone",
+  label: "Drill Cone",
+  referenceSpeed: 1,
+  faceVelocity: false,
+  nodes: [
+    {
+      id: "collar",
+      parentId: null,
+      pivot: [0, 0, 0.3],
+      offset: [0, 0, 0],
+      partKind: "cylinder",
+      color: "#334155",
+      material: "metallic",
+      scale: [0.62, 0.34, 0.62],
+      rotation: [Math.PI / 2, 0, 0],
+    },
+    {
+      id: "auger",
+      parentId: "collar",
+      pivot: [0, -0.12, 0],
+      offset: [0, -0.32, 0],
+      partKind: "drill_cone",
+      material: "metallic",
+      scale: [0.95, 0.95, 0.95],
+      rotation: [-Math.PI / 2, 0, 0],
+      motion: {
+        type: "spin",
+        axis: "z",
+        rate: 14,
+        speedFactor: 8,
+      },
+    },
+  ],
+};
+
+export const BOOSTER_XL_RIG: RigDefinition = {
+  id: "booster_xl",
+  label: "Giant Booster",
+  referenceSpeed: 1,
+  faceVelocity: false,
+  nodes: [
+    {
+      id: "nozzle_shell",
+      parentId: null,
+      pivot: [0, 0, 0],
+      offset: [0, 0, 0],
+      partKind: "booster_xl",
+      color: "#475569",
+      material: "metallic",
+      scale: [1, 1, 1],
+    },
+    {
+      id: "thrust_plume",
+      parentId: "nozzle_shell",
+      pivot: [0, 0, 0.66],
+      offset: [0, 0, 0.2],
+      partKind: "cone",
+      // Omitted color inherits host part color so blue boosters get a blue emissive plume!
+      material: "emissive",
+      scale: [0.64, 0.92, 0.64],
+      rotation: [Math.PI / 2, 0, 0],
+      motion: {
+        type: "bob",
+        axis: "z",
+        amplitude: 0.14,
+        frequency: 6.5,
+        speedScaled: true,
+        idleFactor: 0.35,
+      },
+    },
+  ],
+};
+
 export const BUILTIN_RIGS: readonly RigDefinition[] = [
   PATROL_BOT_RIG,
   MOTOR_RIG,
   PISTON_RIG,
+  SAWBLADE_RIG,
+  FLIPPER_ARM_RIG,
+  DRILL_CONE_RIG,
+  BOOSTER_XL_RIG,
 ];
 
 export const rigRegistry = createRegistry<RigDefinition>(

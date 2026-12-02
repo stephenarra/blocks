@@ -92,6 +92,7 @@ interface PartPlacement {
   scale?: Part["scale"];
   label?: string;
   studs?: boolean;
+  decal?: Part["decal"];
   props?: Record<string, unknown>;
 }
 
@@ -121,6 +122,7 @@ const insertPart = (
     scale: placement.scale,
     label: placement.label,
     studs: placement.studs,
+    decal: placement.decal,
     props: placement.props,
   });
 
@@ -164,6 +166,7 @@ export const applyCommand = (
           kind: command.kind,
           rotation: command.rotation,
           scale: command.scale,
+          decal: command.decal,
           props: command.props,
         });
         if (id) {
@@ -462,6 +465,7 @@ export const applyCommand = (
           scale: part.scale,
           label: part.label,
           studs: part.studs,
+          decal: part.decal,
           props: part.props,
         });
         createdByIndex.push(id);

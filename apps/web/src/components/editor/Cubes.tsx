@@ -10,6 +10,7 @@ import {
   getRigDefinition,
   partitionPartsIntoChunks,
   type ChunkCoords,
+  type DecalId,
   type MaterialId,
   type QuarterTurn,
   type RigDefinition,
@@ -17,6 +18,7 @@ import {
 import { useAssemblies, useVisibleParts } from "@/stores/editor/useStore";
 import { planMaterialBatch } from "./batchPlan";
 import { createMaterialBatch } from "./materialBatch";
+import { getDecalTexture } from "./parts/decals";
 import { getPartGeometry, quarterTurnToRadians } from "./parts/geometries";
 import { RiggedPart, type RigMotionState } from "./RiggedPart";
 
@@ -29,6 +31,7 @@ export interface CubeRenderItem {
   rotation?: readonly [number, number, number] | QuarterTurn;
   scale?: readonly [number, number, number];
   studs?: boolean;
+  decal?: DecalId;
 }
 
 const dummy = new THREE.Object3D();
@@ -324,6 +327,50 @@ const StudsInstancedOverlay = memo(
 
 StudsInstancedOverlay.displayName = "StudsInstancedOverlay";
 
+const decalBoxGeometry = new THREE.BoxGeometry(1.016, 1.016, 1.016);
+
+const DecalsOverlay = memo(({ items }: { items: CubeRenderItem[] }) => {
+  const decalItems = useMemo(
+    () => items.filter((item): item is CubeRenderItem & { decal: DecalId } => Boolean(item.decal)),
+    [items]
+  );
+
+  if (decalItems.length === 0) return null;
+
+  return (
+    <>
+      {decalItems.map((item) => {
+        const texture = getDecalTexture(item.decal);
+        if (!texture) return null;
+        const [rx, ry, rz] = quarterTurnToRadians(item.rotation);
+        const [sx, sy, sz] = item.scale ?? [1, 1, 1];
+        return (
+          <mesh
+            key={`decal:${item.id}`}
+            geometry={decalBoxGeometry}
+            position={[item.position[0], item.position[1], item.position[2]]}
+            rotation={[rx, ry, rz]}
+            scale={[sx, sy, sz]}
+            raycast={() => null}
+          >
+            <meshStandardMaterial
+              map={texture}
+              transparent
+              alphaTest={0.05}
+              depthWrite={false}
+              polygonOffset
+              polygonOffsetFactor={-1}
+              roughness={0.35}
+            />
+          </mesh>
+        );
+      })}
+    </>
+  );
+});
+
+DecalsOverlay.displayName = "DecalsOverlay";
+
 export const CubesRenderer = ({
   data,
   chunkCoords,
@@ -425,6 +472,7 @@ export const CubesRenderer = ({
         />
       ))}
       <StudsInstancedOverlay items={data} />
+      <DecalsOverlay items={data} />
     </>
   );
 };

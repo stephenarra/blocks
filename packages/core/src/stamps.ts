@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DecalIdSchema } from "./decals";
 import { MaterialIdSchema } from "./materials";
 import { QuarterTurnSchema, rotateQuarterTurn, type QuarterTurn } from "./parts";
 import { createRegistry } from "./registry";
@@ -18,6 +19,7 @@ export const StampPartSchema = z.object({
   material: MaterialIdSchema.optional(),
   label: z.string().optional(),
   studs: z.boolean().optional(),
+  decal: DecalIdSchema.optional(),
   props: z.record(z.string(), z.unknown()).optional(),
   /** If true, inherits the user's currently selected color */
   useActiveColor: z.boolean().optional(),

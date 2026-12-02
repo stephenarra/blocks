@@ -38,6 +38,9 @@ export const BUILTIN_BEHAVIOR_TYPES = [
   "turret",
   "launcher",
   "health",
+  "sawblade",
+  "flipper",
+  "drill",
   // Circuit / Signal logic
   "sensor",
   "switch",
@@ -181,6 +184,30 @@ export const BUILTIN_BEHAVIOR_DEFINITIONS: readonly BehaviorDefinition[] = [
     description:
       "Tracks hit points and destruction/break-off thresholds for ships, towers, and enemies.",
     defaultConfig: { maxHp: 4 },
+  },
+  {
+    type: "sawblade",
+    category: "combat",
+    label: "Spinning Sawblade",
+    description:
+      "Spins at high RPM and deals tangential shear + knockback impulse to nearby dynamic bodies.",
+    defaultConfig: { shearForce: 18, knockback: 12, radius: 1.55, spinRate: 14 },
+  },
+  {
+    type: "flipper",
+    category: "actuator",
+    label: "Flipper Arm",
+    description:
+      "Actuates a rapid upward-and-forward wedge flip to toss rivals or obstacles skyward.",
+    defaultConfig: { flipForce: 19, radius: 1.8, cooldownSec: 0.9, needsSignal: false },
+  },
+  {
+    type: "drill",
+    category: "combat",
+    label: "Drill Cone",
+    description:
+      "Spins a forward boring auger that drives through obstacles and shoves targets away.",
+    defaultConfig: { drillForce: 15, radius: 1.5, spinRate: 16 },
   },
   {
     type: "sensor",

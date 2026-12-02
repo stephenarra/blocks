@@ -12,6 +12,7 @@ import {
   type ProvingTrialId,
   type Quaternion,
   type TrialEnvironment,
+  type TrialFailureTelemetry,
 } from "@blocks/core";
 import * as THREE from "three";
 
@@ -61,6 +62,7 @@ export interface ProvingSimSnapshot {
   coreY: number;
   peakImpactG: number;
   settleProgress: number;
+  telemetry?: TrialFailureTelemetry;
 }
 
 export interface ProvingSimPart {
@@ -129,6 +131,19 @@ export class ProvingGroundSimulation {
   private mounts = new Map<number, string>();
   private detachments: PartDetachedEvent[] = [];
   private debris = new Map<string, InstanceType<RapierModule["RigidBody"]>>();
+  private spawnPosition: Position = [0, 0, 0];
+  private initialPartKinds = new Map<string, string>();
+  private firstDetachedPartId: string | null = null;
+  private firstDetachedPartKind: string | null = null;
+  private peakPitchTorque = 0;
+  private dominantPitchDir: -1 | 0 | 1 = 0;
+  private peakRollTorque = 0;
+  private dominantRollDir: -1 | 0 | 1 = 0;
+  private comThrustMisalignmentY = 0;
+  private comThrustMisalignmentX = 0;
+  private peakWindDrag = 0;
+  private maxForwardDistance = 0;
+  private maxLateralDrift = 0;
   private disposed = false;
 
   public readonly simParts: ProvingSimPart[];
@@ -184,6 +199,10 @@ export class ProvingGroundSimulation {
 
     // Create single compound dynamic rigid body for the player's contraption
     const [sx, sy, sz] = trial.spawnPosition;
+    this.spawnPosition = [sx, sy, sz];
+    for (const [id, part] of entries) {
+      this.initialPartKinds.set(id, part.kind);
+    }
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(sx, sy, sz)
       .setLinearDamping(0.08)
@@ -253,7 +272,7 @@ export class ProvingGroundSimulation {
       if (kind === "cockpit") {
         coreOffset = new THREE.Vector3(lx, ly, lz);
       }
-      if (kind === "thruster") {
+      if (kind === "thruster" || sp.part.kind === "booster_xl") {
         const dir = getThrusterForceDirection(sp.part.rotation);
         this.thrusters.push({
           id: sp.id,
@@ -265,6 +284,20 @@ export class ProvingGroundSimulation {
 
     this.coreLocalOffset = coreOffset;
     this.totalMass = Math.max(1, massSum);
+
+    // Compute static CoM vs. thruster line misalignment for Physics Coach telemetry
+    if (this.thrusters.length > 0) {
+      const avgThrusterY =
+        this.thrusters.reduce((acc, th) => acc + th.localOffset.y, 0) /
+        this.thrusters.length;
+      const avgThrusterX =
+        this.thrusters.reduce((acc, th) => acc + th.localOffset.x, 0) /
+        this.thrusters.length;
+      const comY = diag.centerOfMass[1] - minY + 0.5;
+      const comX = diag.centerOfMass[0];
+      this.comThrustMisalignmentY = Number((avgThrusterY - comY).toFixed(3));
+      this.comThrustMisalignmentX = Number((avgThrusterX - comX).toFixed(3));
+    }
   }
 
   static async create(
@@ -967,6 +1000,36 @@ export class ProvingGroundSimulation {
     this.breakOnImpact(Math.hypot(afterVel.x - linvel.x, afterVel.y - linvel.y, afterVel.z - linvel.z));
     this.prevCoreVy = afterVel.y;
 
+    // Capture lightweight Physics Coach telemetry
+    const ang = this.contraptionBody.angvel();
+    const absPitch = Math.abs(ang.x);
+    if (absPitch > this.peakPitchTorque) {
+      this.peakPitchTorque = Number(absPitch.toFixed(3));
+      this.dominantPitchDir = ang.x > 0.15 ? 1 : ang.x < -0.15 ? -1 : 0;
+    }
+    const absRoll = Math.abs(ang.z);
+    if (absRoll > this.peakRollTorque) {
+      this.peakRollTorque = Number(absRoll.toFixed(3));
+      this.dominantRollDir = ang.z > 0.15 ? -1 : ang.z < -0.15 ? 1 : 0;
+    }
+    const relWindX = this.environment.wind[0] - afterVel.x;
+    const relWindZ = this.environment.wind[2] - afterVel.z;
+    const windForceMag = Math.hypot(
+      0.5 * this.environment.airDensity * this.areaX * relWindX * Math.abs(relWindX) * 0.12,
+      0.5 * this.environment.airDensity * this.areaZ * relWindZ * Math.abs(relWindZ) * 0.12
+    );
+    if (windForceMag > this.peakWindDrag) {
+      this.peakWindDrag = Number(windForceMag.toFixed(2));
+    }
+    const fwdDist = this.spawnPosition[2] - corePos.z;
+    if (fwdDist > this.maxForwardDistance) {
+      this.maxForwardDistance = Number(fwdDist.toFixed(2));
+    }
+    const latDrift = Math.abs(corePos.x - this.spawnPosition[0]);
+    if (latDrift > this.maxLateralDrift) {
+      this.maxLateralDrift = Number(latDrift.toFixed(2));
+    }
+
     this.evaluateTrialRules(corePos, afterVel, dt);
   }
 
@@ -1021,6 +1084,10 @@ export class ProvingGroundSimulation {
         position: [position.x, position.y, position.z],
         quaternion: [rotation.x, rotation.y, rotation.z, rotation.w],
       });
+      if (!this.firstDetachedPartId) {
+        this.firstDetachedPartId = id;
+        this.firstDetachedPartKind = this.initialPartKinds.get(id) ?? null;
+      }
       this.mounts.delete(handle);
     }
     body.recomputeMassPropertiesFromColliders();
@@ -1412,6 +1479,22 @@ export class ProvingGroundSimulation {
       coreY: corePos.y,
       peakImpactG: this.peakImpactG,
       settleProgress,
+      telemetry: {
+        firstDetachedPartId: this.firstDetachedPartId,
+        firstDetachedPartKind: this.firstDetachedPartKind,
+        peakPitchTorque: this.peakPitchTorque,
+        dominantPitchDir: this.dominantPitchDir,
+        peakRollTorque: this.peakRollTorque,
+        dominantRollDir: this.dominantRollDir,
+        comThrustMisalignmentY: this.comThrustMisalignmentY,
+        comThrustMisalignmentX: this.comThrustMisalignmentX,
+        peakWindDrag: this.peakWindDrag,
+        peakImpactG: Number(this.peakImpactG.toFixed(2)),
+        maxForwardDistance: this.maxForwardDistance,
+        maxLateralDrift: this.maxLateralDrift,
+        outcome: this.status,
+        outcomeReason: this.outcomeReason,
+      },
     };
   }
 

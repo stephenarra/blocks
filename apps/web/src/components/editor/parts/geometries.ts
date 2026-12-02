@@ -536,6 +536,250 @@ const createFanGeometry = (): THREE.BufferGeometry => {
   return geo;
 };
 
+// ── Expressive Creature & Mechanical Toy Parts ──────────────────────────────
+
+const createDorsalFinGeometry = (): THREE.BufferGeometry => {
+  // Swept curved shark dorsal fin rising from y = -0.5 to +0.48, sweeping aft (+Z)
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.46, -0.5);
+  shape.quadraticCurveTo(-0.18, 0.16, 0.28, 0.48);
+  shape.quadraticCurveTo(0.18, 0.05, 0.44, -0.5);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.025,
+    bevelSegments: 2,
+    steps: 1,
+  });
+  geo.translate(0, 0, -0.08);
+  // Extrude is in XY; rotate so profile runs along Z (leading edge -Z, trailing +Z)
+  geo.rotateY(-HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createEyeGeometry = (): THREE.BufferGeometry => {
+  // Expressive bulging cartoon/creature eyeball facing -Z
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.35),
+    new THREE.Vector2(0.36, -0.35),
+    new THREE.Vector2(0.44, -0.1),
+    new THREE.Vector2(0.42, 0.18),
+    new THREE.Vector2(0.28, 0.38),
+    new THREE.Vector2(0.14, 0.46),
+    new THREE.Vector2(0.01, 0.48),
+  ];
+  const geo = new THREE.LatheGeometry(points, 18);
+  geo.rotateX(-HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createFangGeometry = (): THREE.BufferGeometry => {
+  // Curved sharp fang/tooth tapering toward local -Z / -Y
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.24, 0.42);
+  shape.lineTo(0.24, 0.42);
+  shape.quadraticCurveTo(0.14, -0.05, 0.02, -0.48);
+  shape.quadraticCurveTo(-0.16, -0.04, -0.24, 0.42);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.12);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createHornGeometry = (): THREE.BufferGeometry => {
+  // Swept curved bull/dragon horn rising from y = -0.5 toward -Z/+Y
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.26, -0.5);
+  shape.quadraticCurveTo(-0.34, 0.12, -0.44, 0.48);
+  shape.quadraticCurveTo(-0.08, 0.26, 0.18, -0.5);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -0.11);
+  geo.rotateY(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createTailFinGeometry = (): THREE.BufferGeometry => {
+  // Forked vertical shark/jet tail fin extending aft (+Z)
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.48, -0.18);
+  shape.lineTo(-0.48, 0.18);
+  shape.lineTo(0.42, 0.5);
+  shape.lineTo(0.18, 0.0);
+  shape.lineTo(0.36, -0.44);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.14,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.02,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.07);
+  geo.rotateY(-HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createCanopyGeometry = (): THREE.BufferGeometry => {
+  // Sleek aerodynamic bubble canopy dome resting at y = -0.5
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.48, -0.5);
+  shape.quadraticCurveTo(-0.42, 0.34, 0.05, 0.38);
+  shape.quadraticCurveTo(0.44, 0.34, 0.48, -0.5);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.76,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -0.38);
+  geo.rotateY(-HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createExhaustPipeGeometry = (): THREE.BufferGeometry => {
+  // Chrome hot-rod exhaust pipe stack angled slightly aft (+Z)
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.24, -0.5),
+    new THREE.Vector2(0.22, -0.1),
+    new THREE.Vector2(0.2, 0.34),
+    new THREE.Vector2(0.28, 0.46),
+    new THREE.Vector2(0.22, 0.5),
+    new THREE.Vector2(0.14, 0.36),
+    new THREE.Vector2(0.01, 0.32),
+  ];
+  const geo = new THREE.LatheGeometry(points, 14);
+  geo.rotateX(0.35);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createSawbladeGeometry = (): THREE.BufferGeometry => {
+  // 12-tooth circular battle-bot sawblade disc flat in XZ plane
+  const teeth = 12;
+  const innerR = 0.32;
+  const outerR = 0.5;
+  const shape = new THREE.Shape();
+  for (let i = 0; i < teeth; i++) {
+    const a0 = (i / teeth) * Math.PI * 2;
+    const a1 = ((i + 0.35) / teeth) * Math.PI * 2;
+    const a2 = ((i + 0.65) / teeth) * Math.PI * 2;
+    const x0 = Math.cos(a0) * innerR;
+    const y0 = Math.sin(a0) * innerR;
+    const x1 = Math.cos(a1) * outerR;
+    const y1 = Math.sin(a1) * outerR;
+    const x2 = Math.cos(a2) * innerR;
+    const y2 = Math.sin(a2) * innerR;
+    if (i === 0) shape.moveTo(x0, y0);
+    else shape.lineTo(x0, y0);
+    shape.lineTo(x1, y1);
+    shape.lineTo(x2, y2);
+  }
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.1,
+    bevelEnabled: true,
+    bevelThickness: 0.015,
+    bevelSize: 0.015,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.05);
+  geo.rotateX(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createFlipperArmGeometry = (): THREE.BufferGeometry => {
+  // Low battle-bot pneumatic flipper scoop pointing forward (-Z)
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.48, -0.44);
+  shape.lineTo(0.46, -0.44);
+  shape.lineTo(0.46, 0.18);
+  shape.lineTo(-0.18, -0.18);
+  shape.lineTo(-0.48, -0.26);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.78,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+  });
+  geo.translate(0, 0, -0.39);
+  geo.rotateY(-HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createDrillConeGeometry = (): THREE.BufferGeometry => {
+  // Tiered boring drill auger pointing forward along local -Z
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.44, -0.5),
+    new THREE.Vector2(0.42, -0.26),
+    new THREE.Vector2(0.32, -0.2),
+    new THREE.Vector2(0.35, -0.04),
+    new THREE.Vector2(0.24, 0.04),
+    new THREE.Vector2(0.26, 0.18),
+    new THREE.Vector2(0.14, 0.28),
+    new THREE.Vector2(0.01, 0.5),
+  ];
+  const geo = new THREE.LatheGeometry(points, 12);
+  geo.rotateX(-HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
+const createBoosterXlGeometry = (): THREE.BufferGeometry => {
+  // Heavy oversized rocket booster bell with reinforced intake ring, exhaust facing +Z
+  const points: THREE.Vector2[] = [
+    new THREE.Vector2(0.01, -0.5),
+    new THREE.Vector2(0.46, -0.5),
+    new THREE.Vector2(0.48, -0.22),
+    new THREE.Vector2(0.36, -0.08),
+    new THREE.Vector2(0.38, 0.12),
+    new THREE.Vector2(0.5, 0.42),
+    new THREE.Vector2(0.5, 0.5),
+    new THREE.Vector2(0.36, 0.5),
+    new THREE.Vector2(0.26, 0.22),
+    new THREE.Vector2(0.01, 0.14),
+  ];
+  const geo = new THREE.LatheGeometry(points, 18);
+  geo.rotateX(HALF_PI);
+  geo.computeVertexNormals();
+  return geo;
+};
+
 const geometryFactories = new Map<string, GeometryFactory>([
   ["cube", createCubeGeometry],
   ["sphere", createSphereGeometry],
@@ -582,6 +826,17 @@ const geometryFactories = new Map<string, GeometryFactory>([
   ["delay", createDelayGeometry],
   ["piston", createPistonGeometry],
   ["motor", createClockGeometry],
+  ["dorsal_fin", createDorsalFinGeometry],
+  ["eye", createEyeGeometry],
+  ["fang", createFangGeometry],
+  ["horn", createHornGeometry],
+  ["tail_fin", createTailFinGeometry],
+  ["canopy", createCanopyGeometry],
+  ["exhaust_pipe", createExhaustPipeGeometry],
+  ["sawblade", createSawbladeGeometry],
+  ["flipper_arm", createFlipperArmGeometry],
+  ["drill_cone", createDrillConeGeometry],
+  ["booster_xl", createBoosterXlGeometry],
 ]);
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();
