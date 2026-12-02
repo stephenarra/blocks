@@ -228,6 +228,7 @@ export default function PlayablePostcard({
 
   return (
     <div
+      data-touch-chrome=""
       className={`relative w-full overflow-hidden text-white ${
         embedded ? "h-screen" : "flex-1"
       }`}

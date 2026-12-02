@@ -1,5 +1,10 @@
 import { coordKey } from "./math";
-import { buildAssemblyTopology } from "./sockets";
+import {
+  buildAssemblyTopology,
+  canPartHostAttachments,
+  getWheelWellCandidates,
+  wheelMountScore,
+} from "./sockets";
 import type { MaterialId } from "./materials";
 import {
   DEFAULT_ROTATION,
@@ -258,8 +263,12 @@ const isWithinBounds = (pos: Position, bounds: LiteBuildBounds): boolean =>
  *
  * - `thruster`: local +Z exhaust nozzle points ALONG `normal`, so thrust pushes
  *   INTO the contraption (-normal). Back face -> forward thrust; bottom -> lift.
- * - `wedge`: slope faces outward along `normal` (front = plow, side = fender).
- * - `wheel`: keeps axle along X so all wheels roll forward (-Z).
+ * - `wedge`: local +X is the slope lip. It points along `normal`
+ *   (front = plow, side = fender, top = roof).
+ * - `wheel`: keeps axle along X so all wheels roll forward (-Z). Hubs
+ *   reach the host; the wheel does not yaw to face it. Face sockets are
+ *   the side and the underside. Wheel wells (out and down, including
+ *   corners) are added beside those.
  */
 export const getLiteAutoRotation = (
   kind: LitePartKind,
@@ -278,12 +287,13 @@ export const getLiteAutoRotation = (
   }
 
   if (kind === "wedge") {
-    if (nz === -1) return [0, 0, 0]; // front plow
-    if (nz === 1) return [0, 2, 0]; // rear slope
-    if (nx === 1) return [0, 3, 0]; // right fender
-    if (nx === -1) return [0, 1, 0]; // left fender
-    if (ny === -1) return [2, 0, 0]; // inverted under-slope
-    return [0, 0, 0];
+    if (nx === 1) return [0, 0, 0]; // right fender, lip +X
+    if (nx === -1) return [0, 2, 0]; // left fender, lip -X
+    if (nz === 1) return [0, 3, 0]; // rear slope
+    if (nz === -1) return [0, 1, 0]; // front plow, lip -Z
+    if (ny === 1) return [0, 0, 1]; // roof, lip +Y
+    if (ny === -1) return [0, 0, 3]; // belly skid, lip -Y
+    return DEFAULT_ROTATION;
   }
 
   if (kind === "bumper") {
@@ -311,6 +321,7 @@ const isValidLiteMountNormal = (
 ): boolean => {
   const [nx, ny] = normal;
   if (kind === "wheel") {
+    // Flush mounts only. Diagonal wells are emitted separately.
     return ny === -1 || nx !== 0;
   }
   if (kind === "wing") {
@@ -344,10 +355,30 @@ export const getLiteSockets = (
 ): LiteSocket[] => {
   const topology = buildAssemblyTopology(parts);
   const socketsByCoord = new Map<string, LiteSocket>();
+  let maxPartY = -Infinity;
+  for (const part of Object.values(parts)) {
+    if (part.position[1] > maxPartY) maxPartY = part.position[1];
+  }
+  const canLiftContraption = maxPartY < bounds.maxY;
+  // A wheel well hangs one cell below the chassis. On a ground-level body that
+  // cell is under the build floor; wheels may use it when the contraption has
+  // headroom to lift, and snapping normalizes the build back onto `minY`.
+  const allowsCell = (pos: Position): boolean => {
+    if (isWithinBounds(pos, bounds)) return true;
+    return (
+      candidateKind === "wheel" &&
+      canLiftContraption &&
+      pos[1] === bounds.minY - 1 &&
+      pos[0] >= bounds.minX &&
+      pos[0] <= bounds.maxX &&
+      pos[2] >= bounds.minZ &&
+      pos[2] <= bounds.maxZ
+    );
+  };
 
   for (const [hostId, hostPart] of Object.entries(parts)) {
     // Don't allow building out of the exhaust end of a thruster or spinning wheel treads
-    if (hostPart.kind === "thruster" || hostPart.kind === "wheel") {
+    if (!canPartHostAttachments(hostPart.kind)) {
       continue;
     }
 
@@ -359,13 +390,21 @@ export const getLiteSockets = (
         hostPart.position[2] + normal[2],
       ];
 
-      if (!isWithinBounds(targetPos, bounds)) continue;
+      if (!allowsCell(targetPos)) continue;
       const key = coordKey(targetPos);
-      if (topology.partAt(targetPos) !== undefined || socketsByCoord.has(key)) continue;
+      if (topology.partAt(targetPos) !== undefined) continue;
+      const existingFace = socketsByCoord.get(key);
+      if (existingFace) {
+        if (candidateKind !== "wheel") continue;
+        const prevHost = parts[existingFace.hostPartId];
+        const prevScore = prevHost ? wheelMountScore(prevHost.position, targetPos) : null;
+        const nextScore = wheelMountScore(hostPart.position, targetPos);
+        if (prevScore === null || nextScore === null || nextScore <= prevScore) continue;
+      }
 
       const autoRotation = getLiteAutoRotation(candidateKind, normal);
       const mirrored = mirrorX ? topology.openMirrorPosition(targetPos) : undefined;
-      const mirrorPosition = mirrored && isWithinBounds(mirrored, bounds) ? mirrored : undefined;
+      const mirrorPosition = mirrored && allowsCell(mirrored) ? mirrored : undefined;
       let mirrorRotation: QuarterTurn | undefined;
       if (mirrorPosition) {
         const mirroredNormal: [number, number, number] = [-normal[0], normal[1], normal[2]];
@@ -387,7 +426,56 @@ export const getLiteSockets = (
     }
   }
 
+  if (candidateKind === "wheel") {
+    for (const well of getWheelWellCandidates(parts, topology, allowsCell)) {
+      const wellKey = coordKey(well.position);
+      const existing = socketsByCoord.get(wellKey);
+      if (existing) {
+        const prevHost = parts[existing.hostPartId];
+        const prevScore = prevHost ? wheelMountScore(prevHost.position, well.position) : null;
+        if (prevScore === null || well.score <= prevScore) continue;
+      }
+      const mirrored = mirrorX ? topology.openMirrorPosition(well.position) : undefined;
+      const mirrorPosition = mirrored && allowsCell(mirrored) ? mirrored : undefined;
+      socketsByCoord.set(wellKey, {
+        id: wellKey,
+        position: well.position,
+        hostPartId: well.hostPartId,
+        normal: well.normal,
+        autoRotation: DEFAULT_ROTATION,
+        mirrorPosition,
+        mirrorRotation: mirrorPosition ? DEFAULT_ROTATION : undefined,
+      });
+    }
+  }
+
   return Array.from(socketsByCoord.values());
+};
+
+/**
+ * Shifts all parts upward when any part sits below `floorY` (e.g. after
+ * snapping a wheel into a ground-level under-body well), keeping coordinates
+ * within `[floorY..maxY]`.
+ */
+export const normalizePartsToFloor = (
+  parts: Record<string, Part>,
+  floorY = LITE_BUILD_BOUNDS.minY
+): Record<string, Part> => {
+  let lowest = Infinity;
+  for (const part of Object.values(parts)) {
+    if (part.position[1] < lowest) lowest = part.position[1];
+  }
+  if (!Number.isFinite(lowest) || lowest >= floorY) return parts;
+  const shiftY = floorY - lowest;
+  return Object.fromEntries(
+    Object.entries(parts).map(([id, part]) => [
+      id,
+      {
+        ...part,
+        position: [part.position[0], part.position[1] + shiftY, part.position[2]] as Position,
+      },
+    ])
+  );
 };
 
 /**
@@ -638,7 +726,7 @@ export const createBlankCoreParts = (): Record<string, Part> => ({
 
 export const createSpaceflightStarterParts = (): Record<string, Part> => ({
   core: makePart("cockpit", [0, 0, 0]),
-  nose: makePart("wedge", [0, 0, -1]),
+  nose: makePart("wedge", [0, 0, -1], [0, 1, 0]),
   tail: makePart("cube", [0, 0, 1]),
   wingLeft: makePart("wing", [-1, 0, 0], [0, 0, 2]),
   wingRight: makePart("wing", [1, 0, 0]),
@@ -654,7 +742,7 @@ export const createTrialStarterParts = (
       return {
         core: makePart("cockpit", [0, 1, 0]),
         f_front: makePart("cube", [0, 1, -1]),
-        plow_c: makePart("wedge", [0, 1, -2], [0, 0, 0]),
+        plow_c: makePart("wedge", [0, 1, -2], [0, 1, 0]),
         bmp_l: makePart("bumper", [-1, 1, 0], [0, 0, 1]),
         bmp_r: makePart("bumper", [1, 1, 0], [0, 0, 3]),
         f_back: makePart("cube", [0, 1, 1]),
@@ -669,7 +757,7 @@ export const createTrialStarterParts = (
       // Sleek starter glider with wings, tail fin & rear thruster — tune wings/balance to bank through 3D hoops!
       return {
         core: makePart("cockpit", [0, 1, 0]),
-        nose: makePart("wedge", [0, 1, -1], [0, 0, 0]),
+        nose: makePart("wedge", [0, 1, -1], [0, 1, 0]),
         tail: makePart("cube", [0, 1, 1]),
         wing_l1: makePart("wing", [-1, 1, 0]),
         wing_l2: makePart("wing", [-2, 1, 0]),
@@ -698,7 +786,7 @@ export const createTrialStarterParts = (
       return {
         core: makePart("cockpit", [0, 1, 0]),
         f_front: makePart("cube", [0, 1, -1]),
-        plow_c: makePart("wedge", [0, 1, -2], [0, 0, 0]),
+        plow_c: makePart("wedge", [0, 1, -2], [0, 1, 0]),
         f_back: makePart("cube", [0, 1, 1]),
         w_fl: makePart("wheel", [-1, 0, -1]),
         w_fr: makePart("wheel", [1, 0, -1]),
@@ -737,8 +825,8 @@ export const createTrialStarterParts = (
       return {
         core: makePart("cockpit", [0, 1, 0]),
         base_c: makePart("cube", [0, 0, 0]),
-        armor_l: makePart("wedge", [-1, 0, 0], [0, 1, 0]),
-        armor_r: makePart("wedge", [1, 0, 0], [0, 3, 0]),
+        armor_l: makePart("wedge", [-1, 0, 0], [0, 2, 0]),
+        armor_r: makePart("wedge", [1, 0, 0], [0, 0, 0]),
       };
 
     case "egg_drop":
@@ -756,9 +844,9 @@ export const createTrialStarterParts = (
       return {
         core: makePart("cockpit", [0, 1, 0]),
         f_front: makePart("cube", [0, 1, -1]),
-        plow_c: makePart("wedge", [0, 1, -2], [0, 0, 0]),
-        plow_l: makePart("wedge", [-1, 1, -2], [0, 0, 0]),
-        plow_r: makePart("wedge", [1, 1, -2], [0, 0, 0]),
+        plow_c: makePart("wedge", [0, 1, -2], [0, 1, 0]),
+        plow_l: makePart("wedge", [-1, 1, -2], [0, 1, 0]),
+        plow_r: makePart("wedge", [1, 1, -2], [0, 1, 0]),
         w_fl: makePart("wheel", [-1, 0, -1]),
         w_fr: makePart("wheel", [1, 0, -1]),
         w_bl: makePart("wheel", [-1, 0, 1]),

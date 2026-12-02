@@ -25,6 +25,7 @@ import {
   type SceneState,
   type ServerMessage,
 } from "@blocks/core";
+import { HoldButton } from "@/components/shared/HoldButton";
 import { GameClient, type ConnectionStatus } from "@/lib/gameClient";
 import {
   createLocalPartySession,
@@ -503,7 +504,7 @@ export default function PlayWorkspace({
   }
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
+    <div data-touch-chrome="" className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
       {/* Full-bleed 3D Arena or Contraption Workshop */}
       {isContraptionMode ? (
         phase === "building" ? (
@@ -743,43 +744,39 @@ export default function PlayWorkspace({
           {/* Mobile Touch D-Pad */}
           <div className="pointer-events-auto grid grid-cols-3 gap-1.5 sm:hidden">
             <div />
-            <button
-              type="button"
-              onPointerDown={() => setTouchInput("forward", true)}
-              onPointerUp={() => setTouchInput("forward", false)}
-              onPointerLeave={() => setTouchInput("forward", false)}
+            <HoldButton
+              aria-label="Run forward"
+              onHoldStart={() => setTouchInput("forward", true)}
+              onHoldEnd={() => setTouchInput("forward", false)}
               className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-sky-500"
             >
               ↑
-            </button>
+            </HoldButton>
             <div />
-            <button
-              type="button"
-              onPointerDown={() => setTouchInput("left", true)}
-              onPointerUp={() => setTouchInput("left", false)}
-              onPointerLeave={() => setTouchInput("left", false)}
+            <HoldButton
+              aria-label="Run left"
+              onHoldStart={() => setTouchInput("left", true)}
+              onHoldEnd={() => setTouchInput("left", false)}
               className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-sky-500"
             >
               ←
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => setTouchInput("backward", true)}
-              onPointerUp={() => setTouchInput("backward", false)}
-              onPointerLeave={() => setTouchInput("backward", false)}
+            </HoldButton>
+            <HoldButton
+              aria-label="Run back"
+              onHoldStart={() => setTouchInput("backward", true)}
+              onHoldEnd={() => setTouchInput("backward", false)}
               className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-sky-500"
             >
               ↓
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => setTouchInput("right", true)}
-              onPointerUp={() => setTouchInput("right", false)}
-              onPointerLeave={() => setTouchInput("right", false)}
+            </HoldButton>
+            <HoldButton
+              aria-label="Run right"
+              onHoldStart={() => setTouchInput("right", true)}
+              onHoldEnd={() => setTouchInput("right", false)}
               className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-sky-500"
             >
               →
-            </button>
+            </HoldButton>
           </div>
 
           <div className="pointer-events-auto mx-auto hidden rounded-xl border border-white/15 bg-slate-900/85 px-4 py-2 text-xs text-slate-300 backdrop-blur-md sm:block">
@@ -788,15 +785,14 @@ export default function PlayWorkspace({
             the <span className="font-bold text-amber-400">Gold Beacon</span>!
           </div>
 
-          <button
-            type="button"
-            onPointerDown={() => setTouchInput("jump", true)}
-            onPointerUp={() => setTouchInput("jump", false)}
-            onPointerLeave={() => setTouchInput("jump", false)}
+          <HoldButton
+            aria-label="Jump"
+            onHoldStart={() => setTouchInput("jump", true)}
+            onHoldEnd={() => setTouchInput("jump", false)}
             className="pointer-events-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500 font-black text-slate-950 shadow-lg active:scale-95 sm:hidden"
           >
             JUMP
-          </button>
+          </HoldButton>
         </div>
       )}
 

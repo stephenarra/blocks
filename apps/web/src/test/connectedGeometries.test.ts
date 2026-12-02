@@ -97,3 +97,59 @@ it("resolves mirrored rows before generating geometry and restores an exposed ed
   expect(after.get("right")).toMatchObject({ joinBack: false });
   expect(after.get("left")).toEqual(appearance.get("left"));
 });
+
+it("joins same-facing armor into one slope and a wide plow into one plate", () => {
+  const root = part("wedge", [0, 0, 0], [0, 2, 0]);
+  const tip = part("wedge", [-1, 0, 0], [0, 2, 0]);
+  const shapes = getConnectedGeometries({ root, tip }, getPartGeometry);
+  const edge = (id: string, x: number) => {
+    const points = shapes.get(id)!.getAttribute("position");
+    const seam = new Set<string>();
+    for (let i = 0; i < points.count; i++) {
+      if (Math.abs(points.getX(i) - x) < 1e-4) {
+        seam.add(`${points.getY(i).toFixed(4)},${points.getZ(i).toFixed(4)}`);
+      }
+    }
+    return seam;
+  };
+  expect(edge("root", 0.5).size).toBeGreaterThan(0);
+  expect(edge("root", 0.5)).toEqual(edge("tip", -0.5));
+  expect(getConnectedGeometries({ root }, getPartGeometry).size).toBe(0);
+
+  const plow = resolveConnectedAppearance({
+    left: part("wedge", [-1, 1, -2], [0, 1, 0]),
+    center: part("wedge", [0, 1, -2], [0, 1, 0]),
+    right: part("wedge", [1, 1, -2], [0, 1, 0]),
+    sideways: part("wedge", [0, 1, -1], [0, 0, 0]),
+  });
+  expect(plow.get("left")).toEqual({ kind: "armor_plate", t0: 0, t1: 1 });
+  expect(plow.get("center")).toEqual({ kind: "armor_plate", t0: 0, t1: 1 });
+  expect(plow.get("right")).toEqual({ kind: "armor_plate", t0: 0, t1: 1 });
+  expect(plow.has("sideways")).toBe(false);
+});
+
+it("grows a hub from a wheel toward the chassis it hangs on", () => {
+  const frame = part("cube", [0, 1, -1]);
+  const wheel = part("wheel", [-1, 1, -1]);
+  const shapes = getConnectedGeometries({ frame, wheel }, getPartGeometry);
+  shapes.get("wheel")!.computeBoundingBox();
+  expect(shapes.get("wheel")!.boundingBox!.max.x).toBeGreaterThan(0.5);
+  expect(resolveConnectedAppearance({
+    frame: part("cube", [0, 1, -1]),
+    wheel: part("wheel", [-1, 0, -1]),
+  }).get("wheel")).toEqual({ kind: "wheel_hub", toward: [1, 1, 0] });
+  expect(getConnectedGeometries({
+    wheel,
+    far: part("cube", [3, 1, -1]),
+  }, getPartGeometry).has("wheel")).toBe(false);
+});
+
+it("closes the side seam when two shields share a facing", () => {
+  const left = part("shield", [0, 0, -1]);
+  const right = part("shield", [1, 0, -1]);
+  const shapes = getConnectedGeometries({ left, right }, getPartGeometry);
+  shapes.get("left")!.computeBoundingBox();
+  shapes.get("right")!.computeBoundingBox();
+  expect(shapes.get("left")!.boundingBox!.max.x).toBe(0.5);
+  expect(shapes.get("right")!.boundingBox!.min.x).toBe(-0.5);
+});

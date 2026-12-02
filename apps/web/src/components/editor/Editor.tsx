@@ -124,7 +124,7 @@ const Editor = () => {
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-slate-100">
+    <div data-touch-chrome="" className="relative h-full w-full overflow-hidden bg-slate-100">
       <Scene />
 
       {/* Floating Minimal Top Bar */}

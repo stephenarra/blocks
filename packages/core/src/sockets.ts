@@ -220,6 +220,13 @@ export function buildAssemblyTopology(parts: Readonly<Record<string, TopologyPar
         }
       }
     }
+    // Wheels hung in a diagonal well are held by a suspension strut rather than
+    // a face-to-face mate. A wheel never hosts another part, so one pass suffices.
+    for (const [id, part] of Object.entries(parts)) {
+      if (part.kind !== "wheel" || connected.has(id)) continue;
+      const hostId = findWheelSuspensionHost(parts, id);
+      if (hostId && connected.has(hostId)) connected.add(id);
+    }
     return connected;
   }
 
@@ -231,6 +238,135 @@ export function buildAssemblyTopology(parts: Readonly<Record<string, TopologyPar
 
   return { partAt, neighbor, mates, connectedTo, worldPorts, openMirrorPosition };
 }
+
+/**
+ * Where a forward-rolling wheel may hang. Offset is wheel position minus
+ * the chassis cell. The axle stays on X.
+ *
+ * - Beside `(±1, 0, 0)`: a straight hub into the side of the block.
+ * - Under `(0, -1, 0)`: a vertical strut, wheel in the block's shadow.
+ * - Well `(±1, -1, 0)` and corner `(±1, -1, ±1)`: one step out and one
+ *   step down. This is the Boulder Shove stance — body up, wheels low and
+ *   wide. The corner wells on a single raised block are those four wheel
+ *   cells, so they can be placed without a side rail. A nearer rail wins
+ *   the strut when one is added.
+ *
+ * Not mounts: above the body, straight ahead or behind (plow and thruster
+ * lanes), or a same-height diagonal that neither supports the body nor
+ * meets an axle.
+ */
+export const WHEEL_MOUNT_OFFSETS: readonly (readonly [number, number, number])[] = [
+  [1, 0, 0],
+  [-1, 0, 0],
+  [0, -1, 0],
+  [1, -1, 0],
+  [-1, -1, 0],
+  [1, -1, -1],
+  [1, -1, 1],
+  [-1, -1, -1],
+  [-1, -1, 1],
+];
+
+const WHEEL_MOUNT_KEYS = new Set(WHEEL_MOUNT_OFFSETS.map(([x, y, z]) => `${x},${y},${z}`));
+
+/** Higher is a closer, more upright hang. `null` when the cells are not a wheel mount. */
+export const wheelMountScore = (
+  host: readonly [number, number, number],
+  wheel: readonly [number, number, number]
+): number | null => {
+  const dx = wheel[0] - host[0];
+  const dy = wheel[1] - host[1];
+  const dz = wheel[2] - host[2];
+  if (!WHEEL_MOUNT_KEYS.has(`${dx},${dy},${dz}`)) return null;
+  const manhattan = Math.abs(dx) + Math.abs(dy) + Math.abs(dz);
+  return (4 - manhattan) * 5 + -dy * 4;
+};
+
+/** True when a part can host structural or wheel-suspension attachments. */
+export const canPartHostAttachments = (kind: string): boolean =>
+  kind !== "wheel" && kind !== "thruster";
+
+/**
+ * Chassis cell a wheel at `position` would hang from. Face contact outranks a
+ * diagonal well, and a host above the wheel outranks one beside it.
+ */
+export const findWheelSuspensionHostAt = (
+  parts: Readonly<Record<string, Pick<Part, "kind" | "position">>>,
+  position: Position,
+  excludeId?: string
+): string | undefined => {
+  let bestId: string | undefined;
+  let bestScore = -Infinity;
+  for (const [id, part] of Object.entries(parts)) {
+    if (id === excludeId || !canPartHostAttachments(part.kind)) continue;
+    const score = wheelMountScore(part.position, position);
+    if (score === null || score <= bestScore) continue;
+    bestScore = score;
+    bestId = id;
+  }
+  return bestId;
+};
+
+/**
+ * Chassis cell an existing wheel is hung from. Face contact outranks a diagonal
+ * well, and a host above the wheel outranks one beside it.
+ */
+export const findWheelSuspensionHost = (
+  parts: Readonly<Record<string, Pick<Part, "kind" | "position">>>,
+  wheelId: string
+): string | undefined => {
+  const wheel = parts[wheelId];
+  if (!wheel || wheel.kind !== "wheel") return undefined;
+  return findWheelSuspensionHostAt(parts, wheel.position, wheelId);
+};
+
+export interface WheelWellCandidate {
+  position: Position;
+  hostPartId: string;
+  normal: [number, number, number];
+  score: number;
+}
+
+/**
+ * Computes open diagonal wheel-well cells around `parts`, deduplicated by cell
+ * using `wheelMountScore` so the closest/most-upright chassis host wins.
+ */
+export const getWheelWellCandidates = (
+  parts: Readonly<Record<string, Pick<Part, "kind" | "position">>>,
+  topology: Pick<ReturnType<typeof buildAssemblyTopology>, "partAt">,
+  allowsCell?: (pos: Position) => boolean
+): WheelWellCandidate[] => {
+  const byCoord = new Map<string, WheelWellCandidate>();
+
+  for (const [hostId, host] of Object.entries(parts)) {
+    if (!canPartHostAttachments(host.kind)) continue;
+    for (const offset of WHEEL_MOUNT_OFFSETS) {
+      const manhattan = Math.abs(offset[0]) + Math.abs(offset[1]) + Math.abs(offset[2]);
+      if (manhattan <= 1) continue;
+      const targetPos: Position = [
+        host.position[0] + offset[0],
+        host.position[1] + offset[1],
+        host.position[2] + offset[2],
+      ];
+      if (allowsCell && !allowsCell(targetPos)) continue;
+      if (topology.partAt(targetPos) !== undefined) continue;
+      const score = wheelMountScore(host.position, targetPos);
+      if (score === null) continue;
+      const key = coordKey(targetPos);
+      const existing = byCoord.get(key);
+      if (existing && score <= existing.score) continue;
+      const length = Math.hypot(offset[0], offset[1], offset[2]);
+      byCoord.set(key, {
+        position: targetPos,
+        hostPartId: hostId,
+        normal: [offset[0] / length, offset[1] / length, offset[2] / length],
+        score,
+      });
+    }
+  }
+
+  return Array.from(byCoord.values());
+};
 
 const hasMatingPortAtRotation = (
   candidateKind: string,
@@ -272,12 +408,25 @@ export const computeBestSocketRotation = (
     if (hostNormal[0] < 0) return [0, 0, 2];
   }
 
-  // Shield special-case: orient curved bumper outward along the host normal
+  // Wheels roll forward: keep the axle on X and let a hub port meet the host.
+  if (candidateKind === "wheel") {
+    const axle: QuarterTurn = [0, 0, 0];
+    if (hasMatingPortAtRotation(candidateKind, axle, hostPort, hostNormal)) return axle;
+  }
+
+  // Shield face is local -Z. Point it outward, including roofs and belly plates.
   if (candidateKind === "shield") {
-    if (hostNormal[2] < 0) return [0, 0, 0]; // nose
-    if (hostNormal[0] > 0) return [0, 3, 0]; // starboard
-    if (hostNormal[0] < 0) return [0, 1, 0]; // port
-    if (hostNormal[2] > 0) return [0, 2, 0]; // rear
+    const facing: QuarterTurn | null =
+      hostNormal[1] > 0 ? [1, 0, 0]
+      : hostNormal[1] < 0 ? [3, 0, 0]
+      : hostNormal[2] < 0 ? [0, 0, 0]
+      : hostNormal[0] > 0 ? [0, 3, 0]
+      : hostNormal[0] < 0 ? [0, 1, 0]
+      : hostNormal[2] > 0 ? [0, 2, 0]
+      : null;
+    if (facing && hasMatingPortAtRotation(candidateKind, facing, hostPort, hostNormal)) {
+      return facing;
+    }
   }
 
   for (const rot of CANDIDATE_ROTATIONS) {
@@ -326,6 +475,27 @@ export const getOpenSockets = (
     }
   }
 
+  // Diagonal wheel wells are not face ports. Offer them beside the port sockets,
+  // and keep a face mount when both claim the same cell.
+  if (candidateKind === "wheel") {
+    for (const well of getWheelWellCandidates(parts, topology)) {
+      const key = coordKey(well.position);
+      const existing = byTarget.get(key);
+      if (existing) {
+        const prev = parts[existing.hostPartId];
+        const prevScore = prev ? wheelMountScore(prev.position, well.position) : null;
+        if (prevScore === null || well.score <= prevScore) continue;
+      }
+      byTarget.set(key, {
+        position: well.position,
+        hostPartId: well.hostPartId,
+        hostNormal: well.normal,
+        autoRotation: [0, 0, 0],
+        isDeck: well.position[1] === 0,
+      });
+    }
+  }
+
   return Array.from(byTarget.values());
 };
 
@@ -368,6 +538,10 @@ export const evaluateSocketPlacement = (
       }
     }
     if (mated) break;
+  }
+
+  if (!mated && candidateKind === "wheel") {
+    mated = findWheelSuspensionHostAt(parts, targetPos) !== undefined;
   }
 
   if (!mated) {

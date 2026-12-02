@@ -512,6 +512,9 @@ describe("@blocks/core Yjs codec", () => {
     // Magnetic Auto-Orient flares wedges outward and aligns domes/cylinders to hit face normal
     expect(getAutoRotationForNormal("wedge", [-1, 0, 0])).toEqual([0, 2, 0]);
     expect(getAutoRotationForNormal("wedge", [0, 0, 1])).toEqual([0, 3, 0]);
+    expect(getAutoRotationForNormal("wedge", [0, 1, 0])).toEqual([0, 0, 1]);
+    expect(getAutoRotationForNormal("wedge", [0, -1, 0])).toEqual([0, 0, 3]);
+    expect(getAutoRotationForNormal("wheel", [1, 0, 0])).toEqual([0, 0, 0]);
     expect(getAutoRotationForNormal("dome", [1, 0, 0])).toEqual([0, 0, 3]);
     expect(getAutoRotationForNormal("dome", [0, 0, 1])).toEqual([1, 0, 0]);
 

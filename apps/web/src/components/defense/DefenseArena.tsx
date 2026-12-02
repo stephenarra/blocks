@@ -95,7 +95,7 @@ export default function DefenseArena({ code, leading }: DefenseArenaProps) {
   };
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
+    <div data-touch-chrome="" className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
       <DefenseScene
         state={state}
         selectedKind={selectedKind}

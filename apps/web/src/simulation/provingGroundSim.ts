@@ -218,7 +218,9 @@ export class ProvingGroundSimulation {
         colDesc = RAPIER.ColliderDesc.cuboid(0.49, 0.49, 0.49);
       }
 
-      if (sp.part.rotation) {
+      // Armor is still a unit cube collider, so its slope rotation would only
+      // shuffle identical contact points and throw tuned courses off line.
+      if (sp.part.rotation && kind !== "wedge") {
         tempEuler.set(
           sp.part.rotation[0] * (Math.PI / 2),
           sp.part.rotation[1] * (Math.PI / 2),

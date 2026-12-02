@@ -293,7 +293,7 @@ export const ShipyardWorkspace: React.FC = () => {
   }
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-[#060913] text-slate-100">
+    <div data-touch-chrome="" className="relative h-[100dvh] w-full overflow-hidden bg-[#060913] text-slate-100">
       {/* Full-Bleed 3D Space Dock / Flight Canvas */}
       <ShipyardCanvas
         parts={parts}

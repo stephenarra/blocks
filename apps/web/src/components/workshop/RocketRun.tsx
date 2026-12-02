@@ -8,6 +8,7 @@ import {
   type FlightHudSnapshot,
   type RocketCanvasProps,
 } from "@/components/shipyard/ShipyardCanvas";
+import { HoldButton } from "@/components/shared/HoldButton";
 import { playLaunchSound } from "@/lib/sound";
 import { EMPTY_FLIGHT_INPUT, type FlightInput } from "@/simulation/shipFlight";
 
@@ -68,7 +69,7 @@ export function RocketRun({
   }, [onExit]);
 
   return (
-    <div className="relative h-[100dvh] w-full overflow-hidden bg-slate-950 text-slate-100">
+    <div data-touch-chrome="" className="relative h-[100dvh] w-full overflow-hidden bg-slate-950 text-slate-100">
       <RocketCanvas
         key={flightRunId}
         parts={parts}
@@ -142,44 +143,30 @@ export function RocketRun({
       {flightHud.status === "flying" && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between p-4 sm:p-6">
           <div className="pointer-events-auto flex items-center gap-2 sm:hidden">
-            <button
-              type="button"
+            <HoldButton
               aria-label="Steer left"
-              onPointerDown={() => {
+              onHoldStart={() => {
                 touchInputRef.current.steer = -1;
               }}
-              onPointerUp={() => {
+              onHoldEnd={() => {
                 touchInputRef.current.steer = 0;
               }}
-              onPointerCancel={() => {
-                touchInputRef.current.steer = 0;
-              }}
-              onPointerLeave={() => {
-                touchInputRef.current.steer = 0;
-              }}
-              className="flex h-14 w-14 touch-none items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-xl font-bold text-white active:bg-sky-500/40"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-xl font-bold text-white active:bg-sky-500/40"
             >
               ◀
-            </button>
-            <button
-              type="button"
+            </HoldButton>
+            <HoldButton
               aria-label="Steer right"
-              onPointerDown={() => {
+              onHoldStart={() => {
                 touchInputRef.current.steer = 1;
               }}
-              onPointerUp={() => {
+              onHoldEnd={() => {
                 touchInputRef.current.steer = 0;
               }}
-              onPointerCancel={() => {
-                touchInputRef.current.steer = 0;
-              }}
-              onPointerLeave={() => {
-                touchInputRef.current.steer = 0;
-              }}
-              className="flex h-14 w-14 touch-none items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-xl font-bold text-white active:bg-sky-500/40"
+              className="flex h-14 w-14 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900/80 text-xl font-bold text-white active:bg-sky-500/40"
             >
               ▶
-            </button>
+            </HoldButton>
           </div>
 
           <div className="mx-auto hidden rounded-full border border-slate-800/80 bg-slate-950/75 px-4 py-1.5 text-xs text-slate-300 backdrop-blur-md sm:flex sm:items-center sm:gap-3">
@@ -202,45 +189,33 @@ export function RocketRun({
           </div>
 
           <div className="pointer-events-auto flex items-center gap-2 sm:hidden">
-            <button
-              type="button"
-              onPointerDown={() => {
+            <HoldButton
+              aria-label="Boost"
+              onHoldStart={() => {
                 touchInputRef.current.boost = 1;
               }}
-              onPointerUp={() => {
+              onHoldEnd={() => {
                 touchInputRef.current.boost = 0;
               }}
-              onPointerCancel={() => {
-                touchInputRef.current.boost = 0;
-              }}
-              onPointerLeave={() => {
-                touchInputRef.current.boost = 0;
-              }}
-              className="flex h-14 w-14 touch-none flex-col items-center justify-center rounded-2xl border border-sky-400/60 bg-sky-500/30 text-xs font-bold text-sky-100 active:bg-sky-500/60"
+              className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border border-sky-400/60 bg-sky-500/30 text-xs font-bold text-sky-100 active:bg-sky-500/60"
             >
               <Flame className="h-5 w-5" />
               BOOST
-            </button>
+            </HoldButton>
             {flightHud.hasBlasters && (
-              <button
-                type="button"
-                onPointerDown={() => {
+              <HoldButton
+                aria-label="Fire"
+                onHoldStart={() => {
                   touchInputRef.current.fire = true;
                 }}
-                onPointerUp={() => {
+                onHoldEnd={() => {
                   touchInputRef.current.fire = false;
                 }}
-                onPointerCancel={() => {
-                  touchInputRef.current.fire = false;
-                }}
-                onPointerLeave={() => {
-                  touchInputRef.current.fire = false;
-                }}
-                className="flex h-14 w-14 touch-none flex-col items-center justify-center rounded-2xl border border-amber-400/60 bg-amber-500/30 text-xs font-bold text-amber-100 active:bg-amber-500/60"
+                className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl border border-amber-400/60 bg-amber-500/30 text-xs font-bold text-amber-100 active:bg-amber-500/60"
               >
                 <Zap className="h-5 w-5" />
                 FIRE
-              </button>
+              </HoldButton>
             )}
           </div>
         </div>

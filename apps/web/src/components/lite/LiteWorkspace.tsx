@@ -43,6 +43,7 @@ import {
   DEFAULT_LAYER_ID,
   encodeSceneState,
   getExperienceProfile,
+  normalizePartsToFloor,
   getProvingTrial,
   GRAVITY_PRESETS,
   GRIP_PRESETS,
@@ -67,6 +68,7 @@ import type {
 } from "@/simulation/provingGroundSim";
 import { useWorkshopDrafts } from "@/components/workshop/WorkshopDrafts";
 import { WorkshopNavigation } from "@/components/workshop/WorkshopNavigation";
+import { HoldButton } from "@/components/shared/HoldButton";
 import { api } from "@/utils/api";
 import { signInApp } from "@/lib/auth-client";
 import {
@@ -272,7 +274,7 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
       }
 
       playSnapSound();
-      setCurrentParts(next);
+      setCurrentParts(normalizePartsToFloor(next));
     },
     [parts, activePartKind, setCurrentParts]
   );
@@ -527,7 +529,7 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
   }
 
   return (
-    <div className={`${styles.workshop} relative h-[100dvh] w-full overflow-hidden`}>
+    <div data-touch-chrome="" className={`${styles.workshop} relative h-[100dvh] w-full overflow-hidden`}>
       {/* Full-Bleed 3D Canvas */}
       <LiteCanvas
         trialId={trialId}
@@ -1066,61 +1068,48 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
 
               {/* Touch / Mouse 3D Pilot Steer Controls */}
               <div className="flex items-center gap-1">
-                <button
-                  type="button"
+                <HoldButton
                   aria-label="Steer left"
-                  onPointerDown={() => {
+                  onHoldStart={() => {
                     pilotControlsRef.current.steer = -1;
                   }}
-                  onPointerUp={() => {
+                  onHoldEnd={() => {
                     pilotControlsRef.current.steer = 0;
                   }}
-                  onPointerLeave={() => {
-                    pilotControlsRef.current.steer = 0;
-                  }}
-                  className={`${styles.key} flex h-13 w-10 items-center justify-center touch-none sm:w-11`}
+                  className={`${styles.key} flex h-13 w-10 items-center justify-center sm:w-11`}
                 >
                   <ChevronLeft className="h-5 w-5" />
-                </button>
-                <button
-                  type="button"
+                </HoldButton>
+                <HoldButton
                   aria-label="Steer right"
-                  onPointerDown={() => {
+                  onHoldStart={() => {
                     pilotControlsRef.current.steer = 1;
                   }}
-                  onPointerUp={() => {
+                  onHoldEnd={() => {
                     pilotControlsRef.current.steer = 0;
                   }}
-                  onPointerLeave={() => {
-                    pilotControlsRef.current.steer = 0;
-                  }}
-                  className={`${styles.key} flex h-13 w-10 items-center justify-center touch-none sm:w-11`}
+                  className={`${styles.key} flex h-13 w-10 items-center justify-center sm:w-11`}
                 >
                   <ChevronRight className="h-5 w-5" />
-                </button>
+                </HoldButton>
               </div>
 
               {diagnostics.thrusterCount > 0 && (
-                <button
-                  type="button"
-                  onPointerDown={() => {
+                <HoldButton
+                  onHoldStart={() => {
                     pilotControlsRef.current.boost = true;
                     setBoostActive(true);
                   }}
-                  onPointerUp={() => {
-                    pilotControlsRef.current.boost = false;
-                    setBoostActive(false);
-                  }}
-                  onPointerLeave={() => {
+                  onHoldEnd={() => {
                     pilotControlsRef.current.boost = false;
                     setBoostActive(false);
                   }}
                   data-firing={boostActive}
-                  className={`${styles.action} touch-none flex h-13 flex-1 items-center justify-center gap-2 px-2 py-3 text-sm`}
+                  className={`${styles.action} flex h-13 flex-1 items-center justify-center gap-2 px-2 py-3 text-sm`}
                 >
                   <Flame className="h-5 w-5 fill-current" />
                   <span>BOOST</span>
-                </button>
+                </HoldButton>
               )}
 
               <button

@@ -38,6 +38,69 @@
   [role="button"]:not([aria-disabled="true"]) {
     cursor: pointer;
   }
+
+  /* iOS long-press turns a control's label into a text selection and callout.
+     A tap or hold should stay a control; typed fields opt back in below. */
+  :is(
+      button,
+      [role="button"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="menuitemcheckbox"],
+      [role="menuitemradio"],
+      [role="switch"],
+      [role="checkbox"],
+      [role="radio"],
+      [role="option"],
+      summary
+    ),
+  :is(
+      button,
+      [role="button"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="menuitemcheckbox"],
+      [role="menuitemradio"],
+      [role="switch"],
+      [role="checkbox"],
+      [role="radio"],
+      [role="option"],
+      summary
+    )
+    * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  [data-touch="hold"],
+  [data-touch="hold"] * {
+    touch-action: none;
+  }
+
+  [data-touch-chrome] {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+
+  [data-touch-chrome],
+  [data-touch-chrome] * {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  :is(input, textarea, select, [contenteditable="true"]),
+  [data-touch-chrome] :is(input, textarea, select, [contenteditable="true"]),
+  [data-touch-chrome] :is(input, textarea, select, [contenteditable="true"]) * {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+    touch-action: auto;
+  }
 }
 
 @layer components {

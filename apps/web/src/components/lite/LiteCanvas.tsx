@@ -631,6 +631,14 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
     [sockets, hoveredSocketId]
   );
 
+  // Wheel wells hang one cell below a ground-level body. Drop the build floor
+  // while placing wheels so those connectors sit on the pad and the body is
+  // shown raised above them.
+  const buildFloor = useMemo(() => {
+    if (phase !== "build" || removeMode || activePartKind !== "wheel") return minY;
+    return sockets.reduce((floor, socket) => Math.min(floor, socket.position[1]), minY);
+  }, [phase, removeMode, activePartKind, sockets, minY]);
+
   const orbitTarget = useMemo<Position>(() => {
     if (cameraView === "scout" && trial.scoutTargetPos) {
       return trial.scoutTargetPos;
@@ -746,7 +754,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
   // Center of mass in build-pad space
   const comLocal: Position = [
     diagnostics.centerOfMass[0],
-    diagnostics.centerOfMass[1] - minY + 0.5,
+    diagnostics.centerOfMass[1] - buildFloor + 0.5,
     diagnostics.centerOfMass[2],
   ];
 
@@ -828,7 +836,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
           {Object.entries(parts).map(([id, part]) => {
             const localPos: Position = [
               part.position[0],
-              part.position[1] - minY + 0.5,
+              part.position[1] - buildFloor + 0.5,
               part.position[2],
             ];
             return (
@@ -875,7 +883,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
             const isHovered = socket.id === hoveredSocketId;
             const localPos: Position = [
               socket.position[0],
-              socket.position[1] - minY + 0.5,
+              socket.position[1] - buildFloor + 0.5,
               socket.position[2],
             ];
             return (
@@ -917,7 +925,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
                 raycast={NO_RAYCAST}
                 position={[
                   hoveredSocket.position[0] - hoveredSocket.normal[0] * 0.49,
-                  hoveredSocket.position[1] - minY + 0.5 - hoveredSocket.normal[1] * 0.49,
+                  hoveredSocket.position[1] - buildFloor + 0.5 - hoveredSocket.normal[1] * 0.49,
                   hoveredSocket.position[2] - hoveredSocket.normal[2] * 0.49,
                 ]}
                 quaternion={new THREE.Quaternion().setFromUnitVectors(
@@ -940,7 +948,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
                 }}
                 position={[
                   hoveredSocket.position[0],
-                  hoveredSocket.position[1] - minY + 0.5,
+                  hoveredSocket.position[1] - buildFloor + 0.5,
                   hoveredSocket.position[2],
                 ]}
               />
@@ -957,7 +965,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
                   }}
                   position={[
                     hoveredSocket.mirrorPosition[0],
-                    hoveredSocket.mirrorPosition[1] - minY + 0.5,
+                    hoveredSocket.mirrorPosition[1] - buildFloor + 0.5,
                     hoveredSocket.mirrorPosition[2],
                   ]}
                 />

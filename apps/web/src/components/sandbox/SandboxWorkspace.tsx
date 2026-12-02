@@ -149,7 +149,7 @@ const SandboxInner = ({
   );
 
   return (
-    <div className="relative h-[100dvh] w-screen overflow-hidden bg-slate-100">
+    <div data-touch-chrome="" className="relative h-[100dvh] w-screen overflow-hidden bg-slate-100">
       <Scene />
 
       {/* Floating Top Bar: Back + Live Status + Pause/Play + Live Spawners */}

@@ -20,18 +20,22 @@ describe("ShipFlightEngine (Stage 2 Space Flight)", () => {
     const core = createBlankCoreParts();
     const [cockpit] = Object.values(core);
     const frame: Part = { ...cockpit!, kind: "cube", position: [1, 0, 0] };
-    const wheel: Part = { ...frame, kind: "wheel", position: [2, 0, 0], rotation: [0, 0, 0] };
-    const parts = { ...core, frame, wheel };
+    const wheel: Part = { ...cockpit!, kind: "wheel", position: [0, 0, 1], rotation: [0, 0, 0] };
+    const nozzle: Part = { ...frame, kind: "thruster", position: [2, 0, 0], rotation: [0, 0, 0] };
+    const parts = { ...core, frame, wheel, nozzle };
     const ship = new ShipFlightEngine(parts);
     const rocket = new ShipFlightEngine(parts, {}, 1337, "faces");
 
-    expect(ship.liveParts.has("wheel")).toBe(false);
+    expect(ship.liveParts.has("wheel")).toBe(true);
+    expect(ship.liveParts.has("nozzle")).toBe(false);
     expect(rocket.liveParts.has("wheel")).toBe(true);
+    expect(rocket.liveParts.has("nozzle")).toBe(true);
     rocket.step(1 / 60, { steer: 0, boost: 1, fire: false });
     expect(rocket.distance).toBeGreaterThan(0);
     rocket.damagePart("frame", 2);
-    expect(rocket.liveParts.has("wheel")).toBe(false);
-    expect(parts.wheel).toBe(wheel);
+    expect(rocket.liveParts.has("nozzle")).toBe(false);
+    expect(rocket.liveParts.has("wheel")).toBe(true);
+    expect(parts.nozzle).toBe(nozzle);
   });
 
   it("shears off orphaned thruster when its supporting wing breaks and induces pull", () => {

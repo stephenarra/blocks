@@ -69,6 +69,74 @@ describe("@blocks/core sockets & ship diagnostics", () => {
     );
     expect(rightWing?.autoRotation).toEqual([0, 0, 0]);
     expect(leftWing?.autoRotation).toEqual([0, 0, 2]);
+
+    const wheelSockets = getOpenSockets(scene.parts, "wheel");
+    const sideWheel = wheelSockets.find(
+      (s) => s.position[0] === 1 && s.position[1] === 0 && s.position[2] === 0
+    );
+    expect(sideWheel?.autoRotation).toEqual([0, 0, 0]);
+
+    const shieldSockets = getOpenSockets(scene.parts, "shield");
+    const roof = shieldSockets.find(
+      (s) => s.position[0] === 0 && s.position[1] === 1 && s.position[2] === 0
+    );
+    expect(roof?.autoRotation).toEqual([1, 0, 0]);
+  });
+
+  it("snaps a wheel into the corner well under a raised cockpit", () => {
+    const scene = createShipSceneFromBlueprint("core");
+    const core = scene.parts[Object.keys(scene.parts)[0]!]!;
+    const raised = {
+      core: { ...core, position: [0, 1, 0] as [number, number, number] },
+    };
+
+    const sockets = getOpenSockets(raised, "wheel");
+    const well = sockets.find(
+      (socket) => socket.position[0] === 1 && socket.position[1] === 0 && socket.position[2] === -1
+    );
+    expect(well?.autoRotation).toEqual([0, 0, 0]);
+
+    const placement = evaluateSocketPlacement(raised, "wheel", [1, 0, -1], [0, 0, 0]);
+    expect(placement.status).not.toBe("invalid");
+
+    const withWheel: Record<string, Part> = {
+      ...raised,
+      wheel: { ...core, kind: "wheel", position: [1, 0, -1] },
+    };
+    expect(buildAssemblyTopology(withWheel).connectedTo("core").has("wheel")).toBe(true);
+    expect(analyzeShip(withWheel).detachedIds).not.toContain("wheel");
+
+    const ahead = evaluateSocketPlacement(
+      { core },
+      "wheel",
+      [2, 2, 2],
+      [0, 0, 0]
+    );
+    expect(ahead.status).toBe("invalid");
+  });
+
+  it("treats a side-mounted wheel as attached through its hub", () => {
+    const parts: Record<string, Part> = {
+      core: {
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        kind: "cockpit",
+        color: "#38BDF8",
+        layer: DEFAULT_LAYER_ID,
+        material: "glossy",
+      },
+      wheel: {
+        position: [1, 0, 0],
+        rotation: [0, 0, 0],
+        kind: "wheel",
+        color: "#1E293B",
+        layer: DEFAULT_LAYER_ID,
+        material: "matte",
+      },
+    };
+    const diag = analyzeShip(parts);
+    expect(diag.detachedIds).not.toContain("wheel");
+    expect(diag.attachedIds).toContain("wheel");
   });
 
   it("warns on off-center thrust without mirror, and balances cleanly with Mirror X", () => {

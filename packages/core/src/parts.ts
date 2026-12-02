@@ -354,8 +354,14 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     category: "functional",
     physics: { mass: 1.1, friction: 0.12, restitution: 0.18, collider: "cylinder" },
     ports: [
-      { id: "mount", normal: [0, 0, -1], kind: "mount", accepts: ["structural", "axle"] },
-      { id: "axle", normal: [0, 1, 0], kind: "axle", accepts: ["axle", "pin", "structural"] },
+      { id: "axle", normal: [1, 0, 0], kind: "axle", accepts: ["axle", "pin"] },
+      { id: "axle_in", normal: [-1, 0, 0], kind: "axle", accepts: ["axle", "pin"] },
+      { id: "hub_right", normal: [1, 0, 0], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "hub_left", normal: [-1, 0, 0], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "hub_up", normal: [0, 1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "hub_down", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "hub_forward", normal: [0, 0, -1], kind: "mount", accepts: ["structural"] },
+      { id: "hub_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
     ],
     defaultBehaviors: [{ type: "wheel" }],
     budgetCost: 2,
@@ -404,6 +410,8 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
       { id: "mount", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
       { id: "mount_left", normal: [-1, 0, 0], kind: "mount", accepts: ["structural"] },
       { id: "mount_right", normal: [1, 0, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_top", normal: [0, 1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
     ],
     ship: {
       hp: 5,
@@ -659,15 +667,19 @@ export const getAutoRotationForNormal = (
   }
   const [nx, ny, nz] = normal;
 
-  // Wedges flare outward like rocket fins / car spoilers on side faces
+  // Wedge slope runs along local +X (thick face on -X). Point that lip outward.
   if (kind === "wedge") {
     if (nx > 0.5) return [0, 0, 0];
     if (nx < -0.5) return [0, 2, 0];
     if (nz > 0.5) return [0, 3, 0];
     if (nz < -0.5) return [0, 1, 0];
-    if (ny < -0.5) return [2, 0, 0];
+    if (ny > 0.5) return [0, 0, 1];
+    if (ny < -0.5) return [0, 0, 3];
     return [0, 0, 0];
   }
+
+  // Wheels always roll forward: axle stays on local X, hubs reach the host.
+  if (kind === "wheel") return [0, 0, 0];
 
   // Align local +Y axis with the hit face normal (domes, cylinders, plates, arches, etc.)
   if (ny > 0.5) return [0, 0, 0];
@@ -713,6 +725,43 @@ export const rotateVectorByQuarterTurn = (
     const nz = y;
     y = ny;
     z = nz;
+  }
+
+  return [
+    x === 0 ? 0 : x,
+    y === 0 ? 0 : y,
+    z === 0 ? 0 : z,
+  ];
+};
+
+/** Inverse of `rotateVectorByQuarterTurn` (undo X, then Y, then Z). */
+export const unrotateVectorByQuarterTurn = (
+  vec: readonly [number, number, number],
+  rotation?: QuarterTurn | null
+): [number, number, number] => {
+  let [x, y, z] = vec;
+  if (!rotation) return [x, y, z];
+  const rx = ((rotation[0] % 4) + 4) % 4;
+  const ry = ((rotation[1] % 4) + 4) % 4;
+  const rz = ((rotation[2] % 4) + 4) % 4;
+
+  for (let i = 0; i < rx; i++) {
+    const ny = z;
+    const nz = -y;
+    y = ny;
+    z = nz;
+  }
+  for (let i = 0; i < ry; i++) {
+    const nx = -z;
+    const nz = x;
+    x = nx;
+    z = nz;
+  }
+  for (let i = 0; i < rz; i++) {
+    const nx = y;
+    const ny = -x;
+    x = nx;
+    y = ny;
   }
 
   return [

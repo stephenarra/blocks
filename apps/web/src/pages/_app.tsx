@@ -13,6 +13,7 @@ import { NextPage } from "next";
 import { Analytics } from "@vercel/analytics/react";
 import { OverlayHost } from "@ui-sdk/react/overlays";
 import HealthCheck from "@/components/shared/HealthCheck";
+import { TouchChrome } from "@/components/shared/TouchChrome";
 
 export type NextApplicationPage<P = any, IP = P> = NextPage<P, IP> & {
   requireAuth?: boolean;
@@ -53,6 +54,7 @@ const MyApp: AppType<{ session: Session | null }> = (props) => {
             <Component {...pageProps} />
           )}
         </main>
+        <TouchChrome />
         <OverlayHost />
         <Analytics />
         <HealthCheck />
