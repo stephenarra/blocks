@@ -3,15 +3,24 @@
 import {
   ArrowDown,
   ArrowUp,
+  BookmarkPlus,
   Cable,
   Lock,
   LockOpen,
   RotateCw,
   X,
 } from "lucide-react";
-import { getPartDefinition } from "@blocks/core";
+import {
+  assemblyToStampDefinition,
+  BUILTIN_DECALS,
+  createKitbashAssemblyFromSelection,
+  getPartDefinition,
+  registerStamp,
+  type DecalId,
+} from "@blocks/core";
 import { Button } from "@ui-sdk/react/button";
 import { cn } from "@/lib/utils";
+import { STAMP_MODE } from "@/stores/editor/store";
 import {
   useActions,
   useLocalState,
@@ -77,11 +86,14 @@ export const PartInspector = () => {
   const { selected } = useLocalState();
   const { parts } = useSharedState();
   const {
+    dispatch,
     updateSelectedProps,
     nudgeSelected,
     rotatePart,
     startWireFromSelected,
     selectCubes,
+    setStampId,
+    setMode,
   } = useActions();
 
   if (selected.length === 0) return null;
@@ -370,6 +382,79 @@ export const PartInspector = () => {
             />
           </>
         )}
+        {/* Surface Decal Picker */}
+        <div className="space-y-1.5 border-t border-slate-100 pt-2">
+          <div className="text-[11px] font-semibold text-slate-600">Decal</div>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() =>
+                dispatch({
+                  type: "update_parts",
+                  ids: [...selected],
+                  patch: { decal: undefined },
+                })
+              }
+              className={cn(
+                "rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition",
+                !part.decal
+                  ? "border-blue-500 bg-blue-50 text-blue-700"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              )}
+            >
+              None
+            </button>
+            {BUILTIN_DECALS.map((d) => {
+              const active = part.decal === d.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() =>
+                    dispatch({
+                      type: "update_parts",
+                      ids: [...selected],
+                      patch: { decal: d.id as DecalId },
+                    })
+                  }
+                  className={cn(
+                    "rounded-md border px-1.5 py-0.5 text-[10px] font-semibold transition",
+                    active
+                      ? "border-blue-500 bg-blue-600 text-white"
+                      : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                  )}
+                >
+                  {d.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Save Selection as Reusable Kitbash Module ("My Parts") */}
+        <Button
+          onClick={() => {
+            const label =
+              selected.length > 1
+                ? `${def.label} Kit (${selected.length})`
+                : `${def.label} Part`;
+            const assembly = createKitbashAssemblyFromSelection(
+              label,
+              parts,
+              selected
+            );
+            if (!assembly) return;
+            dispatch({ type: "add_assembly", assembly });
+            const stamp = assemblyToStampDefinition(assembly);
+            registerStamp(stamp);
+            setStampId(stamp.id);
+            setMode(STAMP_MODE);
+          }}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 text-[11px] font-semibold text-purple-800 hover:bg-purple-100"
+        >
+          <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Save to My Parts</span>
+        </Button>
       </div>
     </aside>
   );

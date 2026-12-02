@@ -17,6 +17,7 @@ import {
 } from "@blocks/core";
 import { Starfield } from "@/components/workshop/Starfield";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
+import { getDecalTexture } from "@/components/editor/parts/decals";
 import { quarterTurnToRadians } from "@/components/editor/parts/geometries";
 import {
   ProvingGroundSimulation,
@@ -47,6 +48,7 @@ export interface LiteCanvasProps {
   runNonce: number;
   previousRoute?: Position[];
   completedRoute?: Position[];
+  highlightedPartIds?: readonly string[];
   pilotControlsRef: React.MutableRefObject<PilotControls>;
   onSnapSocket: (socket: LiteSocket) => void;
   onRemovePart: (partId: string) => void;
@@ -58,6 +60,7 @@ const PartMesh: React.FC<{
   position: Position;
   ghost?: boolean;
   thrusterFiring?: boolean;
+  highlighted?: boolean;
   geometry?: THREE.BufferGeometry;
   onClick?: (e: ThreeEvent<MouseEvent>) => void;
   onContextMenu?: (e: ThreeEvent<MouseEvent>) => void;
@@ -66,6 +69,7 @@ const PartMesh: React.FC<{
   position,
   ghost = false,
   thrusterFiring = false,
+  highlighted = false,
   geometry,
   onClick,
   onContextMenu,
@@ -75,8 +79,19 @@ const PartMesh: React.FC<{
     () => quarterTurnToRadians(part.rotation),
     [part.rotation]
   );
+  const decalTexture = useMemo(
+    () => (!ghost && part.decal ? getDecalTexture(part.decal) : null),
+    [ghost, part.decal]
+  );
 
   const usesWheelPalette = !ghost && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
+  const isBoosterXl = part.kind === "booster_xl";
+  const plumeColor =
+    typeof part.props?.plumeColor === "string"
+      ? part.props.plumeColor
+      : isBoosterXl
+        ? part.color || "#38BDF8"
+        : "#FDBA74";
 
   return (
     <group position={position} rotation={rotation}>
@@ -95,14 +110,51 @@ const PartMesh: React.FC<{
           transparent={ghost}
           opacity={ghost ? 0.45 : 1}
           depthWrite={!ghost}
-          emissive={part.kind === "cockpit" ? "#0284C7" : "#000000"}
-          emissiveIntensity={part.kind === "cockpit" ? 0.12 : 0}
+          emissive={
+            highlighted
+              ? "#F59E0B"
+              : part.kind === "cockpit"
+                ? "#0284C7"
+                : "#000000"
+          }
+          emissiveIntensity={
+            highlighted ? 0.65 : part.kind === "cockpit" ? 0.12 : 0
+          }
         />
       </mesh>
-      {part.kind === "thruster" && thrusterFiring && !ghost && (
-        <mesh position={[0, 0, 0.95]} rotation={[Math.PI / 2, 0, 0]}>
-          <coneGeometry args={[0.32, 1.15, 10]} />
-          <meshBasicMaterial color="#FDBA74" transparent opacity={0.9} />
+      {decalTexture && (
+        <mesh raycast={NO_RAYCAST}>
+          <boxGeometry args={[1.018, 1.018, 1.018]} />
+          <meshStandardMaterial
+            map={decalTexture}
+            transparent
+            alphaTest={0.05}
+            depthWrite={false}
+            polygonOffset
+            polygonOffsetFactor={-1}
+          />
+        </mesh>
+      )}
+      {highlighted && !ghost && (
+        <mesh raycast={NO_RAYCAST}>
+          <boxGeometry args={[1.14, 1.14, 1.14]} />
+          <meshBasicMaterial
+            color="#F59E0B"
+            wireframe
+            transparent
+            opacity={0.9}
+          />
+        </mesh>
+      )}
+      {(part.kind === "thruster" || isBoosterXl) && thrusterFiring && !ghost && (
+        <mesh
+          position={[0, 0, isBoosterXl ? 1.15 : 0.95]}
+          rotation={[Math.PI / 2, 0, 0]}
+        >
+          <coneGeometry
+            args={isBoosterXl ? [0.42, 1.6, 12] : [0.32, 1.15, 10]}
+          />
+          <meshBasicMaterial color={plumeColor} transparent opacity={0.92} />
         </mesh>
       )}
     </group>
@@ -587,6 +639,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
   runNonce,
   previousRoute,
   completedRoute,
+  highlightedPartIds,
   pilotControlsRef,
   onSnapSocket,
   onRemovePart,
@@ -742,6 +795,10 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
   });
 
   const activeSpec = LITE_PART_SPECS[activePartKind];
+  const highlightedSet = useMemo(
+    () => new Set(highlightedPartIds ?? []),
+    [highlightedPartIds]
+  );
   const detachedKey = JSON.stringify(simSnap?.debris.map(({ id }) => id) ?? []);
   const detachedIds = useMemo(() => new Set<string>(JSON.parse(detachedKey)), [detachedKey]);
   const connectedGeometries = useMemo(() => {
@@ -844,6 +901,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
                 key={id}
                 part={part}
                 position={localPos}
+                highlighted={highlightedSet.has(id)}
                 geometry={connectedGeometries.get(id)}
                 onClick={(e) => {
                   e.stopPropagation();
@@ -1018,6 +1076,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
                 part.position[1] - minY + 0.5,
                 part.position[2],
               ]}
+              highlighted={highlightedSet.has(id)}
               geometry={connectedGeometries.get(id)}
               thrusterFiring={simSnap?.firingThrusterIds.includes(id)}
             />

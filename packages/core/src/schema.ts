@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BehaviorInstanceSchema } from "./behaviors";
+import { DecalIdSchema } from "./decals";
 import { DEFAULT_MATERIAL_ID, MaterialIdSchema } from "./materials";
 import {
   DEFAULT_PART_KIND,
@@ -135,6 +136,8 @@ export const PartSchema = z.object({
   label: z.string().optional(),
   /** Optional LEGO-style studded top surface hint */
   studs: z.boolean().optional(),
+  /** Optional surface decal (backward-compatible; omitted when unset) */
+  decal: DecalIdSchema.optional(),
   /** Optional composable runtime behaviors attached to this part (Unity-style components) */
   behaviors: z.array(BehaviorInstanceSchema).optional(),
   props: z.record(z.string(), z.unknown()).optional(),
@@ -247,6 +250,7 @@ export const createDefaultPart = (
     : {}),
   ...(partial.label ? { label: partial.label } : {}),
   ...(partial.studs ? { studs: true } : {}),
+  ...(partial.decal ? { decal: partial.decal } : {}),
   ...(partial.behaviors && partial.behaviors.length > 0
     ? { behaviors: partial.behaviors.map((b) => ({ ...b })) }
     : {}),
@@ -407,6 +411,7 @@ export const CommandSchema = z.discriminatedUnion("type", [
     kind: z.string().optional(),
     rotation: QuarterTurnSchema.optional(),
     scale: Scale3Schema.optional(),
+    decal: DecalIdSchema.optional(),
     props: z.record(z.string(), z.unknown()).optional(),
   }),
   z.object({

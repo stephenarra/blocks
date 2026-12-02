@@ -114,6 +114,27 @@ export const SHIP_PART_KINDS = [
 
 export type ShipPartKind = (typeof SHIP_PART_KINDS)[number];
 
+export const CREATURE_PART_KINDS = [
+  "dorsal_fin",
+  "eye",
+  "fang",
+  "horn",
+  "tail_fin",
+  "canopy",
+  "exhaust_pipe",
+] as const;
+
+export type CreaturePartKind = (typeof CREATURE_PART_KINDS)[number];
+
+export const MECHANICAL_PART_KINDS = [
+  "sawblade",
+  "flipper_arm",
+  "drill_cone",
+  "booster_xl",
+] as const;
+
+export type MechanicalPartKind = (typeof MECHANICAL_PART_KINDS)[number];
+
 export interface PartPhysicsDefaults {
   mass: number;
   friction: number;
@@ -603,6 +624,220 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     defaultProps: { staticBody: true, signalRole: "input", spinTorque: 12 },
     budgetCost: 2,
   },
+  // ── Expressive Creature & Character Detail Parts ───────────────────────────
+  {
+    kind: "dorsal_fin",
+    label: "Dorsal Fin",
+    category: "decor",
+    physics: { mass: 0.35, friction: 0.3, restitution: 0.15, collider: "convex_hull" },
+    ports: [
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      turnTorque: 2,
+      hp: 2,
+      defaultColor: "#334155",
+      defaultMaterial: "glossy",
+      hint: "Swept shark dorsal fin — adds yaw stability & attitude",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "eye",
+    label: "Eye",
+    category: "decor",
+    physics: { mass: 0.2, friction: 0.3, restitution: 0.25, collider: "sphere" },
+    ports: [
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_left", normal: [-1, 0, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_right", normal: [1, 0, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 1,
+      defaultColor: "#F8FAFC",
+      defaultMaterial: "glossy",
+      hint: "Expressive creature eye — snaps onto noses & helmets",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "fang",
+    label: "Fang",
+    category: "decor",
+    physics: { mass: 0.25, friction: 0.3, restitution: 0.2, collider: "convex_hull" },
+    ports: [
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_top", normal: [0, 1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 2,
+      defaultColor: "#F8FAFC",
+      defaultMaterial: "glossy",
+      hint: "Curved tooth/fang — line a bumper for fierce jaws",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "horn",
+    label: "Horn",
+    category: "decor",
+    physics: { mass: 0.3, friction: 0.35, restitution: 0.2, collider: "convex_hull" },
+    ports: [
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 2,
+      defaultColor: "#F59E0B",
+      defaultMaterial: "matte",
+      hint: "Swept bull/dragon horn for roof or nose crests",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "tail_fin",
+    label: "Tail Fin",
+    category: "decor",
+    physics: { mass: 0.4, friction: 0.3, restitution: 0.15, collider: "convex_hull" },
+    ports: [
+      { id: "mount_front", normal: [0, 0, -1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      turnTorque: 2,
+      hp: 2,
+      defaultColor: "#475569",
+      defaultMaterial: "glossy",
+      hint: "Split shark/jet tail stabilizer for rear mounts",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "canopy",
+    label: "Canopy",
+    category: "decor",
+    physics: { mass: 0.5, friction: 0.25, restitution: 0.15, collider: "convex_hull" },
+    ports: [
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 3,
+      defaultColor: "#38BDF8",
+      defaultMaterial: "glass",
+      hint: "Sleek tinted cockpit canopy dome",
+    },
+    budgetCost: 1,
+  },
+  {
+    kind: "exhaust_pipe",
+    label: "Exhaust Pipe",
+    category: "decor",
+    physics: { mass: 0.45, friction: 0.4, restitution: 0.2, collider: "cylinder" },
+    ports: [
+      { id: "mount_front", normal: [0, 0, -1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_left", normal: [-1, 0, 0], kind: "mount", accepts: ["structural"] },
+      { id: "mount_right", normal: [1, 0, 0], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 2,
+      defaultColor: "#94A3B8",
+      defaultMaterial: "metallic",
+      hint: "Chrome hot-rod exhaust stack",
+    },
+    budgetCost: 1,
+  },
+  // ── Mounted Mechanical Toy Parts ───────────────────────────────────────────
+  {
+    kind: "sawblade",
+    label: "Sawblade",
+    category: "functional",
+    physics: { mass: 1.1, friction: 0.2, restitution: 0.45, collider: "cylinder" },
+    ports: [
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "mount_left", normal: [-1, 0, 0], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "mount_right", normal: [1, 0, 0], kind: "mount", accepts: ["structural", "axle"] },
+    ],
+    ship: {
+      firepower: 1,
+      hp: 3,
+      defaultColor: "#E2E8F0",
+      defaultMaterial: "metallic",
+      hint: "Spinning battle saw — deals shear & knockback on contact",
+    },
+    defaultBehaviors: [{ type: "sawblade" }],
+    defaultProps: { shearForce: 18, knockback: 12, radius: 1.55 },
+    budgetCost: 2,
+  },
+  {
+    kind: "flipper_arm",
+    label: "Flipper Arm",
+    category: "functional",
+    physics: { mass: 1.0, friction: 0.35, restitution: 0.5, collider: "box" },
+    ports: [
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural"] },
+    ],
+    ship: {
+      hp: 3,
+      defaultColor: "#F97316",
+      defaultMaterial: "metallic",
+      hint: "Pneumatic battle-bot flipper — launches rivals upward",
+    },
+    defaultBehaviors: [{ type: "flipper" }],
+    defaultProps: { flipForce: 19, radius: 1.8, cooldownSec: 0.9 },
+    budgetCost: 2,
+  },
+  {
+    kind: "drill_cone",
+    label: "Drill Cone",
+    category: "functional",
+    physics: { mass: 1.15, friction: 0.25, restitution: 0.35, collider: "cylinder" },
+    ports: [
+      { id: "mount_back", normal: [0, 0, 1], kind: "mount", accepts: ["structural", "axle"] },
+      { id: "mount_bottom", normal: [0, -1, 0], kind: "mount", accepts: ["structural", "axle"] },
+    ],
+    ship: {
+      firepower: 1,
+      hp: 3,
+      defaultColor: "#FACC15",
+      defaultMaterial: "metallic",
+      hint: "Spinning nose auger — bores through obstacles",
+    },
+    defaultBehaviors: [{ type: "drill" }],
+    defaultProps: { drillForce: 15, radius: 1.5 },
+    budgetCost: 2,
+  },
+  {
+    kind: "booster_xl",
+    label: "Giant Booster",
+    category: "functional",
+    physics: { mass: 1.6, friction: 0.45, restitution: 0.15, collider: "cylinder" },
+    ports: [
+      { id: "mount", normal: [0, 0, -1], kind: "mount", accepts: ["structural"] },
+      { id: "exhaust", normal: [0, 0, 1], kind: "exhaust" },
+    ],
+    ship: {
+      thrust: 24,
+      hp: 3,
+      defaultColor: "#38BDF8",
+      defaultMaterial: "metallic",
+      hint: "Heavy mega-booster with colorable emissive thrust plume",
+    },
+    defaultBehaviors: [
+      {
+        type: "thruster",
+        config: { thrustForce: 34, thrustDir: [0, 0, -1], needsSignal: false },
+      },
+    ],
+    defaultProps: { thrustForce: 34, plumeColor: "#38BDF8" },
+    budgetCost: 3,
+  },
 ];
 
 export const partRegistry = createRegistry(
@@ -680,6 +915,50 @@ export const getAutoRotationForNormal = (
 
   // Wheels always roll forward: axle stays on local X, hubs reach the host.
   if (kind === "wheel") return [0, 0, 0];
+
+  // Forward-facing attachments (local -Z points outward from host surface)
+  if (
+    kind === "eye" ||
+    kind === "fang" ||
+    kind === "sawblade" ||
+    kind === "flipper_arm" ||
+    kind === "drill_cone"
+  ) {
+    if (nz < -0.5) return [0, 0, 0];
+    if (nz > 0.5) return [0, 2, 0];
+    if (nx > 0.5) return [0, 3, 0];
+    if (nx < -0.5) return [0, 1, 0];
+    if (ny > 0.5) return [1, 0, 0];
+    if (ny < -0.5) return [3, 0, 0];
+    return [0, 0, 0];
+  }
+
+  // Aft-facing attachments (local +Z exhaust/tail points outward from host surface)
+  if (
+    kind === "booster_xl" ||
+    kind === "thruster" ||
+    kind === "tail_fin" ||
+    kind === "exhaust_pipe"
+  ) {
+    if (nz > 0.5) return [0, 0, 0];
+    if (nz < -0.5) return [0, 2, 0];
+    if (nx > 0.5) return [0, 1, 0];
+    if (nx < -0.5) return [0, 3, 0];
+    if (ny > 0.5) return [3, 0, 0];
+    if (ny < -0.5) return [1, 0, 0];
+    return [0, 0, 0];
+  }
+
+  // Dorsal/top-mounted creature & cockpit details stay upright on top faces
+  if (kind === "dorsal_fin" || kind === "horn" || kind === "canopy") {
+    if (ny > 0.5) return [0, 0, 0];
+    if (ny < -0.5) return [2, 0, 0];
+    if (nx > 0.5) return [0, 0, 3];
+    if (nx < -0.5) return [0, 0, 1];
+    if (nz > 0.5) return [1, 0, 0];
+    if (nz < -0.5) return [3, 0, 0];
+    return [0, 0, 0];
+  }
 
   // Align local +Y axis with the hit face normal (domes, cylinders, plates, arches, etc.)
   if (ny > 0.5) return [0, 0, 0];

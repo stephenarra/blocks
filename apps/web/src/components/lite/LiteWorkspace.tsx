@@ -36,6 +36,9 @@ import {
 import {
   AIR_PRESETS,
   analyzeContraption,
+  analyzePhysicsCoach,
+  applyCoachPatchToParts,
+  buildContraptionFromPrompt,
   coordKey,
   createBlankCoreParts,
   createSpaceflightStarterParts,
@@ -57,6 +60,7 @@ import {
   type LitePartKind,
   type LiteSocket,
   type Part,
+  type PhysicsCoachPatch,
   type Position,
   type ProvingTrialId,
 } from "@blocks/core";
@@ -137,6 +141,10 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
   const [runNonce, setRunNonce] = useState(0);
   const [simSnap, setSimSnap] = useState<ProvingSimSnapshot | null>(null);
   const [boostActive, setBoostActive] = useState(false);
+  const [hoveredCoachPatchId, setHoveredCoachPatchId] = useState<string | null>(null);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [promptInput, setPromptInput] = useState("");
+  const [promptStatus, setPromptStatus] = useState<string | null>(null);
   const [lastCanyonAttempt, setLastCanyonAttempt] = useState<CanyonAttempt | null>(null);
   const [canyonResult, setCanyonResult] = useState<CanyonAttempt | null>(null);
   const canyonRecording = useRef<CanyonAttempt | null>(null);
@@ -162,6 +170,31 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
     () => analyzeContraption(parts, environment),
     [parts, environment]
   );
+
+  const coachReport = useMemo(() => {
+    if (phase !== "run" || !simSnap || simSnap.status === "running") {
+      return null;
+    }
+    return analyzePhysicsCoach(parts, {
+      telemetry: simSnap.telemetry,
+      environment,
+    });
+  }, [phase, simSnap, parts, environment]);
+
+  const highlightedPartIds = useMemo(() => {
+    if (!coachReport) return undefined;
+    if (hoveredCoachPatchId) {
+      const activePatch = coachReport.patches.find(
+        (p) => p.id === hoveredCoachPatchId
+      );
+      if (activePatch && activePatch.highlightPartIds.length > 0) {
+        return activePatch.highlightPartIds;
+      }
+    }
+    return coachReport.offendingPartIds.length > 0
+      ? coachReport.offendingPartIds
+      : undefined;
+  }, [coachReport, hoveredCoachPatchId]);
 
   const cycleGravity = useCallback(() => {
     setEnvByTrial((prev) => {
@@ -225,6 +258,32 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
     playEraseSound();
     setCurrentParts(createBlankCoreParts());
   }, [setCurrentParts]);
+
+  const handleApplyCoachPatch = useCallback(
+    (patch: PhysicsCoachPatch) => {
+      playSnapSound();
+      const patched = applyCoachPatchToParts(parts, patch);
+      setCurrentParts(patched);
+      setHoveredCoachPatchId(null);
+      setSimSnap(null);
+      setCanyonResult(null);
+      setRunNonce((n) => n + 1);
+    },
+    [parts, setCurrentParts]
+  );
+
+  const handleBuildFromPrompt = useCallback(
+    (rawText: string) => {
+      const trimmed = rawText.trim();
+      if (!trimmed) return;
+      playSnapSound();
+      const result = buildContraptionFromPrompt(trimmed);
+      setCurrentParts(result.parts);
+      setPromptStatus(`${result.title} — ${result.summary}`);
+      setPromptOpen(false);
+    },
+    [setCurrentParts]
+  );
 
   const handleSelectTrial = useCallback((nextId: ProvingTrialId) => {
     setSpaceflight(false);
@@ -545,6 +604,7 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
         runNonce={runNonce}
         previousRoute={previousCanyonAttempt?.route}
         completedRoute={phase === "run" ? canyonResult?.route : undefined}
+        highlightedPartIds={highlightedPartIds}
         pilotControlsRef={pilotControlsRef}
         onSnapSocket={handleSnapSocket}
         onRemovePart={handleRemovePart}
@@ -968,6 +1028,52 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
                 )}
               </div>
             )}
+            {coachReport && coachReport.patches.length > 0 && (
+              <div
+                data-testid="physics-coach"
+                className="space-y-2 rounded-xl border border-amber-300/70 bg-amber-50/90 p-3 text-left"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-amber-900">
+                    <Sparkles className="h-3.5 w-3.5 text-amber-600" />
+                    Physics Coach
+                  </span>
+                  <span className="text-[11px] font-semibold text-amber-800">
+                    1-tap fix &amp; re-test
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-slate-900">
+                  {coachReport.headline}
+                </p>
+                <p className="text-[11px] leading-snug text-slate-700">
+                  {coachReport.summary}
+                </p>
+                <div className="flex flex-col gap-1.5 pt-0.5">
+                  {coachReport.patches.map((patch) => (
+                    <button
+                      key={patch.id}
+                      type="button"
+                      onMouseEnter={() => setHoveredCoachPatchId(patch.id)}
+                      onMouseLeave={() => setHoveredCoachPatchId(null)}
+                      onFocus={() => setHoveredCoachPatchId(patch.id)}
+                      onBlur={() => setHoveredCoachPatchId(null)}
+                      onClick={() => handleApplyCoachPatch(patch)}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-amber-300 bg-white px-2.5 py-2 text-left text-xs font-bold text-slate-900 shadow-sm transition hover:border-amber-500 hover:bg-amber-50"
+                    >
+                      <span className="min-w-0">
+                        <span className="block">{patch.title}</span>
+                        <span className="block text-[10px] font-medium text-slate-500">
+                          {patch.reason}
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-md bg-amber-500 px-2 py-1 text-[10px] font-extrabold text-white">
+                        Apply &amp; Run
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex w-full items-center justify-center gap-2 pt-1">
               <button
                 type="button"
@@ -993,10 +1099,86 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
       {/* Bottom Floating Dock */}
       <div className={`${styles.footer} pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-1.5 p-3 sm:p-4`}>
         {phase === "build" && (
-          <div className={`${styles.readout} px-2 py-1 text-center text-xs font-medium`}>
-            {removeMode
-              ? "Tap any part to pop it off • Drag sky to orbit"
-              : `${LITE_PART_SPECS[activePartKind].shortHint} • Tap blue dots to snap`}
+          <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+            {promptOpen && (
+              <form
+                data-testid="prompt-cobuilder-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleBuildFromPrompt(promptInput);
+                }}
+                className={`${styles.panel} flex w-full max-w-lg flex-col gap-2 p-2.5`}
+              >
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={promptInput}
+                    onChange={(e) => setPromptInput(e.target.value)}
+                    placeholder="e.g. shark car with a spinning saw and giant blue boosters"
+                    aria-label="Describe a contraption to build"
+                    className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className={`${styles.action} shrink-0 px-3 py-1.5 text-xs`}
+                  >
+                    Build
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBuildFromPrompt(
+                        "shark car with a spinning saw on the front and giant blue boosters"
+                      )
+                    }
+                    className="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-900 hover:bg-sky-200"
+                  >
+                    Shark Saw Car
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBuildFromPrompt(
+                        "battle bot with a flipper and hazard stripes"
+                      )
+                    }
+                    className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900 hover:bg-amber-200"
+                  >
+                    Flipper Battle Bot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleBuildFromPrompt(
+                        "monster truck with horns, drill, and red flames"
+                      )
+                    }
+                    className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-900 hover:bg-rose-200"
+                  >
+                    Horned Drill Rig
+                  </button>
+                </div>
+              </form>
+            )}
+            <div className="flex items-center gap-1.5">
+              <div className={`${styles.readout} px-2 py-1 text-center text-xs font-medium`}>
+                {promptStatus
+                  ? promptStatus
+                  : removeMode
+                    ? "Tap any part to pop it off • Drag sky to orbit"
+                    : `${LITE_PART_SPECS[activePartKind].shortHint} • Tap blue dots to snap`}
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromptOpen((open) => !open)}
+                className={`${styles.key} flex items-center gap-1 px-2.5 py-1 text-xs font-bold`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                <span>AI Build</span>
+              </button>
+            </div>
           </div>
         )}
 

@@ -494,6 +494,130 @@ const createFanBehavior = (): PartBehavior => ({
   },
 });
 
+const createSawbladeBehavior = (): PartBehavior => {
+  const cooldowns = new WeakMap<object, Map<string, number>>();
+  return {
+    kind: "sawblade",
+    onTick: (dt, _input, ctx) => {
+      let map = cooldowns.get(ctx.part);
+      if (!map) {
+        map = new Map<string, number>();
+        cooldowns.set(ctx.part, map);
+      }
+      for (const [id, remaining] of map.entries()) {
+        if (remaining <= dt) map.delete(id);
+        else map.set(id, remaining - dt);
+      }
+
+      const shearForce = Number(readParam(ctx, "shearForce", 18)) || 18;
+      const knockback = Number(readParam(ctx, "knockback", 12)) || 12;
+      const radius = Number(readParam(ctx, "radius", 1.55)) || 1.55;
+      const [sx, sy, sz] = ctx.getTranslation();
+      const nearby = ctx
+        .queryNearbyBodies(radius)
+        .filter((b) => b.physicsMode === "dynamic");
+
+      for (const other of nearby) {
+        if (map.has(other.id)) continue;
+        const dx = other.position[0] - sx;
+        const dy = Math.max(0.2, other.position[1] - sy);
+        const dz = other.position[2] - sz;
+        const dist = Math.hypot(dx, dy, dz) || 1;
+        // Combine radial knockback with high-RPM tangential shear
+        const tanX = -dz / dist;
+        const tanZ = dx / dist;
+        other.applyImpulse([
+          (dx / dist) * knockback + tanX * shearForce,
+          (dy / dist) * knockback * 0.45 + 3.0,
+          (dz / dist) * knockback + tanZ * shearForce,
+        ]);
+        map.set(other.id, 0.25);
+      }
+    },
+  };
+};
+
+const createFlipperBehavior = (): PartBehavior => {
+  const cooldowns = new WeakMap<object, number>();
+  return {
+    kind: "flipper",
+    onTick: (dt, input, ctx) => {
+      const cd = Math.max(0, (cooldowns.get(ctx.part) ?? 0) - dt);
+      cooldowns.set(ctx.part, cd);
+      const needsSignal = readParam(ctx, "needsSignal", false) === true;
+      if (needsSignal && !ctx.isSignaled() && !input.jump) return;
+      if (cd > 0) return;
+
+      const flipForce = Number(readParam(ctx, "flipForce", 19)) || 19;
+      const radius = Number(readParam(ctx, "radius", 1.8)) || 1.8;
+      const cooldownSec = Number(readParam(ctx, "cooldownSec", 0.9)) || 0.9;
+      const [fx, , fz] = ctx.getTranslation();
+      const ry = ((ctx.part.rotation?.[1] ?? 0) * Math.PI) / 2;
+      const fwdX = -Math.sin(ry);
+      const fwdZ = -Math.cos(ry);
+
+      const nearby = ctx
+        .queryNearbyBodies(radius)
+        .filter((b) => b.physicsMode === "dynamic");
+      if (nearby.length === 0) return;
+
+      for (const other of nearby) {
+        const dx = other.position[0] - fx;
+        const dz = other.position[2] - fz;
+        const len = Math.hypot(dx, dz) || 1;
+        other.applyImpulse([
+          (fwdX * 0.5 + (dx / len) * 0.3) * flipForce * 0.45,
+          flipForce,
+          (fwdZ * 0.5 + (dz / len) * 0.3) * flipForce * 0.45,
+        ]);
+      }
+      cooldowns.set(ctx.part, cooldownSec);
+    },
+  };
+};
+
+const createDrillBehavior = (): PartBehavior => {
+  const cooldowns = new WeakMap<object, Map<string, number>>();
+  return {
+    kind: "drill",
+    onTick: (dt, _input, ctx) => {
+      let map = cooldowns.get(ctx.part);
+      if (!map) {
+        map = new Map<string, number>();
+        cooldowns.set(ctx.part, map);
+      }
+      for (const [id, remaining] of map.entries()) {
+        if (remaining <= dt) map.delete(id);
+        else map.set(id, remaining - dt);
+      }
+
+      const drillForce = Number(readParam(ctx, "drillForce", 15)) || 15;
+      const radius = Number(readParam(ctx, "radius", 1.5)) || 1.5;
+      const [dx0, dy0, dz0] = ctx.getTranslation();
+      const ry = ((ctx.part.rotation?.[1] ?? 0) * Math.PI) / 2;
+      const fwdX = -Math.sin(ry);
+      const fwdZ = -Math.cos(ry);
+
+      const nearby = ctx
+        .queryNearbyBodies(radius)
+        .filter((b) => b.physicsMode === "dynamic");
+      for (const other of nearby) {
+        if (map.has(other.id)) continue;
+        const rx = other.position[0] - dx0;
+        const ryDiff = Math.max(0.15, other.position[1] - dy0);
+        const rz = other.position[2] - dz0;
+        const len = Math.hypot(rx, ryDiff, rz) || 1;
+        other.applyImpulse([
+          (fwdX * 0.65 + (rx / len) * 0.55) * drillForce,
+          2.2,
+          (fwdZ * 0.65 + (rz / len) * 0.55) * drillForce,
+        ]);
+        map.set(other.id, 0.22);
+      }
+    },
+  };
+};
+
 const BUILTIN_BEHAVIOR_EXECUTORS: readonly PartBehavior[] = [
   { kind: DEFAULT_PART_KIND },
   createPatrolBehavior(),
@@ -505,6 +629,9 @@ const BUILTIN_BEHAVIOR_EXECUTORS: readonly PartBehavior[] = [
   createFanBehavior(),
   createBumperBehavior(),
   createTurretBehavior(),
+  createSawbladeBehavior(),
+  createFlipperBehavior(),
+  createDrillBehavior(),
   createSensorBehavior(),
   createSwitchBehavior(),
   createLauncherBehavior(),
@@ -524,6 +651,9 @@ const LEGACY_PART_KIND_BEHAVIOR_ALIAS: Record<string, string> = {
   or_gate: "logic_gate",
   not_gate: "logic_gate",
   xor_gate: "logic_gate",
+  flipper_arm: "flipper",
+  drill_cone: "drill",
+  booster_xl: "thruster",
 };
 
 export const partBehaviorRegistry = createRegistry<PartBehavior>(

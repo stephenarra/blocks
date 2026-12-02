@@ -89,6 +89,18 @@ const EXTRA_SHAPE_GROUPS: ReadonlyArray<{
 }> = [
   { label: "Slopes & Curves", kinds: ["corner_wedge", "stairs", "cone", "pyramid"] },
   { label: "Structures & Tech", kinds: ["arch", "ring", "capsule", "chute"] },
+  {
+    label: "Creature & Flair",
+    kinds: [
+      "dorsal_fin",
+      "tail_fin",
+      "eye",
+      "fang",
+      "horn",
+      "canopy",
+      "exhaust_pipe",
+    ],
+  },
 ];
 
 // Layer 2 (Gadgets): tactile toy mechanisms & bots — no logic-gate jargon
@@ -99,6 +111,10 @@ const GADGET_PART_KINDS = [
   "motor",
   "piston",
   "thruster",
+  "booster_xl",
+  "sawblade",
+  "flipper_arm",
+  "drill_cone",
   "launcher",
   "spawner",
   "bumper",
