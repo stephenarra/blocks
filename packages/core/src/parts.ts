@@ -93,6 +93,11 @@ export const INTERACTIVE_PART_KINDS = [
   "bumper",
   "patrol_bot",
   "turret",
+  "proximity_eye",
+  "touch_bumper",
+  "tilt_sensor",
+  "timer_pulse",
+  "altitude_sensor",
   "pressure_plate",
   "switch",
   "lamp",
@@ -451,10 +456,93 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
   },
   // ── Signal & Circuit Parts (Wireable Outputs & Inputs) ─────────────────────
   {
+    kind: "proximity_eye",
+    label: "Proximity Eye",
+    category: "functional",
+    physics: { mass: 0.7, friction: 0.4, restitution: 0.15, collider: "box" },
+    ports: [
+      { id: "out", label: "WHEN", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultBehaviors: [
+      {
+        type: "sensor",
+        config: { sensorKind: "proximity_eye", target: "rival", mode: "while_active", range: 6.5, fov: 70 },
+      },
+    ],
+    defaultProps: { signalRole: "output", target: "rival", mode: "while_active", range: 6.5, fov: 70 },
+    budgetCost: 2,
+  },
+  {
+    kind: "touch_bumper",
+    label: "Touch Bumper",
+    category: "functional",
+    physics: { mass: 0.8, friction: 0.3, restitution: 0.55, collider: "cylinder" },
+    ports: [
+      { id: "out", label: "WHEN", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultBehaviors: [
+      {
+        type: "sensor",
+        config: { sensorKind: "touch_bumper", target: "any", mode: "pulse", range: 1.6, fov: 360, pulseDurationSec: 1.0 },
+      },
+    ],
+    defaultProps: { signalRole: "output", target: "any", mode: "pulse", range: 1.6, fov: 360, pulseDurationSec: 1.0 },
+    budgetCost: 2,
+  },
+  {
+    kind: "tilt_sensor",
+    label: "Tilt Sensor",
+    category: "functional",
+    physics: { mass: 0.6, friction: 0.4, restitution: 0.15, collider: "box" },
+    ports: [
+      { id: "out", label: "WHEN", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultBehaviors: [
+      {
+        type: "sensor",
+        config: { sensorKind: "tilt_sensor", target: "ground", mode: "while_active", tiltAngleDeg: 25 },
+      },
+    ],
+    defaultProps: { signalRole: "output", target: "ground", mode: "while_active", tiltAngleDeg: 25 },
+    budgetCost: 2,
+  },
+  {
+    kind: "timer_pulse",
+    label: "Timer Pulse",
+    category: "functional",
+    physics: { mass: 0.6, friction: 0.4, restitution: 0.15, collider: "box" },
+    ports: [
+      { id: "out", label: "PULSE", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultBehaviors: [{ type: "clock", config: { frequency: 0.5 } }],
+    defaultProps: { signalRole: "output", frequency: 0.5 },
+    budgetCost: 2,
+  },
+  {
+    kind: "altitude_sensor",
+    label: "Altitude Sensor",
+    category: "functional",
+    physics: { mass: 0.6, friction: 0.4, restitution: 0.15, collider: "box" },
+    ports: [
+      { id: "out", label: "WHEN", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultBehaviors: [
+      {
+        type: "sensor",
+        config: { sensorKind: "altitude_sensor", target: "ground", mode: "while_active", altitudeY: 2.5 },
+      },
+    ],
+    defaultProps: { signalRole: "output", target: "ground", mode: "while_active", altitudeY: 2.5 },
+    budgetCost: 2,
+  },
+  {
     kind: "pressure_plate",
     label: "Sensor Pad",
     category: "functional",
     physics: { mass: 1.0, friction: 0.3, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "out", label: "WHEN", normal: [0, 0, 1], offset: [0, -0.2, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
     defaultBehaviors: [{ type: "sensor" }],
     defaultProps: { staticBody: true, signalRole: "output", triggerRadius: 1.35 },
     budgetCost: 2,

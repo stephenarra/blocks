@@ -1,15 +1,20 @@
 import {
+  createWireSignalState,
   DEFAULT_GRID_SIZE,
+  evaluateWireMode,
   getBehaviorDefinition,
   getPartDefinition,
   getVisibleParts,
   resolveActiveBehaviors,
+  sampleEnvironmentFieldAt,
   type BehaviorInstance,
+  type EnvironmentField,
   type PhysicsMode,
   type Part,
   type Position,
   type Quaternion,
   type SceneState,
+  type WireSignalState,
 } from "@blocks/core";
 import * as THREE from "three";
 import { getPartBehavior, partBehaviorRegistry } from "./behaviors";
@@ -177,6 +182,7 @@ export interface SimulationRuntimeOptions {
   waterLevel?: number | null;
   waterCurrent?: Position;
   windZones?: readonly WindZoneConfig[];
+  environmentField?: EnvironmentField | null;
 }
 
 /**
@@ -188,12 +194,17 @@ export const createSimulationRuntime = async (
   options: SimulationRuntimeOptions = {}
 ): Promise<SimulationRuntime> => {
   const RAPIER = await loadRapier();
-  const [gx, gy, gz] = options.gravity ?? [0, -14, 0];
+  let environmentField: EnvironmentField | null =
+    options.environmentField ?? sceneState.environmentField ?? null;
+  const [gx, gy, gz] =
+    options.gravity ??
+    (environmentField ? [0, environmentField.gravity, 0] : [0, -14, 0]);
   const world = new RAPIER.World({ x: gx, y: gy, z: gz });
-  const globalWind = options.wind ?? [0, 0, 0];
-  const airDensity = options.airDensity ?? 1.0;
-  const waterLevel = options.waterLevel ?? null;
-  const waterCurrent = options.waterCurrent ?? [0, 0, 0];
+  const globalWind = options.wind ?? environmentField?.wind ?? [0, 0, 0];
+  const airDensity = options.airDensity ?? environmentField?.airDensity ?? 1.0;
+  const waterLevel = options.waterLevel ?? environmentField?.waterLevel ?? null;
+  const waterCurrent =
+    options.waterCurrent ?? environmentField?.waterCurrent ?? [0, 0, 0];
   const windZones = options.windZones ?? [];
 
   // Static ground plane matching the centered editor floor (y = -0.5)
@@ -214,6 +225,8 @@ export const createSimulationRuntime = async (
   const partToBodyId = new Map<string, string>();
   const emittedSignals = new Set<string>();
   const incomingSignals = new Set<string>();
+  const activeWires = new Set<string>();
+  const wireSignalStates = new Map<string, WireSignalState>();
   const incomingWireStats = new Map<
     string,
     { total: number; active: number; byPort: Record<string, boolean> }
@@ -547,6 +560,10 @@ export const createSimulationRuntime = async (
       return combined;
     },
 
+    get activeWires() {
+      return activeWires;
+    },
+
     get bodiesVersion() {
       return bodiesVersion;
     },
@@ -556,11 +573,24 @@ export const createSimulationRuntime = async (
       const clampedDt = Math.min(0.05, Math.max(0.001, dt));
       world.timestep = clampedDt;
 
-      // Propagate signals along all wires before behaviors tick
+      // Propagate signals along all wires (evaluating while_active / pulse / toggle / invert modes)
       incomingSignals.clear();
+      activeWires.clear();
       incomingWireStats.clear();
       for (const wire of wires) {
-        const isHigh = emittedSignals.has(wire.fromPartId);
+        const rawHigh = emittedSignals.has(wire.fromPartId);
+        let wireState = wireSignalStates.get(wire.id);
+        if (!wireState) {
+          wireState = createWireSignalState();
+          wireSignalStates.set(wire.id, wireState);
+        }
+        const isHigh = evaluateWireMode(
+          rawHigh,
+          wire.condition?.mode,
+          wireState,
+          clampedDt,
+          wire.condition?.pulseDurationSec ?? 1.0
+        );
         let stat = incomingWireStats.get(wire.toPartId);
         if (!stat) {
           stat = { total: 0, active: 0, byPort: {} };
@@ -569,6 +599,7 @@ export const createSimulationRuntime = async (
         stat.total += 1;
         const portKey = wire.toPort ?? "default";
         if (isHigh) {
+          activeWires.add(wire.id);
           incomingSignals.add(wire.toPartId);
           stat.active += 1;
           stat.byPort[portKey] = true;
@@ -582,14 +613,26 @@ export const createSimulationRuntime = async (
           behavior.onTick?.(clampedDt, input, ctx);
         }
 
-        // Unified Environment Fields (global wind, local updraft/wind zones, water buoyancy & current)
+        // Unified Environment Fields (global wind, localized EnvironmentZones, water buoyancy & low-G)
         if (entry.body.physicsMode === "dynamic") {
           const rb = entry.rigidBody;
           const pos = rb.translation();
           const vel = rb.linvel();
-          let wx = globalWind[0];
-          let wy = globalWind[1];
-          let wz = globalWind[2];
+          const mass = Math.max(0.5, rb.mass());
+
+          const sampled = environmentField
+            ? sampleEnvironmentFieldAt(environmentField, [pos.x, pos.y, pos.z])
+            : null;
+
+          let wx = sampled ? sampled.wind[0] : globalWind[0];
+          let wy = sampled ? sampled.wind[1] : globalWind[1];
+          let wz = sampled ? sampled.wind[2] : globalWind[2];
+          const localAirDensity = sampled ? sampled.airDensity : airDensity;
+          const localWaterLevel = sampled ? sampled.waterLevel : waterLevel;
+          const localInWater = sampled
+            ? sampled.inWater
+            : localWaterLevel !== null && pos.y < localWaterLevel + 0.6;
+          const localWaterCurrent = sampled ? sampled.waterCurrent : waterCurrent;
 
           for (const zone of windZones) {
             if (
@@ -603,8 +646,35 @@ export const createSimulationRuntime = async (
             }
           }
 
-          if (wx !== 0 || wy !== 0 || wz !== 0 || airDensity !== 1) {
-            const dragCoeff = 0.08 * airDensity * Math.max(1, entry.body.parts.length * 0.35);
+          // Localized low-gravity counter-force
+          if (sampled && Math.abs(sampled.gravity - gy) > 0.25) {
+            const deltaG = sampled.gravity - gy;
+            rb.applyImpulse({ x: 0, y: deltaG * mass * clampedDt, z: 0 }, true);
+          }
+
+          // Localized thermal updraft lift
+          if (sampled && sampled.updraftLift > 0) {
+            rb.applyImpulse(
+              { x: 0, y: sampled.updraftLift * mass * 0.45 * clampedDt, z: 0 },
+              true
+            );
+          }
+
+          // Localized ice patch glide preservation
+          if (sampled && sampled.activeZoneKinds.includes("ice_patch") && pos.y < groundY + 1.4) {
+            rb.applyImpulse(
+              {
+                x: vel.x * mass * 0.35 * clampedDt,
+                y: 0,
+                z: vel.z * mass * 0.35 * clampedDt,
+              },
+              true
+            );
+          }
+
+          if (wx !== 0 || wy !== 0 || wz !== 0 || localAirDensity !== 1) {
+            const dragCoeff =
+              0.08 * localAirDensity * Math.max(1, entry.body.parts.length * 0.35);
             rb.applyImpulse(
               {
                 x: (wx - vel.x) * dragCoeff * clampedDt,
@@ -615,19 +685,21 @@ export const createSimulationRuntime = async (
             );
           }
 
-          if (waterLevel !== null && pos.y < waterLevel + 0.6) {
-            const depth = Math.min(2.5, Math.max(0, waterLevel + 0.6 - pos.y));
+          if (localInWater && localWaterLevel !== null) {
+            const depth = Math.min(2.5, Math.max(0, localWaterLevel + 0.6 - pos.y));
             let floatFactor = 0;
             for (const p of entry.body.parts) {
-              floatFactor += p.kind === "pontoon" ? 3.2 : p.kind === "wedge" ? 0.35 : 0.75;
+              floatFactor +=
+                p.kind === "pontoon" ? 3.2 : p.kind === "wedge" ? 0.35 : 0.75;
             }
-            const buoyancyImpulse = floatFactor * depth * Math.abs(gy) * 0.42 * clampedDt;
+            const buoyancyImpulse =
+              floatFactor * depth * Math.abs(gy) * 0.42 * clampedDt;
             const waterDrag = 2.6 * clampedDt;
             rb.applyImpulse(
               {
-                x: (waterCurrent[0] - vel.x) * waterDrag,
+                x: (localWaterCurrent[0] - vel.x) * waterDrag,
                 y: buoyancyImpulse - vel.y * waterDrag * 1.4,
-                z: (waterCurrent[2] - vel.z) * waterDrag,
+                z: (localWaterCurrent[2] - vel.z) * waterDrag,
               },
               true
             );
@@ -766,8 +838,11 @@ export const createSimulationRuntime = async (
     syncBlueprint: (nextState: SceneState) => {
       if (disposed) return;
 
-      // 1. Always hot-swap wires so newly wired circuits fire on the very next frame
+      // 1. Always hot-swap wires & environmentField so newly wired circuits fire on the very next frame
       wires = Object.values(nextState.wires ?? {});
+      if (nextState.environmentField !== undefined) {
+        environmentField = nextState.environmentField;
+      }
 
       const nextVisible = getVisibleParts(nextState);
       const nextById = new Map(nextVisible.map((p) => [p.id, p]));

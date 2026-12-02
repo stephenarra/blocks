@@ -108,6 +108,7 @@ export interface SimRuntimeSnapshot {
 export interface SimulationRuntime {
   readonly bodies: readonly SimulatedBody[];
   readonly activeSignals: ReadonlySet<string>;
+  readonly activeWires: ReadonlySet<string>;
   readonly bodiesVersion: number;
   step: (dt: number, input?: PlayerInputState) => void;
   pokeBody: (bodyId: string, impulse?: Position) => void;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BehaviorInstanceSchema } from "./behaviors";
+import { EnvironmentFieldSchema } from "./environment";
 import { DEFAULT_MATERIAL_ID, MaterialIdSchema } from "./materials";
 import {
   DEFAULT_PART_KIND,
@@ -7,6 +8,7 @@ import {
   QuarterTurnSchema,
 } from "./parts";
 import { StampPartSchema } from "./stamps";
+import { WireConditionSchema } from "./wiring";
 
 export const SCENE_SCHEMA_VERSION = 3 as const;
 export const LEGACY_SCENE_SCHEMA_VERSION = 2 as const;
@@ -180,10 +182,12 @@ export const WireSchema = z.object({
   toPartId: z.string(),
   /** Optional source port ID on fromPartId (e.g. "out", "q") */
   fromPort: z.string().optional(),
-  /** Optional destination port ID on toPartId (e.g. "in_a", "in_b", "in") */
+  /** Optional destination port ID on toPartId (e.g. "in_a", "in_b", "in", "trigger") */
   toPort: z.string().optional(),
   /** Semantic wire domain (defaults to "signal") */
   kind: WireKindSchema.optional(),
+  /** Optional Trigger -> Action condition (target/mode/range/fov) */
+  condition: WireConditionSchema.optional(),
   /** Optional net / bus label (e.g. "CLK", "VCC") */
   label: z.string().optional(),
   color: z.string().optional(),
@@ -196,6 +200,7 @@ export const StampWireSchema = z.object({
   fromPort: z.string().optional(),
   toPort: z.string().optional(),
   kind: WireKindSchema.optional(),
+  condition: WireConditionSchema.optional(),
   label: z.string().optional(),
   color: z.string().optional(),
 });
@@ -216,6 +221,7 @@ export const SceneStateSchema = z.object({
   version: z.literal(SCENE_SCHEMA_VERSION),
   workspaceMode: WorkspaceModeSchema.optional(),
   environmentId: z.string().optional(),
+  environmentField: EnvironmentFieldSchema.nullable().optional(),
   heroCamera: CameraBookmarkSchema.nullable().optional(),
   bounds: WorldBoundsSchema,
   parts: z.record(z.string(), PartSchema),
@@ -332,6 +338,7 @@ export const migrateSceneState = (raw: unknown): SceneState => {
         ...(wire.fromPort ? { fromPort: wire.fromPort } : {}),
         ...(wire.toPort ? { toPort: wire.toPort } : {}),
         kind: wire.kind ?? "signal",
+        ...(wire.condition ? { condition: { ...wire.condition } } : {}),
         ...(wire.label ? { label: wire.label } : {}),
         ...(wire.color ? { color: wire.color } : {}),
       };
@@ -363,12 +370,24 @@ export const migrateSceneState = (raw: unknown): SceneState => {
     }
   }
 
+  const parsedField =
+    input.environmentField === null
+      ? null
+      : input.environmentField !== undefined
+        ? EnvironmentFieldSchema.safeParse(input.environmentField)
+        : undefined;
+
   return {
     version: SCENE_SCHEMA_VERSION,
     workspaceMode,
     ...(typeof input.environmentId === "string" && input.environmentId.length > 0
       ? { environmentId: input.environmentId }
       : {}),
+    ...(parsedField === null
+      ? { environmentField: null }
+      : parsedField?.success
+        ? { environmentField: parsedField.data }
+        : {}),
     ...(input.heroCamera !== undefined ? { heroCamera: input.heroCamera } : {}),
     bounds,
     parts,
@@ -482,8 +501,21 @@ export const CommandSchema = z.discriminatedUnion("type", [
     fromPort: z.string().optional(),
     toPort: z.string().optional(),
     kind: WireKindSchema.optional(),
+    condition: WireConditionSchema.optional(),
     label: z.string().optional(),
     color: z.string().optional(),
+  }),
+  z.object({
+    type: z.literal("update_wire"),
+    id: z.string(),
+    patch: z.object({
+      fromPort: z.string().optional(),
+      toPort: z.string().optional(),
+      kind: WireKindSchema.optional(),
+      condition: WireConditionSchema.optional(),
+      label: z.string().optional(),
+      color: z.string().optional(),
+    }),
   }),
   z.object({
     type: z.literal("remove_wire"),
@@ -533,6 +565,10 @@ export const CommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("set_environment"),
     environmentId: z.string().min(1).max(32),
+  }),
+  z.object({
+    type: z.literal("set_environment_field"),
+    field: EnvironmentFieldSchema.nullable(),
   }),
   z.object({
     type: z.literal("set_hero_camera"),

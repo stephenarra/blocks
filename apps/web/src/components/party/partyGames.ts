@@ -59,6 +59,11 @@ export const SOLO_GAMES: ReadonlyArray<{
   tagline: string;
 }> = [
   {
+    href: "/gauntlet",
+    name: "Daily Physics Gauntlet",
+    tagline: "Seeded 3D contraption auto-battler with zero-wait async duels & battle postcards.",
+  },
+  {
     href: getExperienceProfile("lite").route,
     name: "Workshop",
     tagline: "Build a contraption for physics trials or fly a ship through asteroids.",

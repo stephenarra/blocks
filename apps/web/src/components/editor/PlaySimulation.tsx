@@ -17,7 +17,9 @@ import { playRotateSound } from "@/lib/sound";
 import { StoreContext } from "@/stores/editor/useStore";
 import { useSnapshot } from "valtio";
 import { CubesRenderer, type CubeRenderItem } from "./Cubes";
+import EnvironmentFieldVisuals from "./EnvironmentFieldVisuals";
 import { type RigMotionState } from "./RiggedPart";
+import SensorVolumes, { type SensorVisualEntry } from "./SensorVolumes";
 import Wires from "./Wires";
 
 interface PlaySimulationProps {
@@ -42,6 +44,11 @@ const SIGNAL_REACTIVE_KINDS = new Set([
   "lamp",
   "switch",
   "pressure_plate",
+  "proximity_eye",
+  "touch_bumper",
+  "tilt_sensor",
+  "timer_pulse",
+  "altitude_sensor",
   "and_gate",
   "or_gate",
   "not_gate",
@@ -162,6 +169,7 @@ export default function PlaySimulation({
   };
   const lastBodiesVersionRef = useRef<number>(0);
   const lastSignalKeyRef = useRef<string>("");
+  const lastWireKeyRef = useRef<string>("");
 
   const isHostRef = useRef<boolean>(true);
   const lastBroadcastAtRef = useRef<number>(0);
@@ -171,6 +179,9 @@ export default function PlaySimulation({
 
   const [bodies, setBodies] = useState<readonly SimulatedBody[]>([]);
   const [activeSignals, setActiveSignals] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [activeWires, setActiveWires] = useState<ReadonlySet<string>>(
     () => new Set()
   );
 
@@ -318,6 +329,13 @@ export default function PlaySimulation({
       setActiveSignals(new Set(signals));
     }
 
+    const wireSet = runtime.activeWires;
+    const wireKey = Array.from(wireSet).sort().join("|");
+    if (wireKey !== lastWireKeyRef.current) {
+      lastWireKeyRef.current = wireKey;
+      setActiveWires(new Set(wireSet));
+    }
+
     const lerpAlpha = Math.min(1, delta * 18);
     const safeDt = Math.max(delta, 1 / 120);
     for (const body of runtime.bodies) {
@@ -419,8 +437,28 @@ export default function PlaySimulation({
     }
   };
 
+  const playSensorEntries = useMemo<SensorVisualEntry[]>(() => {
+    const list: SensorVisualEntry[] = [];
+    for (const body of bodies) {
+      for (const part of body.parts) {
+        list.push({
+          id: part.id,
+          part,
+          worldPosition: [
+            body.position[0] + part.localPosition[0],
+            body.position[1] + part.localPosition[1],
+            body.position[2] + part.localPosition[2],
+          ],
+          worldQuaternion: body.quaternion,
+        });
+      }
+    }
+    return list;
+  }, [bodies]);
+
   return (
     <group name="play_simulation">
+      <EnvironmentFieldVisuals field={sceneState.environmentField} />
       {bodies.map((body) => (
         <SimulatedBodyMesh
           key={body.id}
@@ -431,7 +469,14 @@ export default function PlaySimulation({
           onInteract={handleInteract}
         />
       ))}
-      {hasStore && <Wires activeSignals={activeSignals} />}
+      <SensorVolumes
+        sensors={playSensorEntries}
+        activeSignals={activeSignals}
+        playMode
+      />
+      {hasStore && (
+        <Wires activeSignals={activeSignals} activeWires={activeWires} />
+      )}
     </group>
   );
 }

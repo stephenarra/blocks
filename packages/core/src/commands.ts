@@ -66,6 +66,7 @@ export interface CommandResult {
   removedPartIds: string[];
   updatedPartIds: string[];
   createdWireIds?: string[];
+  updatedWireIds?: string[];
   removedWireIds?: string[];
   createdAssemblyId?: string;
   updatedAssemblyId?: string;
@@ -484,6 +485,7 @@ export const applyCommand = (
             ...(w.fromPort ? { fromPort: w.fromPort } : {}),
             ...(w.toPort ? { toPort: w.toPort } : {}),
             ...(w.kind ? { kind: w.kind } : {}),
+            ...(w.condition ? { condition: { ...w.condition } } : {}),
             ...(w.label ? { label: w.label } : {}),
             ...(w.color ? { color: w.color } : {}),
           };
@@ -523,10 +525,42 @@ export const applyCommand = (
         ...(command.fromPort ? { fromPort: command.fromPort } : {}),
         ...(command.toPort ? { toPort: command.toPort } : {}),
         ...(command.kind ? { kind: command.kind } : {}),
+        ...(command.condition ? { condition: { ...command.condition } } : {}),
         ...(command.label ? { label: command.label } : {}),
         ...(command.color ? { color: command.color } : {}),
       };
       result.createdWireIds = [id];
+      result.changed = true;
+      return result;
+    }
+
+    case "update_wire": {
+      const existing = state.wires?.[command.id];
+      if (!existing || !state.wires) {
+        return result;
+      }
+      state.wires[command.id] = {
+        ...existing,
+        ...(command.patch.fromPort !== undefined
+          ? { fromPort: command.patch.fromPort }
+          : {}),
+        ...(command.patch.toPort !== undefined
+          ? { toPort: command.patch.toPort }
+          : {}),
+        ...(command.patch.kind !== undefined
+          ? { kind: command.patch.kind }
+          : {}),
+        ...(command.patch.condition !== undefined
+          ? { condition: { ...(existing.condition ?? {}), ...command.patch.condition } }
+          : {}),
+        ...(command.patch.label !== undefined
+          ? { label: command.patch.label }
+          : {}),
+        ...(command.patch.color !== undefined
+          ? { color: command.patch.color }
+          : {}),
+      };
+      result.updatedWireIds = [command.id];
       result.changed = true;
       return result;
     }
@@ -667,6 +701,26 @@ export const applyCommand = (
         return result;
       }
       state.environmentId = command.environmentId;
+      result.changed = true;
+      return result;
+    }
+
+    case "set_environment_field": {
+      state.environmentField = command.field
+        ? {
+            ...command.field,
+            wind: [...command.field.wind],
+            ...(command.field.waterCurrent
+              ? { waterCurrent: [...command.field.waterCurrent] }
+              : {}),
+            zones: command.field.zones.map((z) => ({
+              ...z,
+              center: [...z.center],
+              halfExtents: [...z.halfExtents],
+              ...(z.vector ? { vector: [...z.vector] } : {}),
+            })),
+          }
+        : null;
       result.changed = true;
       return result;
     }

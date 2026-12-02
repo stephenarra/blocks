@@ -13,6 +13,10 @@ import {
   type SpatialIndex,
 } from "./spatial";
 import {
+  EnvironmentFieldSchema,
+  type EnvironmentField,
+} from "./environment";
+import {
   type Assembly,
   type CameraBookmark,
   type Command,
@@ -29,6 +33,15 @@ import {
   WORKSPACE_MODES,
   type WorkspaceMode,
 } from "./schema";
+
+const normalizeEnvironmentField = (
+  raw: unknown
+): EnvironmentField | null | undefined => {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  const parsed = EnvironmentFieldSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+};
 
 const normalizeWorkspaceMode = (raw: unknown): WorkspaceMode =>
   typeof raw === "string" &&
@@ -348,6 +361,10 @@ export const applyYjsEventsToSceneState = (
           const envVal = root.get("environmentId");
           targetState.environmentId =
             typeof envVal === "string" && envVal.length > 0 ? envVal : undefined;
+        } else if (key === "environmentField") {
+          targetState.environmentField = normalizeEnvironmentField(
+            root.get("environmentField")
+          );
         } else if (key === "heroCamera") {
           targetState.heroCamera = normalizeHeroCamera(root.get("heroCamera"));
         } else if (key === "version") {
@@ -525,12 +542,14 @@ export const readSceneStateFromYDoc = (ydoc: Y.Doc): SceneState => {
     typeof raw.environmentId === "string" && raw.environmentId.length > 0
       ? raw.environmentId
       : undefined;
+  const environmentField = normalizeEnvironmentField(raw.environmentField);
   const heroCamera = normalizeHeroCamera(raw.heroCamera);
 
   return {
     version: SCENE_SCHEMA_VERSION,
     workspaceMode: normalizeWorkspaceMode(raw.workspaceMode),
     ...(environmentId ? { environmentId } : {}),
+    ...(environmentField !== undefined ? { environmentField } : {}),
     ...(heroCamera !== undefined ? { heroCamera } : {}),
     bounds,
     parts: normalizePartsRecord(raw.parts),
@@ -559,6 +578,12 @@ export const encodeSceneState = (state: SceneState): string => {
   );
   if (state.environmentId) {
     root.set("environmentId", state.environmentId);
+  }
+  if (state.environmentField !== undefined) {
+    root.set(
+      "environmentField",
+      state.environmentField ? JSON.parse(JSON.stringify(state.environmentField)) : null
+    );
   }
   if (state.heroCamera !== undefined) {
     root.set(
@@ -649,6 +674,16 @@ export const applyCommandToYDoc = (
       if (state.environmentId) {
         root.set("environmentId", state.environmentId);
       }
+      return;
+    }
+
+    if (command.type === "set_environment_field") {
+      root.set(
+        "environmentField",
+        state.environmentField
+          ? JSON.parse(JSON.stringify(state.environmentField))
+          : null
+      );
       return;
     }
 
@@ -750,6 +785,13 @@ export const applyCommandToYDoc = (
     }
 
     for (const id of result.createdWireIds ?? []) {
+      const wire = state.wires?.[id];
+      if (wire) {
+        wiresMap.set(id, { ...wire });
+      }
+    }
+
+    for (const id of result.updatedWireIds ?? []) {
       const wire = state.wires?.[id];
       if (wire) {
         wiresMap.set(id, { ...wire });
