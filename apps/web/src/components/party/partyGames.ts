@@ -1,6 +1,7 @@
 import {
   Blocks,
   Hammer,
+  Magnet,
   Shield,
   Swords,
   Users,
@@ -12,6 +13,7 @@ import {
   LIVE_SANDBOX_MODE_ID,
   TOWER_DEFENSE_MODE_ID,
   CONTRAPTION_ARENA_MODE_ID,
+  SCRAPYARD_RUMBLE_MODE_ID,
   type GameModeDefinition,
 } from "@blocks/core";
 
@@ -22,6 +24,10 @@ interface PartyGameStyle {
 }
 
 const STYLES: Record<string, PartyGameStyle> = {
+  [SCRAPYARD_RUMBLE_MODE_ID]: {
+    icon: Magnet,
+    tile: "bg-cyan-500/20 text-cyan-300",
+  },
   [LIVE_SANDBOX_MODE_ID]: {
     icon: Blocks,
     tile: "bg-teal-500/20 text-teal-300",

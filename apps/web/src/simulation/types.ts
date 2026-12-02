@@ -1,8 +1,11 @@
 import type {
   Part,
+  PartDetachedEvent,
   PhysicsMode,
   Position,
+  QuarterTurn,
   Quaternion,
+  SalvagePickup,
   SceneState,
 } from "@blocks/core";
 
@@ -105,6 +108,30 @@ export interface SimRuntimeSnapshot {
   signals: string[];
 }
 
+export interface LiveSalvageBody {
+  pickup: SalvagePickup;
+  bodyId: string;
+  position: Position;
+  quaternion: Quaternion;
+}
+
+export interface AttachPartResult {
+  bodyId: string;
+  partId: string;
+  mass: number;
+  localCom: Position;
+  attachedBehaviors: string[];
+}
+
+export interface SpawnSalvageOptions {
+  salvageId?: string;
+  sourceAssemblyId?: string | null;
+  ownerId?: string | null;
+  ownerCooldownMs?: number;
+  initialVelocity?: Position;
+  now?: number;
+}
+
 export interface SimulationRuntime {
   readonly bodies: readonly SimulatedBody[];
   readonly activeSignals: ReadonlySet<string>;
@@ -112,6 +139,15 @@ export interface SimulationRuntime {
   readonly bodiesVersion: number;
   step: (dt: number, input?: PlayerInputState) => void;
   pokeBody: (bodyId: string, impulse?: Position) => void;
+  applyBodyImpulse: (
+    bodyId: string,
+    impulse: Position,
+    localOffset?: Position
+  ) => void;
+  applyBodyTorque: (bodyId: string, torque: Position) => void;
+  getBodyMassProperties: (
+    bodyId: string
+  ) => { mass: number; localCom: Position; linvel: Position } | null;
   toggleBodySwitches: (bodyId: string) => boolean;
   /** Activates real interactive mechanisms on a body (toggles clicked switch, triggers spawners/launchers) */
   activateBodyControl: (bodyId: string, worldPoint?: Position) => boolean;
@@ -122,6 +158,55 @@ export interface SimulationRuntime {
   ) => void;
   spawnLoosePart: (id: string, part: Part) => void;
   removeLoosePart: (id: string) => boolean;
+  /** Spawns a collectable Rapier rigid-body salvage item from a PartDetachedEvent */
+  spawnSalvageFromDetachment: (
+    event: PartDetachedEvent,
+    part: Part,
+    options?: SpawnSalvageOptions
+  ) => SalvagePickup;
+  /** Spawns a collectable Rapier rigid-body salvage item from a SalvagePickup payload */
+  spawnSalvagePickup: (pickup: SalvagePickup) => void;
+  /** Removes a live salvage rigid body once claimed or expired */
+  removeSalvagePickup: (salvageId: string) => boolean;
+  /** Lists all active live salvage rigid bodies and their current world poses */
+  getSalvagePickups: () => LiveSalvageBody[];
+  /** Applies continuous magnet attraction impulse to eligible salvage near `targetBodyId` */
+  applyMagnetAttraction: (
+    targetBodyId: string,
+    radius: number,
+    strength: number,
+    dt: number,
+    now?: number,
+    claimerId?: string | null
+  ) => LiveSalvageBody[];
+  /** Applies an instant radial Magnet Pulse impulse toward `origin` */
+  applyMagnetPulse: (
+    origin: Position,
+    radius: number,
+    strength: number,
+    now?: number,
+    claimerId?: string | null
+  ) => LiveSalvageBody[];
+  /**
+   * Dynamically attaches a part (collider + recomputed mass/CoM + PartBehaviors)
+   * onto a running Rapier rigid body without resetting the simulation.
+   */
+  attachPartToLiveAssembly: (
+    bodyId: string,
+    partId: string,
+    part: Part,
+    localPosition: Position,
+    rotation?: QuarterTurn
+  ) => AttachPartResult | null;
+  /**
+   * Detaches a part from a live Rapier rigid body (removing its collider(s) and behaviors
+   * while preserving the body's pose/velocity) and returns a `PartDetachedEvent`.
+   */
+  detachPartFromLiveAssembly: (
+    bodyId: string,
+    partId: string,
+    cause?: PartDetachedEvent["cause"]
+  ) => { event: PartDetachedEvent; part: Part } | null;
   /** Hot-syncs blueprint edits (new/deleted/updated parts & wires) into the live physics world without resetting moving bodies */
   syncBlueprint: (nextState: SceneState) => void;
   /** Exports compact body poses & active signals for multiplayer host broadcast */

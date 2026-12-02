@@ -10,10 +10,13 @@ import {
   type Assembly,
   type BehaviorInstance,
   type EnvironmentField,
+  type PartDetachedEvent,
   type PhysicsMode,
   type Part,
   type Position,
+  type QuarterTurn,
   type Quaternion,
+  type SalvagePickup,
   type SceneState,
   type WireSignalState,
 } from "@blocks/core";
@@ -22,6 +25,8 @@ import { getPartBehavior, partBehaviorRegistry } from "./behaviors";
 import { partitionConnectedComponents } from "./components";
 import {
   EMPTY_PLAYER_INPUT,
+  type AttachPartResult,
+  type LiveSalvageBody,
   type NearbyBodyHandle,
   type PartBehavior,
   type PlayerInputState,
@@ -31,6 +36,7 @@ import {
   type SimulatedPart,
   type SimulationPartContext,
   type SimulationRuntime,
+  type SpawnSalvageOptions,
 } from "./types";
 
 import { loadRapier, type RapierModule } from "./rapier";
@@ -163,7 +169,9 @@ const createColliderDescs = (
 interface InternalBodyEntry {
   body: SimulatedBody;
   rigidBody: import("@dimforge/rapier3d-compat").RigidBody;
+  collidersByPartId: Map<string, import("@dimforge/rapier3d-compat").Collider[]>;
   behaviors: Array<{
+    partId: string;
     behavior: PartBehavior;
     ctx: SimulationPartContext;
   }>;
@@ -237,6 +245,9 @@ export const createSimulationRuntime = async (
   let liveSpawnSeq = 0;
   const ephemeralLiveBodyIds = new Set<string>();
   const looseParts = new Map<string, Part>();
+  const salvagePickups = new Map<string, SalvagePickup>();
+  const salvageBodyIds = new Set<string>();
+  const salvageBodyIdFor = (salvageId: string) => `salvage_${salvageId}`;
   const assemblySignatures = new Map<
     string,
     {
@@ -248,6 +259,108 @@ export const createSimulationRuntime = async (
     }
   >();
   let bodiesVersion = 1;
+
+  const resolveBehaviorsForPart = (part: SimulatedPart): BehaviorInstance[] => {
+    const def = getPartDefinition(part.kind);
+    const list = resolveActiveBehaviors(part.behaviors, def.defaultBehaviors);
+    if (list.length === 0 && partBehaviorRegistry.has(part.kind)) {
+      return [{ type: part.kind } as BehaviorInstance];
+    }
+    return list;
+  };
+
+  const buildPartContext = (
+    bodyId: string,
+    rigidBody: import("@dimforge/rapier3d-compat").RigidBody,
+    part: SimulatedPart,
+    config?: Record<string, unknown>
+  ): SimulationPartContext => ({
+    bodyId,
+    part,
+    config,
+    applyImpulse: (impulse, localOffset) => {
+      if (localOffset) {
+        const t = rigidBody.translation();
+        rigidBody.applyImpulseAtPoint(
+          { x: impulse[0], y: impulse[1], z: impulse[2] },
+          {
+            x: t.x + localOffset[0],
+            y: t.y + localOffset[1],
+            z: t.z + localOffset[2],
+          },
+          true
+        );
+      } else {
+        rigidBody.applyImpulse(
+          { x: impulse[0], y: impulse[1], z: impulse[2] },
+          true
+        );
+      }
+    },
+    applyTorqueImpulse: (torque) => {
+      rigidBody.applyTorqueImpulse(
+        { x: torque[0], y: torque[1], z: torque[2] },
+        true
+      );
+    },
+    getTranslation: () => {
+      const t = rigidBody.translation();
+      return [t.x, t.y, t.z];
+    },
+    getRotation: () => {
+      const r = rigidBody.rotation();
+      return [r.x, r.y, r.z, r.w];
+    },
+    getLinvel: () => {
+      const v = rigidBody.linvel();
+      return [v.x, v.y, v.z];
+    },
+    setLinvel: (vel) => {
+      rigidBody.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
+    },
+    queryNearbyBodies: (radius): NearbyBodyHandle[] => {
+      const origin = rigidBody.translation();
+      const rSq = radius * radius;
+      const results: NearbyBodyHandle[] = [];
+      for (const [otherId, other] of entries.entries()) {
+        if (otherId === bodyId) continue;
+        const ot = other.rigidBody.translation();
+        const dx = ot.x - origin.x;
+        const dy = ot.y - origin.y;
+        const dz = ot.z - origin.z;
+        if (dx * dx + dy * dy + dz * dz <= rSq) {
+          results.push({
+            id: otherId,
+            position: [ot.x, ot.y, ot.z],
+            physicsMode: other.body.physicsMode,
+            applyImpulse: (imp) => {
+              other.rigidBody.applyImpulse(
+                { x: imp[0], y: imp[1], z: imp[2] },
+                true
+              );
+            },
+          });
+        }
+      }
+      return results;
+    },
+    emitSignal: (active) => {
+      if (active) {
+        emittedSignals.add(part.id);
+      } else {
+        emittedSignals.delete(part.id);
+      }
+    },
+    isSignaled: () => incomingSignals.has(part.id),
+    getInputSignals: () =>
+      incomingWireStats.get(part.id) ?? {
+        total: 0,
+        active: 0,
+        byPort: {},
+      },
+    isToggled: () => toggledParts.has(part.id),
+    spawnLiveBody,
+  });
 
   const spawnLiveBody = (
     kind: "sphere" | "patrol_bot",
@@ -302,14 +415,7 @@ export const createSimulationRuntime = async (
     const rigidBody = world.createRigidBody(rbDesc);
 
     const activeAssemblyBehaviors = resolveActiveBehaviors(assemblyBehaviors);
-    const resolvedPartBehaviors = parts.map((part) => {
-      const def = getPartDefinition(part.kind);
-      const list = resolveActiveBehaviors(part.behaviors, def.defaultBehaviors);
-      if (list.length === 0 && partBehaviorRegistry.has(part.kind)) {
-        return [{ type: part.kind } as BehaviorInstance];
-      }
-      return list;
-    });
+    const resolvedPartBehaviors = parts.map((part) => resolveBehaviorsForPart(part));
 
     // Keep autonomous patrol / path-following bodies upright so they glide cleanly
     const shouldLockUpright =
@@ -335,97 +441,10 @@ export const createSimulationRuntime = async (
     };
 
     const behaviors: InternalBodyEntry["behaviors"] = [];
-
-    const createPartContext = (
-      part: SimulatedPart,
-      config?: Record<string, unknown>
-    ): SimulationPartContext => ({
-      bodyId: id,
-      part,
-      config,
-      applyImpulse: (impulse, localOffset) => {
-        if (localOffset) {
-          const t = rigidBody.translation();
-          rigidBody.applyImpulseAtPoint(
-            { x: impulse[0], y: impulse[1], z: impulse[2] },
-            {
-              x: t.x + localOffset[0],
-              y: t.y + localOffset[1],
-              z: t.z + localOffset[2],
-            },
-            true
-          );
-        } else {
-          rigidBody.applyImpulse(
-            { x: impulse[0], y: impulse[1], z: impulse[2] },
-            true
-          );
-        }
-      },
-      applyTorqueImpulse: (torque) => {
-        rigidBody.applyTorqueImpulse(
-          { x: torque[0], y: torque[1], z: torque[2] },
-          true
-        );
-      },
-      getTranslation: () => {
-        const t = rigidBody.translation();
-        return [t.x, t.y, t.z];
-      },
-      getRotation: () => {
-        const r = rigidBody.rotation();
-        return [r.x, r.y, r.z, r.w];
-      },
-      getLinvel: () => {
-        const v = rigidBody.linvel();
-        return [v.x, v.y, v.z];
-      },
-      setLinvel: (vel) => {
-        rigidBody.setLinvel({ x: vel[0], y: vel[1], z: vel[2] }, true);
-      },
-      queryNearbyBodies: (radius): NearbyBodyHandle[] => {
-        const origin = rigidBody.translation();
-        const rSq = radius * radius;
-        const results: NearbyBodyHandle[] = [];
-        for (const [otherId, other] of entries.entries()) {
-          if (otherId === id) continue;
-          const ot = other.rigidBody.translation();
-          const dx = ot.x - origin.x;
-          const dy = ot.y - origin.y;
-          const dz = ot.z - origin.z;
-          if (dx * dx + dy * dy + dz * dz <= rSq) {
-            results.push({
-              id: otherId,
-              position: [ot.x, ot.y, ot.z],
-              physicsMode: other.body.physicsMode,
-              applyImpulse: (imp) => {
-                other.rigidBody.applyImpulse(
-                  { x: imp[0], y: imp[1], z: imp[2] },
-                  true
-                );
-              },
-            });
-          }
-        }
-        return results;
-      },
-      emitSignal: (active) => {
-        if (active) {
-          emittedSignals.add(part.id);
-        } else {
-          emittedSignals.delete(part.id);
-        }
-      },
-      isSignaled: () => incomingSignals.has(part.id),
-      getInputSignals: () =>
-        incomingWireStats.get(part.id) ?? {
-          total: 0,
-          active: 0,
-          byPort: {},
-        },
-      isToggled: () => toggledParts.has(part.id),
-      spawnLiveBody,
-    });
+    const collidersByPartId = new Map<
+      string,
+      import("@dimforge/rapier3d-compat").Collider[]
+    >();
 
     // For dense art sculptures (> 96 blocks), bake the entire connected object into ONE
     // compound AABB collider so 5k-50k voxel models behave as a single solid object at 60fps.
@@ -468,18 +487,20 @@ export const createSimulationRuntime = async (
       const part = parts[i]!;
       if (!bakeSingleObjectCollider) {
         const colDescs = createColliderDescs(RAPIER, part, scale);
+        const created: import("@dimforge/rapier3d-compat").Collider[] = [];
         for (const colDesc of colDescs) {
-          world.createCollider(colDesc, rigidBody);
+          created.push(world.createCollider(colDesc, rigidBody));
         }
+        collidersByPartId.set(part.id, created);
       }
 
       const partBehaviorInstances = resolvedPartBehaviors[i] ?? [];
       for (const instance of partBehaviorInstances) {
         const behavior = getPartBehavior(instance.type);
-        const ctx = createPartContext(part, instance.config);
+        const ctx = buildPartContext(id, rigidBody, part, instance.config);
         behavior.onAttach?.(ctx);
         if (behavior.onTick || behavior.onCollision) {
-          behaviors.push({ behavior, ctx });
+          behaviors.push({ partId: part.id, behavior, ctx });
         }
       }
     }
@@ -489,15 +510,15 @@ export const createSimulationRuntime = async (
       const rootPart = parts[0];
       for (const instance of activeAssemblyBehaviors) {
         const behavior = getPartBehavior(instance.type);
-        const ctx = createPartContext(rootPart, instance.config);
+        const ctx = buildPartContext(id, rigidBody, rootPart, instance.config);
         behavior.onAttach?.(ctx);
         if (behavior.onTick || behavior.onCollision) {
-          behaviors.push({ behavior, ctx });
+          behaviors.push({ partId: rootPart.id, behavior, ctx });
         }
       }
     }
 
-    entries.set(id, { body, rigidBody, behaviors });
+    entries.set(id, { body, rigidBody, collidersByPartId, behaviors });
     for (const part of parts) {
       partToBodyId.set(part.id, id);
     }
@@ -591,6 +612,363 @@ export const createSimulationRuntime = async (
       { ...part, id: `${id}_part`, localPosition: [0, 0, 0] },
     ]);
     bodiesVersion += 1;
+  };
+
+  let salvageSeq = 0;
+
+  const spawnSalvagePickup = (pickup: SalvagePickup) => {
+    if (disposed) return;
+    const bodyId = salvageBodyIdFor(pickup.id);
+    if (entries.has(bodyId)) return;
+
+    salvagePickups.set(pickup.id, pickup);
+    salvageBodyIds.add(bodyId);
+
+    const simPart: SimulatedPart = {
+      ...pickup.part,
+      id: `${bodyId}_part`,
+      position: [0, 0, 0],
+      localPosition: [0, 0, 0],
+      // Live salvage items stay passive until snapped onto an assembly
+      behaviors: [],
+    };
+    spawnBody(
+      bodyId,
+      `Salvage:${pickup.part.kind}`,
+      "dynamic",
+      pickup.position,
+      pickup.quaternion,
+      0.7,
+      [simPart]
+    );
+    const entry = entries.get(bodyId);
+    if (entry) {
+      // Clear default behaviors on the loose salvage pickup so it doesn't fire/thruster while loose
+      entry.behaviors.length = 0;
+      const [vx, vy, vz] = pickup.velocity;
+      if (vx !== 0 || vy !== 0 || vz !== 0) {
+        entry.rigidBody.setLinvel({ x: vx, y: vy, z: vz }, true);
+      }
+      entry.rigidBody.setAngvel(
+        { x: (Math.random() - 0.5) * 3, y: 2.2, z: (Math.random() - 0.5) * 3 },
+        true
+      );
+    }
+    bodiesVersion += 1;
+  };
+
+  const spawnSalvageFromDetachment = (
+    event: PartDetachedEvent,
+    part: Part,
+    options: SpawnSalvageOptions = {}
+  ): SalvagePickup => {
+    salvageSeq += 1;
+    const now = options.now ?? Date.now();
+    const id = options.salvageId ?? `slv_${now}_${salvageSeq}`;
+    const ownerCooldownMs = options.ownerCooldownMs ?? 1500;
+    const initialVel: Position = options.initialVelocity ?? [
+      (Math.random() - 0.5) * 4,
+      3.5,
+      (Math.random() - 0.5) * 4,
+    ];
+    const pickup: SalvagePickup = {
+      id,
+      part: {
+        ...part,
+        position: [0, 0, 0],
+        rotation: [...part.rotation],
+      },
+      position: [...event.position],
+      quaternion: [...event.quaternion],
+      velocity: [...initialVel],
+      sourceAssemblyId: options.sourceAssemblyId ?? null,
+      ownerId: options.ownerId ?? null,
+      ownerPickupCooldownUntil: options.ownerId ? now + ownerCooldownMs : 0,
+      spawnedAt: now,
+      cause: event.cause,
+    };
+    spawnSalvagePickup(pickup);
+    return pickup;
+  };
+
+  const removeSalvagePickup = (salvageId: string): boolean => {
+    if (!salvagePickups.delete(salvageId)) return false;
+    const bodyId = salvageBodyIdFor(salvageId);
+    salvageBodyIds.delete(bodyId);
+    const entry = entries.get(bodyId);
+    if (entry) {
+      world.removeRigidBody(entry.rigidBody);
+      for (const part of entry.body.parts) {
+        partToBodyId.delete(part.id);
+      }
+      entries.delete(bodyId);
+    }
+    bodiesVersion += 1;
+    return true;
+  };
+
+  const getSalvagePickups = (): LiveSalvageBody[] => {
+    const out: LiveSalvageBody[] = [];
+    for (const [salvageId, pickup] of salvagePickups.entries()) {
+      const bodyId = salvageBodyIdFor(salvageId);
+      const entry = entries.get(bodyId);
+      if (!entry) continue;
+      const t = entry.rigidBody.translation();
+      const r = entry.rigidBody.rotation();
+      out.push({
+        pickup,
+        bodyId,
+        position: [t.x, t.y, t.z],
+        quaternion: [r.x, r.y, r.z, r.w],
+      });
+    }
+    return out;
+  };
+
+  const isSalvageEligible = (
+    pickup: SalvagePickup,
+    claimerId: string | null | undefined,
+    now: number
+  ): boolean => {
+    if (
+      claimerId &&
+      pickup.ownerId === claimerId &&
+      now < pickup.ownerPickupCooldownUntil
+    ) {
+      return false;
+    }
+    return true;
+  };
+
+  const applyMagnetAttraction = (
+    targetBodyId: string,
+    radius: number,
+    strength: number,
+    dt: number,
+    now = Date.now(),
+    claimerId?: string | null
+  ): LiveSalvageBody[] => {
+    if (disposed) return [];
+    const target = entries.get(targetBodyId);
+    if (!target) return [];
+    const origin = target.rigidBody.translation();
+    const rSq = radius * radius;
+    const inRange: LiveSalvageBody[] = [];
+
+    for (const [salvageId, pickup] of salvagePickups.entries()) {
+      if (!isSalvageEligible(pickup, claimerId, now)) continue;
+      const bodyId = salvageBodyIdFor(salvageId);
+      const entry = entries.get(bodyId);
+      if (!entry) continue;
+      const pos = entry.rigidBody.translation();
+      const dx = origin.x - pos.x;
+      const dy = origin.y + 0.35 - pos.y;
+      const dz = origin.z - pos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > rSq) continue;
+
+      const dist = Math.sqrt(distSq) || 0.001;
+      const falloff = Math.max(0.25, 1 - dist / Math.max(0.5, radius));
+      const mass = Math.max(0.2, entry.rigidBody.mass());
+      const impulseMag = strength * falloff * mass * Math.min(0.05, Math.max(0.001, dt));
+      entry.rigidBody.applyImpulse(
+        {
+          x: (dx / dist) * impulseMag,
+          y: (dy / dist) * impulseMag + 0.6 * mass * dt,
+          z: (dz / dist) * impulseMag,
+        },
+        true
+      );
+      const r = entry.rigidBody.rotation();
+      inRange.push({
+        pickup,
+        bodyId,
+        position: [pos.x, pos.y, pos.z],
+        quaternion: [r.x, r.y, r.z, r.w],
+      });
+    }
+
+    return inRange;
+  };
+
+  const applyMagnetPulse = (
+    origin: Position,
+    radius: number,
+    strength: number,
+    now = Date.now(),
+    claimerId?: string | null
+  ): LiveSalvageBody[] => {
+    if (disposed) return [];
+    const rSq = radius * radius;
+    const affected: LiveSalvageBody[] = [];
+
+    for (const [salvageId, pickup] of salvagePickups.entries()) {
+      if (!isSalvageEligible(pickup, claimerId, now)) continue;
+      const bodyId = salvageBodyIdFor(salvageId);
+      const entry = entries.get(bodyId);
+      if (!entry) continue;
+      const pos = entry.rigidBody.translation();
+      const dx = origin[0] - pos.x;
+      const dy = origin[1] + 0.5 - pos.y;
+      const dz = origin[2] - pos.z;
+      const distSq = dx * dx + dy * dy + dz * dz;
+      if (distSq > rSq) continue;
+
+      const dist = Math.sqrt(distSq) || 0.001;
+      const falloff = Math.max(0.35, 1 - dist / Math.max(0.5, radius));
+      const mass = Math.max(0.2, entry.rigidBody.mass());
+      const impulseMag = strength * falloff * mass;
+      entry.rigidBody.applyImpulse(
+        {
+          x: (dx / dist) * impulseMag,
+          y: (dy / dist) * impulseMag + 2.2 * mass,
+          z: (dz / dist) * impulseMag,
+        },
+        true
+      );
+      const r = entry.rigidBody.rotation();
+      affected.push({
+        pickup,
+        bodyId,
+        position: [pos.x, pos.y, pos.z],
+        quaternion: [r.x, r.y, r.z, r.w],
+      });
+    }
+
+    return affected;
+  };
+
+  const attachPartToLiveAssembly = (
+    bodyId: string,
+    partId: string,
+    part: Part,
+    localPosition: Position,
+    rotation?: QuarterTurn
+  ): AttachPartResult | null => {
+    if (disposed) return null;
+    const entry = entries.get(bodyId);
+    if (!entry) return null;
+
+    const finalRot: QuarterTurn = rotation
+      ? [...rotation]
+      : [...part.rotation];
+    const simPart: SimulatedPart = {
+      ...part,
+      id: partId,
+      position: [...localPosition],
+      localPosition: [...localPosition],
+      rotation: finalRot,
+    };
+
+    // 1. Dynamically attach collider(s) to the existing running Rapier RigidBody
+    const colDescs = createColliderDescs(RAPIER, simPart, entry.body.scale);
+    const created: import("@dimforge/rapier3d-compat").Collider[] = [];
+    for (const colDesc of colDescs) {
+      created.push(world.createCollider(colDesc, entry.rigidBody));
+    }
+    entry.collidersByPartId.set(partId, created);
+
+    // 2. Recompute compound mass & center of mass in place (preserving velocity & pose)
+    const rbWithRecompute = entry.rigidBody as import("@dimforge/rapier3d-compat").RigidBody & {
+      recomputeMassPropertiesFromColliders?: () => void;
+    };
+    if (typeof rbWithRecompute.recomputeMassPropertiesFromColliders === "function") {
+      rbWithRecompute.recomputeMassPropertiesFromColliders();
+    }
+
+    // 3. Register part & attach its live PartBehaviors
+    entry.body.parts.push(simPart);
+    partToBodyId.set(partId, bodyId);
+
+    const attachedBehaviors: string[] = [];
+    const behaviorInstances = resolveBehaviorsForPart(simPart);
+    for (const instance of behaviorInstances) {
+      const behavior = getPartBehavior(instance.type);
+      const ctx = buildPartContext(bodyId, entry.rigidBody, simPart, instance.config);
+      behavior.onAttach?.(ctx);
+      attachedBehaviors.push(behavior.kind);
+      if (behavior.onTick || behavior.onCollision) {
+        entry.behaviors.push({ partId, behavior, ctx });
+      }
+    }
+
+    bodiesVersion += 1;
+
+    const com = entry.rigidBody.localCom();
+    return {
+      bodyId,
+      partId,
+      mass: entry.rigidBody.mass(),
+      localCom: [com.x, com.y, com.z],
+      attachedBehaviors,
+    };
+  };
+
+  const detachPartFromLiveAssembly = (
+    bodyId: string,
+    partId: string,
+    cause: PartDetachedEvent["cause"] = "damage"
+  ): { event: PartDetachedEvent; part: Part } | null => {
+    if (disposed) return null;
+    const entry = entries.get(bodyId);
+    if (!entry) return null;
+
+    const idx = entry.body.parts.findIndex((p) => p.id === partId);
+    if (idx === -1) return null;
+    const [removed] = entry.body.parts.splice(idx, 1);
+    if (!removed) return null;
+
+    // Remove collider(s) belonging to this part without resetting the rigid body
+    const cols = entry.collidersByPartId.get(partId);
+    if (cols) {
+      for (const col of cols) {
+        world.removeCollider(col, true);
+      }
+      entry.collidersByPartId.delete(partId);
+    }
+
+    // Remove behaviors belonging to this part
+    for (let i = entry.behaviors.length - 1; i >= 0; i -= 1) {
+      if (entry.behaviors[i]?.partId === partId) {
+        entry.behaviors.splice(i, 1);
+      }
+    }
+    partToBodyId.delete(partId);
+    emittedSignals.delete(partId);
+    incomingSignals.delete(partId);
+    toggledParts.delete(partId);
+
+    const t = entry.rigidBody.translation();
+    const r = entry.rigidBody.rotation();
+    const bodyQuat = new THREE.Quaternion(r.x, r.y, r.z, r.w);
+    const localVec = new THREE.Vector3(
+      removed.localPosition[0] * entry.body.scale,
+      removed.localPosition[1] * entry.body.scale,
+      removed.localPosition[2] * entry.body.scale
+    ).applyQuaternion(bodyQuat);
+
+    const event: PartDetachedEvent = {
+      type: "partDetached",
+      partId,
+      cause,
+      position: [t.x + localVec.x, t.y + localVec.y, t.z + localVec.z],
+      quaternion: [r.x, r.y, r.z, r.w],
+    };
+
+    const plainPart: Part = {
+      position: [...removed.localPosition],
+      color: removed.color,
+      layer: removed.layer,
+      kind: removed.kind,
+      material: removed.material,
+      rotation: [...removed.rotation],
+      ...(removed.scale ? { scale: [...removed.scale] } : {}),
+      ...(removed.props ? { props: { ...removed.props } } : {}),
+      ...(removed.behaviors ? { behaviors: [...removed.behaviors] } : {}),
+    };
+
+    bodiesVersion += 1;
+    return { event, part: plainPart };
   };
 
   let disposed = false;
@@ -880,6 +1258,64 @@ export const createSimulationRuntime = async (
 
     spawnLoosePart,
     removeLoosePart,
+    spawnSalvageFromDetachment,
+    spawnSalvagePickup,
+    removeSalvagePickup,
+    getSalvagePickups,
+    applyMagnetAttraction,
+    applyMagnetPulse,
+    attachPartToLiveAssembly,
+    detachPartFromLiveAssembly,
+
+    applyBodyImpulse: (
+      bodyId: string,
+      impulse: Position,
+      localOffset?: Position
+    ) => {
+      if (disposed) return;
+      const entry = entries.get(bodyId);
+      if (!entry || entry.body.physicsMode !== "dynamic") return;
+      if (localOffset) {
+        const t = entry.rigidBody.translation();
+        entry.rigidBody.applyImpulseAtPoint(
+          { x: impulse[0], y: impulse[1], z: impulse[2] },
+          {
+            x: t.x + localOffset[0],
+            y: t.y + localOffset[1],
+            z: t.z + localOffset[2],
+          },
+          true
+        );
+      } else {
+        entry.rigidBody.applyImpulse(
+          { x: impulse[0], y: impulse[1], z: impulse[2] },
+          true
+        );
+      }
+    },
+
+    applyBodyTorque: (bodyId: string, torque: Position) => {
+      if (disposed) return;
+      const entry = entries.get(bodyId);
+      if (!entry || entry.body.physicsMode !== "dynamic") return;
+      entry.rigidBody.applyTorqueImpulse(
+        { x: torque[0], y: torque[1], z: torque[2] },
+        true
+      );
+    },
+
+    getBodyMassProperties: (bodyId: string) => {
+      if (disposed) return null;
+      const entry = entries.get(bodyId);
+      if (!entry) return null;
+      const com = entry.rigidBody.localCom();
+      const vel = entry.rigidBody.linvel();
+      return {
+        mass: entry.rigidBody.mass(),
+        localCom: [com.x, com.y, com.z],
+        linvel: [vel.x, vel.y, vel.z],
+      };
+    },
 
     syncBlueprint: (nextState: SceneState) => {
       if (disposed) return;
@@ -899,6 +1335,7 @@ export const createSimulationRuntime = async (
         if (
           ephemeralLiveBodyIds.has(bodyId) ||
           looseParts.has(bodyId) ||
+          salvageBodyIds.has(bodyId) ||
           assemblySignatures.has(bodyId)
         ) {
           continue;
@@ -1257,8 +1694,25 @@ export const createSimulationRuntime = async (
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      salvagePickups.clear();
+      salvageBodyIds.clear();
       entries.clear();
       world.free();
     },
   };
 };
+
+/**
+ * Convenience wrapper around `runtime.attachPartToLiveAssembly` for dynamically
+ * adding a collider, recomputing compound mass/CoM, and attaching PartBehaviors
+ * onto a running Rapier rigid body without resetting the simulation.
+ */
+export const attachPartToLiveAssembly = (
+  runtime: SimulationRuntime,
+  bodyId: string,
+  partId: string,
+  part: Part,
+  localPosition: Position,
+  rotation?: QuarterTurn
+): AttachPartResult | null =>
+  runtime.attachPartToLiveAssembly(bodyId, partId, part, localPosition, rotation);

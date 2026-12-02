@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { coordKey, FACE_DIRECTIONS } from "./math";
 import {
   DEFAULT_ROTATION,
@@ -11,8 +12,12 @@ import {
 import {
   DEFAULT_LAYER_ID,
   DEFAULT_LAYER_NAME,
+  PartSchema,
+  PositionSchema,
+  QuaternionSchema,
   SCENE_SCHEMA_VERSION,
   WORLD_PRESETS,
+  type Assembly,
   type Part,
   type Position,
   type SceneState,
@@ -812,6 +817,167 @@ export const analyzeShip = (
 
 /** Alias for `analyzeShip` used by the Physics Coach & diagnostics pipeline. */
 export const analyzeShipDiagnostics = analyzeShip;
+
+// ── Live Salvage & Mid-Fight Socket Matching ──────────────────────────────────
+
+export const SalvagePickupSchema = z.object({
+  id: z.string().min(1),
+  part: PartSchema,
+  position: PositionSchema,
+  quaternion: QuaternionSchema.default([0, 0, 0, 1]),
+  velocity: PositionSchema.default([0, 0, 0]),
+  sourceAssemblyId: z.string().nullable().default(null),
+  ownerId: z.string().nullable().default(null),
+  /** Epoch ms before which `ownerId` cannot re-absorb their own sheared part */
+  ownerPickupCooldownUntil: z.number().finite().default(0),
+  spawnedAt: z.number().finite(),
+  cause: z
+    .enum(["impact", "damage", "loss_of_support", "scrap_pile", "boss_shed"])
+    .default("damage"),
+});
+
+export type SalvagePickup = z.infer<typeof SalvagePickupSchema>;
+
+export interface SalvageSocketMatch {
+  socket: OpenSocket;
+  /** Composite ranking score (higher = preferred snap target) */
+  score: number;
+  /** True when neither the candidate nor any existing part has a blocked exhaust/muzzle */
+  hasClearance: boolean;
+}
+
+const hasDirectionalClearance = (
+  parts: Readonly<Record<string, TopologyPart>>,
+  candidateKind: string,
+  socket: OpenSocket
+): boolean => {
+  const nextParts: Record<string, TopologyPart> = {
+    ...parts,
+    __salvage_candidate__: {
+      kind: candidateKind,
+      position: socket.position,
+      rotation: socket.autoRotation,
+    },
+  };
+  const topology = buildAssemblyTopology(nextParts);
+
+  for (const id of Object.keys(nextParts)) {
+    for (const wp of topology.worldPorts(id)) {
+      if (wp.port.kind === "exhaust") {
+        for (let step = 1; step <= 2; step += 1) {
+          const checkPos: Position = [
+            wp.targetPos[0] + wp.worldNormal[0] * (step - 1),
+            wp.targetPos[1] + wp.worldNormal[1] * (step - 1),
+            wp.targetPos[2] + wp.worldNormal[2] * (step - 1),
+          ];
+          if (topology.partAt(checkPos) !== undefined) {
+            return false;
+          }
+        }
+      } else if (wp.port.kind === "muzzle") {
+        for (let step = 1; step <= 8; step += 1) {
+          const checkPos: Position = [
+            wp.targetPos[0] + wp.worldNormal[0] * (step - 1),
+            wp.targetPos[1] + wp.worldNormal[1] * (step - 1),
+            wp.targetPos[2] + wp.worldNormal[2] * (step - 1),
+          ];
+          if (topology.partAt(checkPos) !== undefined) {
+            return false;
+          }
+        }
+      }
+    }
+  }
+
+  return true;
+};
+
+/**
+ * Selects the best compatible open socket on an `Assembly` (or flat `parts` map)
+ * for magnetically snapping a loose salvage `part` approaching from `approachDir`
+ * (in assembly-local space, pointing from the assembly toward the salvage pickup).
+ *
+ * Balances:
+ *  1. Compatible `PartPort` mating (via `getOpenSockets`)
+ *  2. Unobstructed exhaust & muzzle clearance
+ *  3. Alignment with `approachDir` (so parts snap naturally onto the side facing the pickup)
+ *  4. Structural cohesion (compact distance from core & deck preference)
+ */
+export const findBestSalvageSocket = (
+  assembly: Pick<Assembly, "parts"> | Readonly<Record<string, TopologyPart>>,
+  part: Pick<Part, "kind">,
+  approachDir?: Position
+): SalvageSocketMatch | null => {
+  const parts: Record<string, TopologyPart> =
+    "parts" in assembly &&
+    assembly.parts &&
+    typeof assembly.parts === "object" &&
+    !("kind" in assembly.parts)
+      ? (assembly.parts as Record<string, TopologyPart>)
+      : (assembly as Record<string, TopologyPart>);
+
+  const openSockets = getOpenSockets(parts, part.kind);
+  if (openSockets.length === 0) return null;
+
+  let dirX = 0;
+  let dirY = 0;
+  let dirZ = 0;
+  let hasApproach = false;
+  if (approachDir) {
+    const len = Math.hypot(approachDir[0], approachDir[1], approachDir[2]);
+    if (len > 1e-4) {
+      dirX = approachDir[0] / len;
+      dirY = approachDir[1] / len;
+      dirZ = approachDir[2] / len;
+      hasApproach = true;
+    }
+  }
+
+  let best: SalvageSocketMatch | null = null;
+
+  for (const socket of openSockets) {
+    const hasClearance = hasDirectionalClearance(parts, part.kind, socket);
+    let score = hasClearance ? 50 : 0;
+
+    if (hasApproach) {
+      const posLen = Math.hypot(
+        socket.position[0],
+        socket.position[1],
+        socket.position[2]
+      );
+      const posDot =
+        posLen > 1e-4
+          ? (socket.position[0] * dirX +
+              socket.position[1] * dirY +
+              socket.position[2] * dirZ) /
+            posLen
+          : 0;
+      const normalDot =
+        socket.hostNormal[0] * dirX +
+        socket.hostNormal[1] * dirY +
+        socket.hostNormal[2] * dirZ;
+      score += posDot * 22 + normalDot * 14;
+    }
+
+    if (socket.isDeck) {
+      score += 4;
+    }
+
+    // Slight preference for tighter builds near core so assemblies stay cohesive
+    const distFromOrigin = Math.hypot(
+      socket.position[0],
+      socket.position[1],
+      socket.position[2]
+    );
+    score -= distFromOrigin * 1.5;
+
+    if (!best || score > best.score) {
+      best = { socket, score, hasClearance };
+    }
+  }
+
+  return best;
+};
 
 // ── Starter Ship Blueprints ───────────────────────────────────────────────────
 

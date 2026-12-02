@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { createRegistry } from "./registry";
 import { QuarterTurnSchema } from "./parts";
+import { createDefaultEnvironmentField } from "./environment";
+import { SalvagePickupSchema, type SalvagePickup } from "./sockets";
 import {
   CommandSchema,
   createDefaultSceneState,
@@ -12,6 +14,7 @@ import {
   SceneStateSchema,
   type Assembly,
   type Command,
+  type Part,
   type Position,
   type SceneState,
 } from "./schema";
@@ -103,11 +106,29 @@ export const BoltEventSchema = z.object({
 });
 export type BoltEvent = z.infer<typeof BoltEventSchema>;
 
+export const MagnetPulseEventSchema = z.object({
+  origin: PositionSchema,
+  radius: z.number().positive().max(24).default(7.5),
+  strength: z.number().positive().max(40).default(16),
+  ts: z.number().finite(),
+});
+export type MagnetPulseEvent = z.infer<typeof MagnetPulseEventSchema>;
+
+export const FrankensteinHighlightSchema = z.object({
+  playerId: z.string(),
+  playerName: z.string(),
+  partCount: z.number().int().nonnegative(),
+  salvagedCount: z.number().int().nonnegative(),
+  totalMass: z.number().nonnegative(),
+});
+export type FrankensteinHighlight = z.infer<typeof FrankensteinHighlightSchema>;
+
 export const RoundResultSchema = z.object({
   winnerRole: PlayerRoleSchema.nullable(),
   winnerPlayerId: z.string().nullable(),
   reason: z.string(),
   scores: z.record(z.string(), z.number().int()),
+  frankensteinHighlight: FrankensteinHighlightSchema.nullable().optional(),
 });
 export type RoundResult = z.infer<typeof RoundResultSchema>;
 
@@ -175,6 +196,20 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
     bolt: BoltEventSchema,
   }),
   z.object({
+    type: z.literal("salvage_spawn"),
+    pickup: SalvagePickupSchema,
+  }),
+  z.object({
+    type: z.literal("salvage_claim"),
+    salvageId: z.string().min(1),
+    socketPosition: PositionSchema,
+    rotation: QuarterTurnSchema,
+  }),
+  z.object({
+    type: z.literal("magnet_pulse"),
+    pulse: MagnetPulseEventSchema,
+  }),
+  z.object({
     type: z.literal("trigger_event"),
     event: z.enum(["goal_reached", "player_fell", "eliminated"]),
   }),
@@ -228,6 +263,27 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
     type: z.literal("fire_bolt"),
     playerId: z.string(),
     bolt: BoltEventSchema,
+  }),
+  z.object({
+    type: z.literal("salvage_spawn"),
+    actorId: z.string(),
+    pickup: SalvagePickupSchema,
+  }),
+  z.object({
+    type: z.literal("salvage_claim"),
+    salvageId: z.string(),
+    claimerId: z.string(),
+    attachedPartId: z.string(),
+    part: PartSchema,
+    socketPosition: PositionSchema,
+    rotation: QuarterTurnSchema,
+    assemblyPartCount: z.number().int().nonnegative(),
+    assemblyMass: z.number().nonnegative(),
+  }),
+  z.object({
+    type: z.literal("magnet_pulse"),
+    playerId: z.string(),
+    pulse: MagnetPulseEventSchema,
   }),
   z.object({
     type: z.literal("round_result"),
@@ -358,6 +414,280 @@ const createGuideCourseScene = (): SceneState => {
  */
 export const CONTRAPTION_ARENA_MODE_ID = "contraption_arena";
 export const CONTRAPTION_ARENA_RADIUS = 13;
+
+export const SCRAPYARD_RUMBLE_MODE_ID = "scrapyard_rumble";
+export const SCRAPYARD_ARENA_RADIUS = 14;
+
+/**
+ * Minimal starter core for Scrapyard Rumble: cockpit + basic propulsion +
+ * exposed structural ports ready to magnetically absorb sheared salvage.
+ */
+export const createScrapyardStarterParts = (): Record<string, Part> => ({
+  core_1: createDefaultPart({
+    kind: "cockpit",
+    position: [0, 0, 0],
+    color: "#38BDF8",
+    material: "glossy",
+    layer: DEFAULT_LAYER_ID,
+  }),
+  hull_aft: createDefaultPart({
+    kind: "hull",
+    position: [0, 0, 1],
+    color: "#94A3B8",
+    material: "metallic",
+    layer: DEFAULT_LAYER_ID,
+  }),
+  thruster_main: createDefaultPart({
+    kind: "thruster",
+    position: [0, 0, 2],
+    color: "#F97316",
+    material: "emissive",
+    layer: DEFAULT_LAYER_ID,
+  }),
+  blaster_nose: createDefaultPart({
+    kind: "blaster",
+    position: [0, 0, -1],
+    color: "#FACC15",
+    material: "glossy",
+    layer: DEFAULT_LAYER_ID,
+  }),
+});
+
+/**
+ * Co-op Extension Hook ("Boss Cannibalize"): spawns a multi-part AI Boss Assembly
+ * packed with high-tier mechanical & propulsion parts that shed as players chip it down.
+ */
+export const createScrapyardBossAssembly = (
+  id = "scrapyard_boss",
+  position: Position = [0, 2.5, -8]
+): Assembly => ({
+  id,
+  name: "Scrap Titan",
+  physicsMode: "dynamic",
+  transform: { ...IDENTITY_TRANSFORM, position: [...position] },
+  tags: ["boss", "scrapyard_boss"],
+  parts: {
+    boss_core: createDefaultPart({
+      kind: "cockpit",
+      position: [0, 0, 0],
+      color: "#EF4444",
+      material: "emissive",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_hull_l: createDefaultPart({
+      kind: "hull",
+      position: [-1, 0, 0],
+      color: "#475569",
+      material: "metallic",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_hull_r: createDefaultPart({
+      kind: "hull",
+      position: [1, 0, 0],
+      color: "#475569",
+      material: "metallic",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_hull_aft: createDefaultPart({
+      kind: "hull",
+      position: [0, 0, 1],
+      color: "#475569",
+      material: "metallic",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_saw_l: createDefaultPart({
+      kind: "sawblade",
+      position: [-2, 0, 0],
+      rotation: [0, 1, 0],
+      color: "#F97316",
+      material: "metallic",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_saw_r: createDefaultPart({
+      kind: "sawblade",
+      position: [2, 0, 0],
+      rotation: [0, 3, 0],
+      color: "#F97316",
+      material: "metallic",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_drill: createDefaultPart({
+      kind: "drill_cone",
+      position: [0, 0, -1],
+      color: "#FACC15",
+      material: "metallic",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_booster_l: createDefaultPart({
+      kind: "booster_xl",
+      position: [-1, 0, 1],
+      color: "#EC4899",
+      material: "emissive",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_booster_r: createDefaultPart({
+      kind: "booster_xl",
+      position: [1, 0, 1],
+      color: "#EC4899",
+      material: "emissive",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_turret: createDefaultPart({
+      kind: "turret",
+      position: [0, 1, 0],
+      color: "#A855F7",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+    }),
+    boss_bumper: createDefaultPart({
+      kind: "bumper",
+      position: [0, 0, 2],
+      color: "#10B981",
+      material: "glossy",
+      layer: DEFAULT_LAYER_ID,
+    }),
+  },
+});
+
+/**
+ * Generates initial loose perimeter scrap pickups around the Scrapyard Rumble arena.
+ */
+export const createInitialScrapyardSalvage = (
+  now = Date.now()
+): SalvagePickup[] => {
+  const specs: Array<{
+    kind: string;
+    color: string;
+    material: Part["material"];
+    angle: number;
+    radius: number;
+  }> = [
+    { kind: "thruster", color: "#F97316", material: "emissive", angle: 0.25, radius: 10.5 },
+    { kind: "sawblade", color: "#EF4444", material: "metallic", angle: 1.05, radius: 10.2 },
+    { kind: "bumper", color: "#EC4899", material: "glossy", angle: 1.85, radius: 10.5 },
+    { kind: "blaster", color: "#FACC15", material: "glossy", angle: 2.65, radius: 10.2 },
+    { kind: "shield", color: "#38BDF8", material: "glass", angle: 3.45, radius: 10.5 },
+    { kind: "booster_xl", color: "#A855F7", material: "emissive", angle: 4.25, radius: 10.2 },
+    { kind: "drill_cone", color: "#22C55E", material: "metallic", angle: 5.05, radius: 10.5 },
+    { kind: "wing", color: "#60A5FA", material: "glossy", angle: 5.85, radius: 10.2 },
+  ];
+
+  return specs.map((spec, idx) => ({
+    id: `scrap_pile_${idx + 1}`,
+    part: createDefaultPart({
+      kind: spec.kind,
+      position: [0, 0, 0],
+      color: spec.color,
+      material: spec.material,
+      layer: DEFAULT_LAYER_ID,
+    }),
+    position: [
+      Math.round(Math.cos(spec.angle) * spec.radius * 100) / 100,
+      1.6,
+      Math.round(Math.sin(spec.angle) * spec.radius * 100) / 100,
+    ],
+    quaternion: [0, 0, 0, 1],
+    velocity: [0, 0, 0],
+    sourceAssemblyId: null,
+    ownerId: null,
+    ownerPickupCooldownUntil: 0,
+    spawnedAt: now,
+    cause: "scrap_pile",
+  }));
+};
+
+const createScrapyardArenaScene = (): SceneState => {
+  const state = createDefaultSceneState();
+  state.bounds = { min: [-16, 0, -16], max: [16, 12, 16] };
+
+  // Circular steel scrapyard deck (radius ~13.5) with glowing hazard rim
+  const deckPositions: Position[] = [];
+  const rimPositions: Position[] = [];
+  for (let x = -13; x <= 13; x += 1) {
+    for (let z = -13; z <= 13; z += 1) {
+      const dist = Math.hypot(x, z);
+      if (dist <= 12.2) {
+        deckPositions.push([x, 0, z]);
+      } else if (dist <= 13.4) {
+        rimPositions.push([x, 0, z]);
+      }
+    }
+  }
+  applyCommand(state, {
+    type: "add_parts",
+    positions: deckPositions,
+    color: "#273449",
+    material: "metallic",
+    kind: "cube",
+    layer: DEFAULT_LAYER_ID,
+    props: { staticBody: true },
+  });
+  applyCommand(state, {
+    type: "add_parts",
+    positions: rimPositions,
+    color: "#F59E0B",
+    material: "emissive",
+    kind: "cube",
+    layer: DEFAULT_LAYER_ID,
+    props: { staticBody: true },
+  });
+
+  // Scrapyard bumper pillars near mid-ring for high-energy ricochets & part shearing
+  const bumperCoords: Array<[number, number]> = [
+    [-6, 0],
+    [6, 0],
+    [0, -6],
+    [0, 6],
+  ];
+  for (const [bx, bz] of bumperCoords) {
+    applyCommand(state, {
+      type: "add_parts",
+      positions: [[bx, 1, bz]],
+      color: "#F97316",
+      material: "glossy",
+      kind: "bumper",
+      layer: DEFAULT_LAYER_ID,
+      props: { staticBody: true, bounceBoost: 14 },
+    });
+  }
+
+  // Active EnvironmentField hazards: crosswind gust lanes + slick oil-patch center
+  state.environmentField = createDefaultEnvironmentField({
+    gravity: -12,
+    wind: [1.5, 0, 0],
+    surfaceFriction: 0.58,
+    zones: [
+      {
+        id: "scrap_crosswind_north",
+        kind: "wind_tunnel",
+        label: "North Crosswind",
+        center: [0, 2, -7],
+        halfExtents: [9, 3, 2.5],
+        vector: [10, 0, 0],
+        intensity: 1,
+      },
+      {
+        id: "scrap_crosswind_south",
+        kind: "wind_tunnel",
+        label: "South Crosswind",
+        center: [0, 2, 7],
+        halfExtents: [9, 3, 2.5],
+        vector: [-10, 0, 0],
+        intensity: 1,
+      },
+      {
+        id: "scrap_oil_slick",
+        kind: "ice_patch",
+        label: "Oil Slick",
+        center: [0, 1, 0],
+        halfExtents: [3.5, 1.5, 3.5],
+        intensity: 0.1,
+      },
+    ],
+  });
+
+  return state;
+};
 
 const createContraptionArenaScene = (): SceneState => {
   const state = createDefaultSceneState();
@@ -501,6 +831,26 @@ export const createStarterSandboxScene = (): SceneState => {
 export const TOWER_DEFENSE_MODE_ID = "tower_defense";
 
 export const BUILTIN_GAME_MODES: readonly GameModeDefinition[] = [
+  {
+    id: SCRAPYARD_RUMBLE_MODE_ID,
+    name: "Scrapyard Rumble",
+    tagline: "25s socket build → smash rivals & magnetically snap their parts mid-fight!",
+    description:
+      "90-second physics arena where sheared parts drop as live salvage. Drive close or trigger Magnet Pulse to snap stolen thrusters, sawblades, and armor straight onto your open sockets!",
+    cooperative: false,
+    minPlayers: 1,
+    maxPlayers: 8,
+    roles: ["player", "spectator"],
+    buildDurationSec: 25,
+    roundDurationSec: 65,
+    countdownSec: 3,
+    buildBudget: 12,
+    spawnPosition: [0, 2.2, 8.5],
+    goalPosition: [0, 2, 0],
+    goalRadius: 2.0,
+    fallY: -6,
+    createInitialScene: createScrapyardArenaScene,
+  },
   {
     id: CONTRAPTION_ARENA_MODE_ID,
     name: "Build & Battle",

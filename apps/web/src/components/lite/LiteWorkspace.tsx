@@ -1176,7 +1176,7 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
                 className={`${styles.key} flex items-center gap-1 px-2.5 py-1 text-xs font-bold`}
               >
                 <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
-                <span>AI Build</span>
+                <span>Quick Build</span>
               </button>
             </div>
           </div>

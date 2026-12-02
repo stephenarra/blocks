@@ -3,10 +3,12 @@ import dynamic from "next/dynamic";
 import { Button } from "@ui-sdk/react/button";
 import {
   Hammer,
+  Magnet,
   PersonStanding,
   Play,
   RefreshCw,
   RotateCcw,
+  Sparkles,
 } from "lucide-react";
 import {
   applyCommand,
@@ -15,13 +17,18 @@ import {
   getGameMode,
   GUIDE_RUNNER_MODE_ID,
   PARTY_HUB_MODE_ID,
+  SCRAPYARD_RUMBLE_MODE_ID,
   type BoltEvent,
   type Command,
   type CursorPose,
   type EntityPose,
+  type MagnetPulseEvent,
   type Part,
   type PlayerRole,
+  type Position,
+  type QuarterTurn,
   type RoomState,
+  type SalvagePickup,
   type SceneState,
   type ServerMessage,
 } from "@blocks/core";
@@ -31,6 +38,7 @@ import {
   createLocalPartySession,
   LOCAL_PARTY_PLAYER_ID,
   localApplyWorldCommand,
+  localAttachSalvagePart,
   localResetRound,
   localSetMode,
   localSetRole,
@@ -49,6 +57,11 @@ import type {
   ArenaControlInput,
   ArenaHudState,
 } from "./ContraptionArenaCanvas";
+import type {
+  IncomingSalvageClaim,
+  ScrapyardControlInput,
+  ScrapyardHudState,
+} from "./ScrapyardArenaCanvas";
 
 const PlayArenaCanvas = dynamic(() => import("./PlayArenaCanvas"), {
   ssr: false,
@@ -57,6 +70,9 @@ const ContraptionArenaCanvas = dynamic(
   () => import("./ContraptionArenaCanvas"),
   { ssr: false }
 );
+const ScrapyardArenaCanvas = dynamic(() => import("./ScrapyardArenaCanvas"), {
+  ssr: false,
+});
 const PartySandboxWorkspace = dynamic(
   () => import("@/components/sandbox/SandboxWorkspace").then((module) => module.PartySandboxWorkspace),
   { ssr: false }
@@ -106,11 +122,34 @@ export default function PlayWorkspace({
     eliminated: false,
     botHp: null,
   });
+  const [scrapyardHud, setScrapyardHud] = useState<ScrapyardHudState>({
+    hp: 100,
+    maxHp: 100,
+    eliminated: false,
+    partCount: 4,
+    salvagedCount: 0,
+    mass: 4,
+    magnetCooldownRatio: 0,
+    salvageInRange: 0,
+    botHp: null,
+    botPartsRemaining: null,
+    activeRingRadius: 14,
+  });
+  const [salvageToasts, setSalvageToasts] = useState<
+    Array<{ id: number; text: string }>
+  >([]);
+  const toastSeqRef = useRef(0);
+  const localSalvagedCountRef = useRef(0);
 
   const clientRef = useRef<GameClient | null>(null);
   const remotePosesRef = useRef<Map<string, EntityPose>>(new Map());
   const remoteCursorsRef = useRef<Map<string, CursorPose>>(new Map());
   const remoteBoltsRef = useRef<Array<{ playerId: string; bolt: BoltEvent }>>([]);
+  const incomingSalvageSpawnsRef = useRef<SalvagePickup[]>([]);
+  const incomingSalvageClaimsRef = useRef<IncomingSalvageClaim[]>([]);
+  const incomingMagnetPulsesRef = useRef<
+    Array<{ playerId: string; pulse: MagnetPulseEvent }>
+  >([]);
   const runnerInputRef = useRef<RunnerInputState>({
     forward: false,
     backward: false,
@@ -124,6 +163,14 @@ export default function PlayWorkspace({
     left: false,
     right: false,
     fire: false,
+  });
+  const scrapyardInputRef = useRef<ScrapyardControlInput>({
+    forward: false,
+    backward: false,
+    left: false,
+    right: false,
+    fire: false,
+    magnetPulseRequested: false,
   });
   const appliedInitialModeRef = useRef(false);
 
@@ -149,7 +196,11 @@ export default function PlayWorkspace({
       const now = Date.now();
       setNowMs(now);
       if (isLocalModeRef.current && localSessionRef.current) {
-        const next = localTickTimers(localSessionRef.current, now);
+        const next = localTickTimers(
+          localSessionRef.current,
+          now,
+          localSalvagedCountRef.current
+        );
         if (next !== localSessionRef.current) {
           syncLocalSession(next);
         }
@@ -239,6 +290,28 @@ export default function PlayWorkspace({
           });
           break;
         }
+        case "salvage_spawn": {
+          incomingSalvageSpawnsRef.current.push(msg.pickup);
+          break;
+        }
+        case "salvage_claim": {
+          incomingSalvageClaimsRef.current.push({
+            salvageId: msg.salvageId,
+            claimerId: msg.claimerId,
+            attachedPartId: msg.attachedPartId,
+            part: msg.part,
+            socketPosition: msg.socketPosition,
+            rotation: msg.rotation,
+          });
+          break;
+        }
+        case "magnet_pulse": {
+          incomingMagnetPulsesRef.current.push({
+            playerId: msg.playerId,
+            pulse: msg.pulse,
+          });
+          break;
+        }
         case "round_result": {
           setRoom(msg.room);
           break;
@@ -287,30 +360,48 @@ export default function PlayWorkspace({
   const guideMode = mode.id === GUIDE_RUNNER_MODE_ID;
   const [anchoredPlacement, setAnchoredPlacement] = useState(false);
   const isContraptionMode = mode.id === CONTRAPTION_ARENA_MODE_ID;
+  const isScrapyardMode = mode.id === SCRAPYARD_RUMBLE_MODE_ID;
+  const isArenaWorkshopMode = isContraptionMode || isScrapyardMode;
   const selfPlayer = selfId && room ? room.players[selfId] : null;
-  const role: PlayerRole = selfPlayer?.role ?? (isContraptionMode ? "player" : "architect");
+  const role: PlayerRole = selfPlayer?.role ?? (isArenaWorkshopMode ? "player" : "architect");
   const phase = room?.phase ?? "lobby";
   const playerList = room ? Object.values(room.players) : [];
   const activeArenaPlayers = playerList.filter((p) => p.connected && p.role === "player");
   const readyArenaCount = activeArenaPlayers.filter((p) => p.ready).length;
   const canBuild =
-    !isContraptionMode &&
+    !isArenaWorkshopMode &&
     !guideMode &&
     role === "architect" &&
     (phase === "lobby" || (phase === "playing" && (room?.buildBudgetRemaining ?? 0) > 0));
 
-  // Keyboard pilot controls for Contraption Arena
+  // Keyboard pilot controls for Contraption Arena & Scrapyard Rumble
   useEffect(() => {
-    if (!isContraptionMode || phase !== "playing") return;
+    if (!isArenaWorkshopMode || phase !== "playing") return;
     const onKey = (e: KeyboardEvent, down: boolean) => {
       const k = e.key.toLowerCase();
-      if (k === "w" || k === "arrowup") arenaInputRef.current.forward = down;
-      if (k === "s" || k === "arrowdown") arenaInputRef.current.backward = down;
-      if (k === "a" || k === "arrowleft") arenaInputRef.current.left = down;
-      if (k === "d" || k === "arrowright") arenaInputRef.current.right = down;
+      if (k === "w" || k === "arrowup") {
+        arenaInputRef.current.forward = down;
+        scrapyardInputRef.current.forward = down;
+      }
+      if (k === "s" || k === "arrowdown") {
+        arenaInputRef.current.backward = down;
+        scrapyardInputRef.current.backward = down;
+      }
+      if (k === "a" || k === "arrowleft") {
+        arenaInputRef.current.left = down;
+        scrapyardInputRef.current.left = down;
+      }
+      if (k === "d" || k === "arrowright") {
+        arenaInputRef.current.right = down;
+        scrapyardInputRef.current.right = down;
+      }
       if (k === " ") {
         if (down) e.preventDefault();
         arenaInputRef.current.fire = down;
+        scrapyardInputRef.current.fire = down;
+      }
+      if (down && (k === "e" || k === "shift") && isScrapyardMode) {
+        scrapyardInputRef.current.magnetPulseRequested = true;
       }
     };
     const handleDown = (e: KeyboardEvent) => onKey(e, true);
@@ -327,8 +418,16 @@ export default function PlayWorkspace({
         right: false,
         fire: false,
       };
+      scrapyardInputRef.current = {
+        forward: false,
+        backward: false,
+        left: false,
+        right: false,
+        fire: false,
+        magnetPulseRequested: false,
+      };
     };
-  }, [isContraptionMode, phase]);
+  }, [isArenaWorkshopMode, isScrapyardMode, phase]);
 
   const timeLeftSec =
     room?.phaseEndsAt != null
@@ -426,8 +525,57 @@ export default function PlayWorkspace({
     }
   }, []);
 
+  const handleSalvageSpawn = useCallback((pickup: SalvagePickup) => {
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendSalvageSpawn(pickup);
+    }
+  }, []);
+
+  const handleSalvageClaim = useCallback(
+    (salvageId: string, socketPosition: Position, rotation: QuarterTurn) => {
+      if (connectedRef.current && !isLocalModeRef.current) {
+        clientRef.current?.sendSalvageClaim(salvageId, socketPosition, rotation);
+      }
+    },
+    []
+  );
+
+  const handleMagnetPulse = useCallback((pulse: MagnetPulseEvent) => {
+    if (connectedRef.current && !isLocalModeRef.current) {
+      clientRef.current?.sendMagnetPulse(pulse);
+    }
+  }, []);
+
+  const handleLocalSalvageAttached = useCallback(
+    (partId: string, part: Part) => {
+      localSalvagedCountRef.current += 1;
+      if (localSessionRef.current) {
+        localSessionRef.current = localAttachSalvagePart(
+          localSessionRef.current,
+          partId,
+          part
+        );
+      }
+    },
+    []
+  );
+
+  const handleSalvageToast = useCallback((text: string) => {
+    toastSeqRef.current += 1;
+    const id = toastSeqRef.current;
+    setSalvageToasts((prev) => [...prev.slice(-3), { id, text }]);
+    setTimeout(() => {
+      setSalvageToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 2400);
+  }, []);
+
+  const triggerMagnetPulse = useCallback(() => {
+    scrapyardInputRef.current.magnetPulseRequested = true;
+  }, []);
+
   const handleSubmitAssembly = useCallback(
     (name: string, parts: Record<string, Part>) => {
+      localSalvagedCountRef.current = 0;
       if (connectedRef.current && !isLocalModeRef.current) {
         clientRef.current?.sendSubmitAssembly(name, parts);
         return;
@@ -442,7 +590,13 @@ export default function PlayWorkspace({
       clientRef.current?.sendTriggerEvent("eliminated");
       return;
     }
-    syncLocalSession(localTriggerEvent(ensureLocalSession(), "eliminated"));
+    syncLocalSession(
+      localTriggerEvent(
+        ensureLocalSession(),
+        "eliminated",
+        localSalvagedCountRef.current
+      )
+    );
   }, [ensureLocalSession, syncLocalSession]);
 
   const handleGoalReached = useCallback(() => {
@@ -506,7 +660,7 @@ export default function PlayWorkspace({
   return (
     <div data-touch-chrome="" className="relative h-screen w-screen overflow-hidden bg-slate-950 text-white">
       {/* Full-bleed 3D Arena or Contraption Workshop */}
-      {isContraptionMode ? (
+      {isArenaWorkshopMode ? (
         phase === "building" ? (
           <ContraptionWorkshop
             budgetMax={room?.buildBudgetMax ?? mode.buildBudget}
@@ -515,6 +669,30 @@ export default function PlayWorkspace({
             readyCount={readyArenaCount}
             totalPlayers={Math.max(1, activeArenaPlayers.length)}
             onSubmit={handleSubmitAssembly}
+          />
+        ) : isScrapyardMode ? (
+          <ScrapyardArenaCanvas
+            scene={scene}
+            phase={phase}
+            selfId={selfId}
+            isLocalMode={isLocalMode}
+            players={room?.players ?? {}}
+            eliminatedIds={room?.eliminatedIds ?? []}
+            remotePosesRef={remotePosesRef}
+            remoteBoltsRef={remoteBoltsRef}
+            incomingSalvageSpawnsRef={incomingSalvageSpawnsRef}
+            incomingSalvageClaimsRef={incomingSalvageClaimsRef}
+            incomingMagnetPulsesRef={incomingMagnetPulsesRef}
+            inputRef={scrapyardInputRef}
+            onLocalPose={handleEntityPose}
+            onFireBolt={handleFireBolt}
+            onSalvageSpawn={handleSalvageSpawn}
+            onSalvageClaim={handleSalvageClaim}
+            onLocalSalvageAttached={handleLocalSalvageAttached}
+            onMagnetPulse={handleMagnetPulse}
+            onSalvageToast={handleSalvageToast}
+            onEliminated={handleEliminated}
+            onHudUpdate={setScrapyardHud}
           />
         ) : (
           <ContraptionArenaCanvas
@@ -563,7 +741,7 @@ export default function PlayWorkspace({
           </div>
 
           {/* Role Switcher Pill (only for asymmetric Architect/Runner modes) */}
-          {!isContraptionMode && (
+          {!isArenaWorkshopMode && (
             <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/15 bg-slate-900/85 p-1 backdrop-blur-md">
               <button
                 type="button"
@@ -648,6 +826,184 @@ export default function PlayWorkspace({
           )}
         </div>
       </div>
+
+      {/* Scrapyard Rumble Salvage Feed Toasts */}
+      {isScrapyardMode && salvageToasts.length > 0 && (
+        <div className="pointer-events-none fixed right-4 top-20 z-30 flex flex-col items-end gap-1.5">
+          {salvageToasts.map((toast) => (
+            <div
+              key={toast.id}
+              className="flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-slate-900/90 px-3 py-1.5 text-xs font-bold text-cyan-200 shadow-lg backdrop-blur-md"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+              <span>{toast.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Scrapyard Rumble Live Battle HUD (Desktop + Mobile Touch Controls) */}
+      {isScrapyardMode && phase === "playing" && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex flex-col items-center gap-2 px-3 sm:px-4">
+          {/* Mobile Touch Controls Row */}
+          <div className="flex w-full items-end justify-between sm:hidden">
+            <div className="pointer-events-auto grid grid-cols-3 gap-1.5">
+              <div />
+              <HoldButton
+                aria-label="Drive forward"
+                onHoldStart={() => {
+                  scrapyardInputRef.current.forward = true;
+                }}
+                onHoldEnd={() => {
+                  scrapyardInputRef.current.forward = false;
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-cyan-500"
+              >
+                ↑
+              </HoldButton>
+              <div />
+              <HoldButton
+                aria-label="Turn left"
+                onHoldStart={() => {
+                  scrapyardInputRef.current.left = true;
+                }}
+                onHoldEnd={() => {
+                  scrapyardInputRef.current.left = false;
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-cyan-500"
+              >
+                ←
+              </HoldButton>
+              <HoldButton
+                aria-label="Drive back"
+                onHoldStart={() => {
+                  scrapyardInputRef.current.backward = true;
+                }}
+                onHoldEnd={() => {
+                  scrapyardInputRef.current.backward = false;
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-cyan-500"
+              >
+                ↓
+              </HoldButton>
+              <HoldButton
+                aria-label="Turn right"
+                onHoldStart={() => {
+                  scrapyardInputRef.current.right = true;
+                }}
+                onHoldEnd={() => {
+                  scrapyardInputRef.current.right = false;
+                }}
+                className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-900/85 font-bold text-white ring-1 ring-white/20 active:bg-cyan-500"
+              >
+                →
+              </HoldButton>
+            </div>
+
+            <div className="pointer-events-auto flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Magnet Pulse"
+                onClick={triggerMagnetPulse}
+                disabled={scrapyardHud.magnetCooldownRatio > 0.01}
+                className={`relative flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 font-black shadow-lg transition active:scale-95 ${
+                  scrapyardHud.magnetCooldownRatio > 0.01
+                    ? "border-slate-600 bg-slate-800/90 text-slate-400"
+                    : "border-cyan-300 bg-cyan-500 text-slate-950"
+                }`}
+              >
+                <Magnet className="h-5 w-5" />
+                <span className="text-[9px] uppercase">PULSE</span>
+              </button>
+              <HoldButton
+                aria-label="Fire blaster"
+                onHoldStart={() => {
+                  scrapyardInputRef.current.fire = true;
+                }}
+                onHoldEnd={() => {
+                  scrapyardInputRef.current.fire = false;
+                }}
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-amber-500 font-black text-slate-950 shadow-lg active:scale-95"
+              >
+                FIRE
+              </HoldButton>
+            </div>
+          </div>
+
+          {/* Unified Telemetry & Desktop Magnet Pulse Bar */}
+          <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-2xl border border-white/15 bg-slate-900/90 px-4 py-2.5 text-xs shadow-2xl backdrop-blur-md">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-400">HULL</span>
+              <div className="h-2.5 w-24 overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className="h-full bg-emerald-400 transition-all"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(
+                        100,
+                        (scrapyardHud.hp / Math.max(1, scrapyardHud.maxHp)) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              <span className="font-mono font-bold text-white">
+                {scrapyardHud.hp}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 border-l border-white/10 pl-3">
+              <span className="font-bold text-cyan-300">
+                {scrapyardHud.partCount} parts
+              </span>
+              <span className="text-slate-400">·</span>
+              <span className="font-mono text-amber-300">
+                +{scrapyardHud.salvagedCount} salvaged
+              </span>
+              <span className="hidden text-slate-400 sm:inline">·</span>
+              <span className="hidden font-mono text-slate-300 sm:inline">
+                {scrapyardHud.mass}t
+              </span>
+            </div>
+
+            {scrapyardHud.botHp !== null && (
+              <div className="flex items-center gap-1.5 border-l border-white/10 pl-3 text-rose-300">
+                <span className="font-bold">TITAN</span>
+                <span className="font-mono font-black">
+                  {scrapyardHud.botHp > 0
+                    ? `${scrapyardHud.botHp} HP (${scrapyardHud.botPartsRemaining ?? 0}p)`
+                    : "SCRAPPED!"}
+                </span>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={triggerMagnetPulse}
+              disabled={scrapyardHud.magnetCooldownRatio > 0.01}
+              className={`hidden items-center gap-1.5 rounded-xl px-3 py-1.5 font-bold transition sm:inline-flex ${
+                scrapyardHud.magnetCooldownRatio > 0.01
+                  ? "bg-slate-800 text-slate-400"
+                  : "bg-cyan-500 text-slate-950 hover:bg-cyan-400"
+              }`}
+            >
+              <Magnet className="h-3.5 w-3.5" />
+              <span>
+                {scrapyardHud.magnetCooldownRatio > 0.01
+                  ? `Charging...`
+                  : "Magnet Pulse (E)"}
+              </span>
+            </button>
+
+            <span className="hidden border-l border-white/10 pl-3 text-slate-300 lg:inline">
+              <strong className="text-white">WASD</strong> drive ·{" "}
+              <strong className="text-white">Space</strong> shear ·{" "}
+              <strong className="text-cyan-300">E</strong> magnet pulse
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Contraption Arena Live Battle HUD */}
       {isContraptionMode && phase === "playing" && (
@@ -806,6 +1162,25 @@ export default function PlayWorkspace({
             <h2 className="mt-2 text-xl font-black text-white">
               {room.lastResult.reason}
             </h2>
+
+            {room.lastResult.frankensteinHighlight && (
+              <div className="mt-3 rounded-xl border border-cyan-400/30 bg-cyan-950/40 px-3 py-2.5 text-left">
+                <div className="flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-cyan-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Biggest Frankenstein Build
+                </div>
+                <div className="mt-1 flex items-baseline justify-between">
+                  <span className="text-sm font-bold text-white">
+                    {room.lastResult.frankensteinHighlight.playerName}
+                  </span>
+                  <span className="font-mono text-xs font-bold text-amber-300">
+                    {room.lastResult.frankensteinHighlight.partCount} parts · +
+                    {room.lastResult.frankensteinHighlight.salvagedCount} salvaged ·{" "}
+                    {room.lastResult.frankensteinHighlight.totalMass}t
+                  </span>
+                </div>
+              </div>
+            )}
 
             <div className="mt-4 space-y-1.5 rounded-xl bg-slate-950/70 p-3 text-left text-xs">
               {playerList.map((p) => (

@@ -2,8 +2,12 @@ import {
   applyCommand,
   ClientMessageSchema,
   CONTRAPTION_ARENA_MODE_ID,
+  createInitialScrapyardSalvage,
+  createScrapyardStarterParts,
   createShipSceneFromBlueprint,
+  getPartDefinition,
   PARTY_HUB_MODE_ID,
+  SCRAPYARD_RUMBLE_MODE_ID,
   getArenaSpawnSlot,
   getGameEngine,
   getGameMode,
@@ -11,10 +15,13 @@ import {
   validateWorldCommandForSession,
   prepareArenaWorldCommand,
   type Assembly,
+  type FrankensteinHighlight,
+  type Part,
   type PlayerRole,
   type PlayerState,
   type RoomState,
   type RoundResult,
+  type SalvagePickup,
   type SceneState,
   type ServerMessage,
 } from "@blocks/core";
@@ -61,6 +68,10 @@ export class GameRoom {
   private scene: SceneState;
   private seq = 0;
   private playerCounter = 0;
+  /** In-memory authoritative salvage registry (zero SQLite writes, first-claim-wins) */
+  private activeSalvage = new Map<string, SalvagePickup>();
+  private salvagedCountByPlayer = new Map<string, number>();
+  private salvageAttachSeq = 0;
 
   constructor(ctx: DurableObjectState) {
     this.ctx = ctx;
@@ -136,9 +147,72 @@ export class GameRoom {
     await this.ctx.storage.setAlarm(targetTs);
   }
 
+  private isArenaCombatMode(modeId: string): boolean {
+    return (
+      modeId === CONTRAPTION_ARENA_MODE_ID ||
+      modeId === SCRAPYARD_RUMBLE_MODE_ID
+    );
+  }
+
+  private computeAssemblyMass(assembly: Assembly | undefined): number {
+    if (!assembly) return 0;
+    let total = 0;
+    for (const part of Object.values(assembly.parts)) {
+      total += getPartDefinition(part.kind).physics.mass;
+    }
+    return Math.round(total * 100) / 100;
+  }
+
+  private computeFrankensteinHighlight(): FrankensteinHighlight | null {
+    if (this.room.modeId !== SCRAPYARD_RUMBLE_MODE_ID) return null;
+    let best: FrankensteinHighlight | null = null;
+    for (const player of Object.values(this.room.players)) {
+      if (player.role !== "player") continue;
+      const assembly = this.scene.assemblies[player.id];
+      const partCount = assembly ? Object.keys(assembly.parts).length : 0;
+      const salvagedCount = this.salvagedCountByPlayer.get(player.id) ?? 0;
+      const totalMass = this.computeAssemblyMass(assembly);
+      const candidate: FrankensteinHighlight = {
+        playerId: player.id,
+        playerName: player.name,
+        partCount,
+        salvagedCount,
+        totalMass,
+      };
+      if (
+        !best ||
+        candidate.salvagedCount > best.salvagedCount ||
+        (candidate.salvagedCount === best.salvagedCount &&
+          candidate.partCount > best.partCount) ||
+        (candidate.salvagedCount === best.salvagedCount &&
+          candidate.partCount === best.partCount &&
+          candidate.totalMass > best.totalMass)
+      ) {
+        best = candidate;
+      }
+    }
+    return best;
+  }
+
+  private seedScrapyardSalvage() {
+    if (this.room.modeId !== SCRAPYARD_RUMBLE_MODE_ID) return;
+    this.activeSalvage.clear();
+    const initial = createInitialScrapyardSalvage(Date.now());
+    for (const pickup of initial) {
+      this.activeSalvage.set(pickup.id, pickup);
+      this.broadcast({
+        type: "salvage_spawn",
+        actorId: "arena",
+        pickup,
+      });
+    }
+  }
+
   private resetSceneForCurrentMode() {
     const mode = getGameMode(this.room.modeId);
     this.scene = mode.createInitialScene();
+    this.activeSalvage.clear();
+    this.salvagedCountByPlayer.clear();
     this.seq += 1;
     this.room.buildBudgetRemaining = mode.buildBudget;
     this.room.buildBudgetMax = mode.buildBudget;
@@ -163,7 +237,9 @@ export class GameRoom {
       const parts =
         existing && Object.keys(existing.parts).length > 0
           ? existing.parts
-          : createShipSceneFromBlueprint("dart").parts;
+          : mode.id === SCRAPYARD_RUMBLE_MODE_ID
+            ? createScrapyardStarterParts()
+            : createShipSceneFromBlueprint("dart").parts;
 
       const assembly: Assembly = {
         id: p.id,
@@ -194,6 +270,7 @@ export class GameRoom {
     } else {
       this.room.phase = "playing";
       await this.setPhaseAlarm(Date.now() + mode.roundDurationSec * 1000);
+      this.seedScrapyardSalvage();
     }
     this.broadcast({ type: "room_state", room: this.room });
   }
@@ -250,11 +327,13 @@ export class GameRoom {
       scores[player.id] = player.score;
     }
 
+    const frankensteinHighlight = this.computeFrankensteinHighlight();
     const result: RoundResult = {
       winnerRole,
       winnerPlayerId,
       reason,
       scores,
+      ...(frankensteinHighlight ? { frankensteinHighlight } : {}),
     };
     this.room.lastResult = result;
     this.broadcast({
@@ -337,6 +416,13 @@ export class GameRoom {
       scene: this.scene,
       seq: this.seq,
     });
+    for (const pickup of this.activeSalvage.values()) {
+      this.send(server, {
+        type: "salvage_spawn",
+        actorId: "arena",
+        pickup,
+      });
+    }
     this.broadcast({ type: "room_state", room: this.room }, server);
 
     return new Response(null, { status: 101, webSocket: client });
@@ -403,6 +489,11 @@ export class GameRoom {
 
     if (msg.type === "fire_bolt") {
       this.broadcast({ type: "fire_bolt", playerId, bolt: msg.bolt }, ws);
+      return;
+    }
+
+    if (msg.type === "magnet_pulse") {
+      this.broadcast({ type: "magnet_pulse", playerId, pulse: msg.pulse }, ws);
       return;
     }
 
@@ -587,6 +678,73 @@ export class GameRoom {
         break;
       }
 
+      case "salvage_spawn": {
+        if (this.room.phase !== "playing") return;
+        if (this.activeSalvage.has(msg.pickup.id)) return;
+        // Cap in-memory salvage pool so rooms stay bounded (zero SQLite writes)
+        if (this.activeSalvage.size >= 64) {
+          const oldestKey = this.activeSalvage.keys().next().value;
+          if (oldestKey) this.activeSalvage.delete(oldestKey);
+        }
+        this.activeSalvage.set(msg.pickup.id, msg.pickup);
+        this.broadcast({
+          type: "salvage_spawn",
+          actorId: playerId,
+          pickup: msg.pickup,
+        });
+        break;
+      }
+
+      case "salvage_claim": {
+        if (this.room.phase !== "playing") return;
+        // Authoritative first-claim-wins resolution (pure in-memory, zero SQLite writes)
+        const pickup = this.activeSalvage.get(msg.salvageId);
+        if (!pickup) return;
+        if (
+          pickup.ownerId === playerId &&
+          Date.now() < pickup.ownerPickupCooldownUntil
+        ) {
+          return;
+        }
+
+        // Claim wins immediately — delete before broadcasting so concurrent claims lose
+        this.activeSalvage.delete(msg.salvageId);
+        this.salvageAttachSeq += 1;
+        const attachedPartId = `slv_part_${this.salvageAttachSeq}`;
+        const attachedPart: Part = {
+          ...pickup.part,
+          position: [...msg.socketPosition],
+          rotation: [...msg.rotation],
+        };
+
+        const assembly = this.scene.assemblies[playerId];
+        if (assembly) {
+          assembly.parts[attachedPartId] = attachedPart;
+        }
+        this.salvagedCountByPlayer.set(
+          playerId,
+          (this.salvagedCountByPlayer.get(playerId) ?? 0) + 1
+        );
+
+        const assemblyPartCount = assembly
+          ? Object.keys(assembly.parts).length
+          : 1;
+        const assemblyMass = this.computeAssemblyMass(assembly);
+
+        this.broadcast({
+          type: "salvage_claim",
+          salvageId: msg.salvageId,
+          claimerId: playerId,
+          attachedPartId,
+          part: attachedPart,
+          socketPosition: msg.socketPosition,
+          rotation: msg.rotation,
+          assemblyPartCount,
+          assemblyMass,
+        });
+        break;
+      }
+
       case "trigger_event": {
         if (this.room.phase !== "playing") return;
         const mode = getGameMode(this.room.modeId);
@@ -600,7 +758,7 @@ export class GameRoom {
           );
         } else if (
           msg.event === "eliminated" &&
-          mode.id === CONTRAPTION_ARENA_MODE_ID
+          this.isArenaCombatMode(mode.id)
         ) {
           if (!this.room.eliminatedIds.includes(playerId)) {
             this.room.eliminatedIds = [...this.room.eliminatedIds, playerId];
@@ -617,7 +775,7 @@ export class GameRoom {
               champ ? "player" : null,
               champ?.id ?? null,
               champ
-                ? `${champ.name} wins the Contraption Arena!`
+                ? `${champ.name} wins ${mode.name}!`
                 : "Double knockout — draw!"
             );
           } else if (activePlayers.length === 1 && survivors.length === 0) {
@@ -649,23 +807,43 @@ export class GameRoom {
       this.room.phase = "playing";
       await this.setPhaseAlarm(Date.now() + mode.roundDurationSec * 1000);
       this.broadcast({ type: "room_state", room: this.room });
+      this.seedScrapyardSalvage();
       return;
     }
 
     if (this.room.phase === "playing") {
-      if (mode.id === CONTRAPTION_ARENA_MODE_ID) {
+      if (this.isArenaCombatMode(mode.id)) {
         const survivors = Object.values(this.room.players).filter(
           (p) =>
             p.connected &&
             p.role === "player" &&
             !this.room.eliminatedIds.includes(p.id)
         );
-        const champ = survivors.length === 1 ? survivors[0]! : null;
+        let champ: PlayerState | null =
+          survivors.length === 1 ? survivors[0]! : null;
+
+        // In Scrapyard Rumble timed mode, highest salvage mass/count breaks ties among survivors
+        if (!champ && mode.id === SCRAPYARD_RUMBLE_MODE_ID && survivors.length > 1) {
+          const ranked = [...survivors].sort((a, b) => {
+            const massDiff =
+              this.computeAssemblyMass(this.scene.assemblies[b.id]) -
+              this.computeAssemblyMass(this.scene.assemblies[a.id]);
+            if (Math.abs(massDiff) > 0.01) return massDiff;
+            return (
+              (this.salvagedCountByPlayer.get(b.id) ?? 0) -
+              (this.salvagedCountByPlayer.get(a.id) ?? 0)
+            );
+          });
+          champ = ranked[0] ?? null;
+        }
+
         await this.finishRound(
           champ ? "player" : null,
           champ?.id ?? null,
           champ
-            ? `Time up! ${champ.name} stands victorious!`
+            ? mode.id === SCRAPYARD_RUMBLE_MODE_ID
+              ? `Time up! ${champ.name} dominates the Scrapyard!`
+              : `Time up! ${champ.name} stands victorious!`
             : `Time up! ${survivors.length} contraption(s) survived the arena!`
         );
         return;
@@ -717,6 +895,8 @@ export class GameRoom {
       this.room.buildBudgetRemaining = hub.buildBudget;
       this.room.buildBudgetMax = hub.buildBudget;
       this.scene = hub.createInitialScene();
+      this.activeSalvage.clear();
+      this.salvagedCountByPlayer.clear();
       return;
     }
 

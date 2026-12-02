@@ -1,8 +1,11 @@
 import {
   applyCommand,
   CONTRAPTION_ARENA_MODE_ID,
+  createScrapyardStarterParts,
   createShipSceneFromBlueprint,
+  getPartDefinition,
   PARTY_HUB_MODE_ID,
+  SCRAPYARD_RUMBLE_MODE_ID,
   getArenaSpawnSlot,
   getGameEngine,
   getGameMode,
@@ -10,6 +13,7 @@ import {
   prepareArenaWorldCommand,
   type Assembly,
   type Command,
+  type FrankensteinHighlight,
   type Part,
   type PlayerRole,
   type RoomState,
@@ -212,7 +216,9 @@ export const localSubmitAssembly = (
     parts:
       Object.keys(parts).length > 0
         ? parts
-        : createShipSceneFromBlueprint("dart").parts,
+        : mode.id === SCRAPYARD_RUMBLE_MODE_ID
+          ? createScrapyardStarterParts()
+          : createShipSceneFromBlueprint("dart").parts,
     transform: {
       position: slot.position,
       quaternion: [0, Math.sin(halfYaw), 0, Math.cos(halfYaw)],
@@ -236,11 +242,33 @@ export const localSubmitAssembly = (
   return { room, scene };
 };
 
+const computeLocalFrankenstein = (
+  session: LocalPartySession,
+  salvagedCount = 0
+): FrankensteinHighlight | undefined => {
+  if (session.room.modeId !== SCRAPYARD_RUMBLE_MODE_ID) return undefined;
+  const self = session.room.players[LOCAL_PARTY_PLAYER_ID];
+  const assembly = session.scene.assemblies[LOCAL_PARTY_PLAYER_ID];
+  if (!self || !assembly) return undefined;
+  let totalMass = 0;
+  for (const part of Object.values(assembly.parts)) {
+    totalMass += getPartDefinition(part.kind).physics.mass;
+  }
+  return {
+    playerId: self.id,
+    playerName: self.name,
+    partCount: Object.keys(assembly.parts).length,
+    salvagedCount,
+    totalMass: Math.round(totalMass * 100) / 100,
+  };
+};
+
 const finishLocalRound = (
   session: LocalPartySession,
   winnerRole: PlayerRole | null,
   winnerPlayerId: string | null,
-  reason: string
+  reason: string,
+  salvagedCount = 0
 ): LocalPartySession => {
   const room = cloneRoom(session.room);
   if (room.phase === "round_end") return session;
@@ -250,19 +278,40 @@ const finishLocalRound = (
   if (self && (winnerPlayerId === self.id || winnerRole === self.role)) {
     self.score += 1;
   }
+  const frankensteinHighlight = computeLocalFrankenstein(session, salvagedCount);
   const result: RoundResult = {
     winnerRole,
     winnerPlayerId,
     reason,
     scores: self ? { [self.id]: self.score } : {},
+    ...(frankensteinHighlight ? { frankensteinHighlight } : {}),
   };
   room.lastResult = result;
   return { room, scene: session.scene };
 };
 
+export const localAttachSalvagePart = (
+  session: LocalPartySession,
+  partId: string,
+  part: Part
+): LocalPartySession => {
+  const scene = cloneScene(session.scene);
+  const existing = scene.assemblies[LOCAL_PARTY_PLAYER_ID];
+  if (!existing) return session;
+  scene.assemblies[LOCAL_PARTY_PLAYER_ID] = {
+    ...existing,
+    parts: {
+      ...existing.parts,
+      [partId]: part,
+    },
+  };
+  return { room: session.room, scene };
+};
+
 export const localTriggerEvent = (
   session: LocalPartySession,
-  event: "goal_reached" | "player_fell" | "eliminated"
+  event: "goal_reached" | "player_fell" | "eliminated",
+  salvagedCount = 0
 ): LocalPartySession => {
   if (session.room.phase !== "playing") return session;
   const mode = getGameMode(session.room.modeId);
@@ -277,7 +326,11 @@ export const localTriggerEvent = (
         : `${self.name} reached the Goal Beacon!`
     );
   }
-  if (event === "eliminated" && mode.id === CONTRAPTION_ARENA_MODE_ID) {
+  if (
+    event === "eliminated" &&
+    (mode.id === CONTRAPTION_ARENA_MODE_ID ||
+      mode.id === SCRAPYARD_RUMBLE_MODE_ID)
+  ) {
     const room = cloneRoom(session.room);
     if (!room.eliminatedIds.includes(LOCAL_PARTY_PLAYER_ID)) {
       room.eliminatedIds.push(LOCAL_PARTY_PLAYER_ID);
@@ -286,7 +339,8 @@ export const localTriggerEvent = (
       { room, scene: session.scene },
       null,
       null,
-      `${self?.name ?? "Player 1"} was knocked out of the arena!`
+      `${self?.name ?? "Player 1"} was knocked out of the arena!`,
+      salvagedCount
     );
   }
   return session;
@@ -294,7 +348,8 @@ export const localTriggerEvent = (
 
 export const localTickTimers = (
   session: LocalPartySession,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  salvagedCount = 0
 ): LocalPartySession => {
   const { phase, phaseEndsAt } = session.room;
   if (phaseEndsAt === null || nowMs < phaseEndsAt) return session;
@@ -304,7 +359,9 @@ export const localTickTimers = (
     return localSubmitAssembly(
       session,
       "My Craft",
-      createShipSceneFromBlueprint("dart").parts,
+      mode.id === SCRAPYARD_RUMBLE_MODE_ID
+        ? createScrapyardStarterParts()
+        : createShipSceneFromBlueprint("dart").parts,
       nowMs
     );
   }
@@ -317,12 +374,18 @@ export const localTickTimers = (
   }
 
   if (phase === "playing") {
-    if (mode.id === CONTRAPTION_ARENA_MODE_ID) {
+    if (
+      mode.id === CONTRAPTION_ARENA_MODE_ID ||
+      mode.id === SCRAPYARD_RUMBLE_MODE_ID
+    ) {
       return finishLocalRound(
         session,
         "player",
         LOCAL_PARTY_PLAYER_ID,
-        "Time up! You survived the Contraption Arena!"
+        mode.id === SCRAPYARD_RUMBLE_MODE_ID
+          ? "Time up! You survived Scrapyard Rumble!"
+          : "Time up! You survived the Contraption Arena!",
+        salvagedCount
       );
     }
     return finishLocalRound(

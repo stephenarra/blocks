@@ -25,6 +25,7 @@ describe("ExperienceProfile, Capabilities & Composable Behaviors", () => {
       "shipyard",
       "defense",
       "party",
+      "scrapyard_rumble",
       "toybox",
       "studio",
       "engineering",

@@ -4,11 +4,14 @@ import {
   buildAssemblyFromStamp,
   createDefaultPart,
   createDefaultSceneState,
+  createScrapyardStarterParts,
   DEFAULT_LAYER_ID,
   getStampDefinition,
   IDENTITY_TRANSFORM,
+  type PartDetachedEvent,
 } from "@blocks/core";
 import {
+  attachPartToLiveAssembly,
   collectNewRemoteActions,
   createSimulationRuntime,
   electPhysicsHost,
@@ -585,6 +588,121 @@ describe("Simulation runtime (Rapier WASM)", () => {
       expect(runtime.bodies[0]?.parts).toHaveLength(4);
       expect(runtime.bodies[0]?.physicsMode).toBe("dynamic");
     } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("spawns live salvage from PartDetachedEvent, pulls with magnet impulse, and attaches mid-simulation with live mass/CoM and behavior updates", async () => {
+    const state = createDefaultSceneState();
+    applyCommand(state, {
+      type: "add_assembly",
+      assembly: {
+        id: "rig_1",
+        name: "Scrap Rig",
+        physicsMode: "dynamic",
+        transform: { ...IDENTITY_TRANSFORM, position: [0, 2, 0] },
+        parts: createScrapyardStarterParts(),
+      },
+    });
+
+    const onAttachedBehaviorTick = vi.fn();
+    const unregister = registerPartBehavior({
+      kind: "salvage_test_gadget",
+      onTick: onAttachedBehaviorTick,
+    });
+
+    const runtime = await createSimulationRuntime(state);
+    try {
+      const beforeProps = runtime.getBodyMassProperties("rig_1");
+      expect(beforeProps).not.toBeNull();
+      const beforeMass = beforeProps!.mass;
+
+      // Give the rig some forward momentum so we verify attachPartToLiveAssembly doesn't reset motion
+      runtime.applyBodyImpulse("rig_1", [0, 0, -5]);
+      runtime.step(1 / 60);
+      const movingVel = runtime.getBodyMassProperties("rig_1")!.linvel;
+      expect(movingVel[2]).toBeLessThan(-0.1);
+
+      // 1. Detach a part from the live assembly -> PartDetachedEvent -> Live Salvage rigid body
+      const detached = runtime.detachPartFromLiveAssembly("rig_1", "blaster_nose", "damage");
+      expect(detached).not.toBeNull();
+      expect(detached!.event.type).toBe("partDetached");
+      expect(detached!.event.cause).toBe("damage");
+
+      const now = 10_000;
+      const pickupEvent: PartDetachedEvent = {
+        type: "partDetached",
+        partId: "sheared_1",
+        cause: "damage",
+        position: [3, 2, 0],
+        quaternion: [0, 0, 0, 1],
+      };
+      const salvagePart = createDefaultPart({
+        kind: "hull",
+        position: [0, 0, 0],
+        color: "#F97316",
+        layer: DEFAULT_LAYER_ID,
+        behaviors: [{ type: "salvage_test_gadget" }],
+      });
+      const pickup = runtime.spawnSalvageFromDetachment(pickupEvent, salvagePart, {
+        salvageId: "slv_test_1",
+        ownerId: "owner_a",
+        ownerCooldownMs: 1500,
+        initialVelocity: [0, 0, 0],
+        now,
+      });
+
+      expect(runtime.getSalvagePickups()).toHaveLength(1);
+
+      // Owner cannot magnetically pull their own sheared part during cooldown
+      const blockedByCooldown = runtime.applyMagnetPulse(
+        [0, 2, 0],
+        8,
+        15,
+        now + 500,
+        "owner_a"
+      );
+      expect(blockedByCooldown).toHaveLength(0);
+
+      // Rival (or owner after cooldown) pulls the salvage rigid body toward [0, 2, 0]
+      const startX = runtime.getSalvagePickups()[0]!.position[0];
+      const pulled = runtime.applyMagnetPulse(
+        [0, 2, 0],
+        8,
+        18,
+        now + 500,
+        "rival_b"
+      );
+      expect(pulled).toHaveLength(1);
+      for (let i = 0; i < 12; i++) runtime.step(1 / 60);
+      const afterPullX = runtime.getSalvagePickups()[0]!.position[0];
+      expect(afterPullX).toBeLessThan(startX);
+
+      // 2. Claim & dynamically attach onto rig_1 at [+2, 1, 0] without resetting simulation
+      const massBeforeAttach = runtime.getBodyMassProperties("rig_1")!.mass;
+      const comBeforeAttach = runtime.getBodyMassProperties("rig_1")!.localCom;
+      expect(runtime.removeSalvagePickup(pickup.id)).toBe(true);
+      expect(runtime.getSalvagePickups()).toHaveLength(0);
+
+      const attached = attachPartToLiveAssembly(
+        runtime,
+        "rig_1",
+        "attached_slv_1",
+        salvagePart,
+        [2, 1, 0],
+        [0, 0, 0]
+      );
+      expect(attached).not.toBeNull();
+      expect(attached!.mass).toBeGreaterThan(massBeforeAttach);
+      expect(attached!.localCom[0]).toBeGreaterThan(comBeforeAttach[0]);
+      expect(attached!.attachedBehaviors).toContain("salvage_test_gadget");
+      expect(beforeMass).toBeGreaterThan(0);
+
+      // Newly attached PartBehavior ticks live on the very next step!
+      runtime.step(1 / 60);
+      expect(onAttachedBehaviorTick).toHaveBeenCalled();
+    } finally {
+      unregister();
       runtime.dispose();
     }
   });

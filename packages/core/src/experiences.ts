@@ -1,6 +1,6 @@
 import { createRegistry } from "./registry";
 import type { BuiltinBehaviorType } from "./behaviors";
-import { SHIP_PART_KINDS } from "./parts";
+import { MECHANICAL_PART_KINDS, SHIP_PART_KINDS } from "./parts";
 import { LITE_PART_KINDS, LITE_MAX_PARTS } from "./provingGround";
 import {
   createDefaultPart,
@@ -26,6 +26,7 @@ export const EXPERIENCE_LEVELS = [
   "shipyard",
   "defense",
   "party",
+  "scrapyard_rumble",
   "toybox",
   "studio",
   "engineering",
@@ -391,6 +392,56 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "budget_enforcer",
       "role_permissions",
       "potters_wheel_camera",
+      "arena_broadcast_camera",
+      "command_tools",
+    ],
+    multiplayer: "two_channel_arena",
+  },
+  {
+    id: "scrapyard_rumble",
+    label: "Scrapyard Rumble",
+    summary:
+      "90-second live detachment & mid-fight salvage arena — shear parts off rivals and magnetically snap them onto your own contraption.",
+    route: "/games",
+    shell: "workshop",
+    defaultExecutionMode: "live",
+    workspaceMode: "sculpt",
+    allowedPartKinds: [
+      ...SHIP_PART_KINDS,
+      ...MECHANICAL_PART_KINDS,
+      "bumper",
+      "wheel",
+      "turret",
+    ],
+    allowedBehaviors: [
+      "wheel",
+      "thruster",
+      "bumper",
+      "turret",
+      "patrol",
+      "spinner",
+      "sawblade",
+      "flipper",
+      "drill",
+      "health",
+    ],
+    detailScales: [1],
+    maxParts: 36,
+    defaultBounds: WORLD_PRESETS.workshop.bounds,
+    allowLayers: false,
+    allowWires: false,
+    allowStretch: false,
+    capabilities: [
+      "socket_snap",
+      "mirror_symmetry",
+      "rapier_physics",
+      "environment_forces",
+      "object_behaviors",
+      "stability_xray",
+      "two_channel_arena",
+      "budget_enforcer",
+      "potters_wheel_camera",
+      "follow_rig_camera",
       "arena_broadcast_camera",
       "command_tools",
     ],

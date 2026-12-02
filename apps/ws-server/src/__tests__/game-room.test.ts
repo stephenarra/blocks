@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   CONTRAPTION_ARENA_MODE_ID,
+  createInitialScrapyardSalvage,
+  createScrapyardStarterParts,
   createShipSceneFromBlueprint,
   DEFAULT_LAYER_ID,
   PARTY_HUB_MODE_ID,
+  SCRAPYARD_RUMBLE_MODE_ID,
   TOWER_DEFENSE_MODE_ID,
   GUIDE_RUNNER_MODE_ID,
   type ServerMessage,
@@ -406,6 +409,139 @@ describe("GameRoom Durable Object", () => {
     expect(welcome.type).toBe("welcome");
     if (welcome.type === "welcome") {
       expect(welcome.room.modeId).toBe(PARTY_HUB_MODE_ID);
+    }
+  });
+
+  it("authoritatively resolves first-claim-wins salvage, relays magnet_pulse, and computes Biggest Frankenstein Build in Scrapyard Rumble", async () => {
+    const mock = createMockGameDO();
+    const room = new GameRoom(mock.ctx);
+    const wsReq = () =>
+      new Request("https://ws.example.com/play/SCRP", {
+        headers: { Upgrade: "websocket" },
+      });
+
+    await room.fetch(wsReq());
+    await room.fetch(wsReq());
+    const ws1 = mock.sockets[0]!;
+    const ws2 = mock.sockets[1]!;
+
+    const p1Id =
+      ws1.sent[0]?.type === "welcome" ? ws1.sent[0].playerId : "unknown_1";
+    const p2Id =
+      ws2.sent[0]?.type === "welcome" ? ws2.sent[0].playerId : "unknown_2";
+
+    // Switch to Scrapyard Rumble & start round (25s workshop -> countdown -> playing)
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "set_mode", modeId: SCRAPYARD_RUMBLE_MODE_ID })
+    );
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "start_round" })
+    );
+
+    const starter = createScrapyardStarterParts();
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "submit_assembly", name: "Rig One", parts: starter })
+    );
+    await room.webSocketMessage(
+      ws2 as unknown as WebSocket,
+      JSON.stringify({ type: "submit_assembly", name: "Rig Two", parts: starter })
+    );
+
+    // Countdown alarm -> playing (seeds initial scrap piles)
+    ws1.sent.length = 0;
+    ws2.sent.length = 0;
+    await room.alarm();
+
+    const initialSpawns = ws1.sent.filter((m) => m.type === "salvage_spawn");
+    expect(initialSpawns.length).toBeGreaterThanOrEqual(6);
+
+    // Spawn a sheared salvage pickup owned by p1 with a future cooldown
+    const customPickup = {
+      ...createInitialScrapyardSalvage(Date.now())[0]!,
+      id: "sheared_saw_99",
+      ownerId: p1Id,
+      ownerPickupCooldownUntil: Date.now() + 60_000,
+    };
+    ws1.sent.length = 0;
+    ws2.sent.length = 0;
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({ type: "salvage_spawn", pickup: customPickup })
+    );
+    expect(ws2.sent.some((m) => m.type === "salvage_spawn" && m.pickup.id === "sheared_saw_99")).toBe(true);
+
+    // Owner (p1) cannot immediately re-claim during cooldown
+    ws1.sent.length = 0;
+    ws2.sent.length = 0;
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({
+        type: "salvage_claim",
+        salvageId: "sheared_saw_99",
+        socketPosition: [1, 0, 0],
+        rotation: [0, 0, 0],
+      })
+    );
+    expect(ws1.sent.filter((m) => m.type === "salvage_claim")).toHaveLength(0);
+
+    // Rival (p2) claims it first -> wins authoritatively!
+    await room.webSocketMessage(
+      ws2 as unknown as WebSocket,
+      JSON.stringify({
+        type: "salvage_claim",
+        salvageId: "sheared_saw_99",
+        socketPosition: [1, 0, 0],
+        rotation: [0, 0, 0],
+      })
+    );
+    const claims1 = ws1.sent.filter((m) => m.type === "salvage_claim");
+    expect(claims1).toHaveLength(1);
+    if (claims1[0]?.type === "salvage_claim") {
+      expect(claims1[0].claimerId).toBe(p2Id);
+      expect(claims1[0].salvageId).toBe("sheared_saw_99");
+      expect(claims1[0].assemblyPartCount).toBe(Object.keys(starter).length + 1);
+    }
+
+    // Second claim for the same salvageId is rejected (first-claim-wins)
+    ws1.sent.length = 0;
+    ws2.sent.length = 0;
+    await room.webSocketMessage(
+      ws2 as unknown as WebSocket,
+      JSON.stringify({
+        type: "salvage_claim",
+        salvageId: "sheared_saw_99",
+        socketPosition: [-1, 0, 0],
+        rotation: [0, 0, 0],
+      })
+    );
+    expect(ws1.sent.filter((m) => m.type === "salvage_claim")).toHaveLength(0);
+    expect(ws2.sent.filter((m) => m.type === "salvage_claim")).toHaveLength(0);
+
+    // magnet_pulse relays to peer without echo
+    ws1.sent.length = 0;
+    ws2.sent.length = 0;
+    await room.webSocketMessage(
+      ws1 as unknown as WebSocket,
+      JSON.stringify({
+        type: "magnet_pulse",
+        pulse: { origin: [0, 2, 0], radius: 9, strength: 18, ts: Date.now() },
+      })
+    );
+    expect(ws1.sent.filter((m) => m.type === "magnet_pulse")).toHaveLength(0);
+    expect(ws2.sent.filter((m) => m.type === "magnet_pulse")).toHaveLength(1);
+
+    // Round ends by timer -> p2 wins (heavier/more salvaged) & gets Biggest Frankenstein Build highlight!
+    ws1.sent.length = 0;
+    await room.alarm();
+    const roundRes = ws1.sent.find((m) => m.type === "round_result");
+    expect(roundRes?.type).toBe("round_result");
+    if (roundRes?.type === "round_result") {
+      expect(roundRes.result.winnerPlayerId).toBe(p2Id);
+      expect(roundRes.result.frankensteinHighlight?.playerId).toBe(p2Id);
+      expect(roundRes.result.frankensteinHighlight?.salvagedCount).toBe(1);
     }
   });
 });

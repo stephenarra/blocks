@@ -6,8 +6,12 @@ import {
   type Command,
   type CursorPose,
   type EntityPose,
+  type MagnetPulseEvent,
   type Part,
   type PlayerRole,
+  type Position,
+  type QuarterTurn,
+  type SalvagePickup,
   type ServerMessage,
 } from "@blocks/core";
 import { env } from "@/env.mjs";
@@ -170,6 +174,22 @@ export class GameClient {
 
   sendFireBolt(bolt: BoltEvent) {
     this.send({ type: "fire_bolt", bolt });
+  }
+
+  sendSalvageSpawn(pickup: SalvagePickup) {
+    this.send({ type: "salvage_spawn", pickup });
+  }
+
+  sendSalvageClaim(
+    salvageId: string,
+    socketPosition: Position,
+    rotation: QuarterTurn
+  ) {
+    this.send({ type: "salvage_claim", salvageId, socketPosition, rotation });
+  }
+
+  sendMagnetPulse(pulse: MagnetPulseEvent) {
+    this.send({ type: "magnet_pulse", pulse });
   }
 
   sendTriggerEvent(event: "goal_reached" | "player_fell" | "eliminated") {
