@@ -1,7 +1,5 @@
 import {
-  createWireSignalState,
   DEFAULT_GRID_SIZE,
-  evaluateWireMode,
   getBehaviorDefinition,
   getPartDefinition,
   getVisibleParts,
@@ -40,6 +38,13 @@ import {
 } from "./types";
 
 import { loadRapier, type RapierModule } from "./rapier";
+import {
+  createPartColliderDesc,
+  createWorldWithGravity,
+  quarterTurnToRapierRotation,
+  readRigidBodyPose,
+  stepWireSignalGraph,
+} from "./rapierCore";
 
 const STATIC_ARENA_PART_KINDS = new Set([
   "chute",
@@ -67,45 +72,20 @@ export const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boole
   return STATIC_ARENA_PART_KINDS.has(part.kind);
 };
 
-const tempEuler = new THREE.Euler();
-const tempQuat = new THREE.Quaternion();
-
 const createColliderDescs = (
   RAPIER: RapierModule,
   part: SimulatedPart,
   assemblyScale: number
 ) => {
-  const def = getPartDefinition(part.kind);
-  const [psx, psy, psz] = part.scale ?? [1, 1, 1];
-  const hx = 0.5 * assemblyScale * psx;
-  const hy = 0.5 * assemblyScale * psy;
-  const hz = 0.5 * assemblyScale * psz;
-
-  let rot: { x: number; y: number; z: number; w: number } | null = null;
-  if (part.rotation) {
-    tempEuler.set(
-      part.rotation[0] * (Math.PI / 2),
-      part.rotation[1] * (Math.PI / 2),
-      part.rotation[2] * (Math.PI / 2),
-      "XYZ"
-    );
-    tempQuat.setFromEuler(tempEuler);
-    rot = { x: tempQuat.x, y: tempQuat.y, z: tempQuat.z, w: tempQuat.w };
-  }
-
-  const volumeScale = psx * psy * psz;
-  const configuredMass =
-    typeof part.props?.mass === "number" && part.props.mass > 0
-      ? part.props.mass
-      : def.physics.mass;
-  const configuredRestitution =
-    typeof part.props?.restitution === "number"
-      ? part.props.restitution
-      : def.physics.restitution;
-  const baseMass = Math.max(0.05, configuredMass * volumeScale);
-
   // U-shaped marble track chute: floor + 2 side rails so balls roll inside cleanly
   if (part.kind === "chute") {
+    const def = getPartDefinition(part.kind);
+    const [psx, psy, psz] = part.scale ?? [1, 1, 1];
+    const hx = 0.5 * assemblyScale * psx;
+    const hy = 0.5 * assemblyScale * psy;
+    const hz = 0.5 * assemblyScale * psz;
+    const rot = quarterTurnToRapierRotation(part.rotation);
+
     const floor = RAPIER.ColliderDesc.cuboid(hx, hy * 0.24, hz)
       .setTranslation(
         part.localPosition[0] * assemblyScale,
@@ -141,29 +121,7 @@ const createColliderDescs = (
     return [floor, leftRail, rightRail];
   }
 
-  let desc;
-  if (def.physics.collider === "sphere") {
-    desc = RAPIER.ColliderDesc.ball(Math.max(hx, hy, hz));
-  } else if (def.physics.collider === "cylinder") {
-    desc = RAPIER.ColliderDesc.cylinder(hy, Math.max(hx, hz));
-  } else {
-    const halfY = part.kind === "plate" ? hy * 0.5 : hy;
-    desc = RAPIER.ColliderDesc.cuboid(hx, halfY, hz);
-  }
-
-  const offsetY = part.kind === "plate" ? -0.25 * assemblyScale * psy : 0;
-  desc.setTranslation(
-    part.localPosition[0] * assemblyScale,
-    part.localPosition[1] * assemblyScale + offsetY,
-    part.localPosition[2] * assemblyScale
-  );
-  if (rot) {
-    desc.setRotation(rot);
-  }
-  desc.setMass(baseMass);
-  desc.setFriction(def.physics.friction);
-  desc.setRestitution(configuredRestitution);
-  return [desc];
+  return [createPartColliderDesc(RAPIER, part, { assemblyScale })];
 };
 
 interface InternalBodyEntry {
@@ -205,10 +163,11 @@ export const createSimulationRuntime = async (
   const RAPIER = await loadRapier();
   let environmentField: EnvironmentField | null =
     options.environmentField ?? sceneState.environmentField ?? null;
-  const [gx, gy, gz] =
+  const gravity: Position =
     options.gravity ??
     (environmentField ? [0, environmentField.gravity, 0] : [0, -14, 0]);
-  const world = new RAPIER.World({ x: gx, y: gy, z: gz });
+  const [, gy] = gravity;
+  const world = createWorldWithGravity(RAPIER, gravity);
   const globalWind = options.wind ?? environmentField?.wind ?? [0, 0, 0];
   const airDensity = options.airDensity ?? environmentField?.airDensity ?? 1.0;
   const waterLevel = options.waterLevel ?? environmentField?.waterLevel ?? null;
@@ -713,13 +672,12 @@ export const createSimulationRuntime = async (
       const bodyId = salvageBodyIdFor(salvageId);
       const entry = entries.get(bodyId);
       if (!entry) continue;
-      const t = entry.rigidBody.translation();
-      const r = entry.rigidBody.rotation();
+      const pose = readRigidBodyPose(entry.rigidBody);
       out.push({
         pickup,
         bodyId,
-        position: [t.x, t.y, t.z],
-        quaternion: [r.x, r.y, r.z, r.w],
+        position: pose.position,
+        quaternion: pose.quaternion,
       });
     }
     return out;
@@ -998,39 +956,15 @@ export const createSimulationRuntime = async (
       world.timestep = clampedDt;
 
       // Propagate signals along all wires (evaluating while_active / pulse / toggle / invert modes)
-      incomingSignals.clear();
-      activeWires.clear();
-      incomingWireStats.clear();
-      for (const wire of wires) {
-        const rawHigh = emittedSignals.has(wire.fromPartId);
-        let wireState = wireSignalStates.get(wire.id);
-        if (!wireState) {
-          wireState = createWireSignalState();
-          wireSignalStates.set(wire.id, wireState);
-        }
-        const isHigh = evaluateWireMode(
-          rawHigh,
-          wire.condition?.mode,
-          wireState,
-          clampedDt,
-          wire.condition?.pulseDurationSec ?? 1.0
-        );
-        let stat = incomingWireStats.get(wire.toPartId);
-        if (!stat) {
-          stat = { total: 0, active: 0, byPort: {} };
-          incomingWireStats.set(wire.toPartId, stat);
-        }
-        stat.total += 1;
-        const portKey = wire.toPort ?? "default";
-        if (isHigh) {
-          activeWires.add(wire.id);
-          incomingSignals.add(wire.toPartId);
-          stat.active += 1;
-          stat.byPort[portKey] = true;
-        } else if (stat.byPort[portKey] === undefined) {
-          stat.byPort[portKey] = false;
-        }
-      }
+      stepWireSignalGraph({
+        wires,
+        emittedSignals,
+        wireStates: wireSignalStates,
+        dt: clampedDt,
+        incomingSignals,
+        activeWires,
+        incomingWireStats,
+      });
 
       for (const entry of entries.values()) {
         for (const { behavior, ctx } of entry.behaviors) {
@@ -1134,15 +1068,14 @@ export const createSimulationRuntime = async (
       world.step();
 
       for (const entry of entries.values()) {
-        const t = entry.rigidBody.translation();
-        const r = entry.rigidBody.rotation();
-        entry.body.position[0] = t.x;
-        entry.body.position[1] = t.y;
-        entry.body.position[2] = t.z;
-        entry.body.quaternion[0] = r.x;
-        entry.body.quaternion[1] = r.y;
-        entry.body.quaternion[2] = r.z;
-        entry.body.quaternion[3] = r.w;
+        const pose = readRigidBodyPose(entry.rigidBody);
+        entry.body.position[0] = pose.position[0];
+        entry.body.position[1] = pose.position[1];
+        entry.body.position[2] = pose.position[2];
+        entry.body.quaternion[0] = pose.quaternion[0];
+        entry.body.quaternion[1] = pose.quaternion[1];
+        entry.body.quaternion[2] = pose.quaternion[2];
+        entry.body.quaternion[3] = pose.quaternion[3];
       }
     },
 

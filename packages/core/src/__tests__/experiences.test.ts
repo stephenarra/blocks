@@ -18,11 +18,12 @@ import {
 } from "../index";
 
 describe("ExperienceProfile, Capabilities & Composable Behaviors", () => {
-  it("registers all 7 ExperienceProfiles, workspace Capabilities, and object Behaviors cleanly", () => {
+  it("registers all 9 ExperienceProfiles, workspace Capabilities, and object Behaviors cleanly", () => {
     const profiles = experienceProfileRegistry.list();
     expect(profiles.map((p) => p.id)).toEqual([
       "lite",
       "shipyard",
+      "gauntlet",
       "defense",
       "party",
       "scrapyard_rumble",
@@ -30,6 +31,20 @@ describe("ExperienceProfile, Capabilities & Composable Behaviors", () => {
       "studio",
       "engineering",
     ]);
+
+    for (const profile of profiles) {
+      expect(["face", "socket", "grid"]).toContain(profile.snapMode);
+      expect(["studio", "workshop", "space"]).toContain(profile.visualStyle);
+    }
+
+    const gauntlet = getExperienceProfile("gauntlet");
+    expect(gauntlet.route).toBe("/gauntlet");
+    expect(gauntlet.allowWires).toBe(true);
+    expect(gauntlet.snapMode).toBe("socket");
+    expect(gauntlet.visualStyle).toBe("workshop");
+    expect(getExperienceProfile("shipyard").visualStyle).toBe("space");
+    expect(getExperienceProfile("studio").snapMode).toBe("face");
+    expect(getExperienceProfile("defense").snapMode).toBe("grid");
 
     // Workspace & engine Capabilities
     expect(capabilityRegistry.has("face_snap")).toBe(true);

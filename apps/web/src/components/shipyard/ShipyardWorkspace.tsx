@@ -32,7 +32,6 @@ import {
   getPartDefinition,
   rotateQuarterTurn,
   SHIP_BLUEPRINTS,
-  type Part,
   type QuarterTurn,
   type ShipBlueprintId,
   type ShipPartKind,
@@ -44,6 +43,7 @@ import { api } from "@/utils/api";
 import { signInApp } from "@/lib/auth-client";
 import { PENDING_ARENA_SHIP_KEY } from "@/components/viewer/PlayablePostcard";
 import { ShipyardCanvas } from "@/components/shipyard/ShipyardCanvas";
+import { useSceneDocument } from "@/components/viewport";
 import { RocketRun } from "@/components/workshop/RocketRun";
 import {
   playEraseSound,
@@ -73,11 +73,20 @@ export const ShipyardWorkspace: React.FC = () => {
   const { data: session } = useSession();
   const [phase, setPhase] = useState<"build" | "flight">("build");
   const {
-    shipParts: [parts, setParts],
-    shipHistory: [history, setHistory],
+    shipParts: [draftParts, setDraftParts],
     shipBlueprint: [activeBlueprint, setActiveBlueprint],
-    nextShipPartId: nextIdRef,
   } = useWorkshopDrafts();
+
+  const { parts, dispatch, replaceParts, undo, redo, canUndo } =
+    useSceneDocument(() => {
+      const base = createDefaultSceneState();
+      base.parts = draftParts;
+      return base;
+    });
+
+  useEffect(() => {
+    setDraftParts(parts);
+  }, [parts, setDraftParts]);
 
   const savePostcardMutation = api.model.create.useMutation({
     onSuccess: (created) => {
@@ -129,20 +138,17 @@ export const ShipyardWorkspace: React.FC = () => {
 
   const diagnostics = useMemo(() => analyzeShip(parts), [parts]);
 
-  const pushHistory = useCallback((snapshot: Record<string, Part>) => {
-    setHistory((prev) => [...prev.slice(-24), snapshot]);
-  }, [setHistory]);
-
   const handleLoadBlueprint = useCallback(
     (id: ShipBlueprintId) => {
-      pushHistory(parts);
-      setParts(createShipSceneFromBlueprint(id).parts);
+      replaceParts(createShipSceneFromBlueprint(id).parts, {
+        recordHistory: true,
+      });
       setActiveBlueprint(id);
       setManualRotation(null);
       setRemoveMode(false);
       playSnapSound();
     },
-    [parts, pushHistory, setActiveBlueprint, setParts]
+    [replaceParts, setActiveBlueprint]
   );
 
   const handlePlaceAtSocket = useCallback(
@@ -151,38 +157,56 @@ export const ShipyardWorkspace: React.FC = () => {
       const color = def.ship?.defaultColor ?? "#CBD5E1";
       const material = def.ship?.defaultMaterial ?? "matte";
 
-      pushHistory(parts);
       setActiveBlueprint(null);
 
-      setParts((prev) => {
-        const next = { ...prev };
-        const id = `part_${nextIdRef.current++}`;
-        next[id] = {
-          position: [...placement.position],
+      const hasMirror = Boolean(
+        placement.mirrorPosition &&
+          placement.mirrorRotation &&
+          coordKey(placement.mirrorPosition) !== coordKey(placement.position)
+      );
+      const sameRotation =
+        hasMirror &&
+        placement.mirrorRotation &&
+        placement.mirrorRotation[0] === placement.rotation[0] &&
+        placement.mirrorRotation[1] === placement.rotation[1] &&
+        placement.mirrorRotation[2] === placement.rotation[2];
+
+      if (hasMirror && sameRotation && placement.mirrorPosition) {
+        dispatch({
+          type: "add_parts",
+          positions: [[...placement.position], [...placement.mirrorPosition]],
           rotation: [...placement.rotation],
           kind: activePartKind,
           color,
           layer: DEFAULT_LAYER_ID,
           material,
-        };
-
-        if (placement.mirrorPosition && placement.mirrorRotation) {
-          const mirrorId = `part_${nextIdRef.current++}`;
-          next[mirrorId] = {
-            position: [...placement.mirrorPosition],
+        });
+      } else {
+        dispatch({
+          type: "add_parts",
+          positions: [[...placement.position]],
+          rotation: [...placement.rotation],
+          kind: activePartKind,
+          color,
+          layer: DEFAULT_LAYER_ID,
+          material,
+        });
+        if (hasMirror && placement.mirrorPosition && placement.mirrorRotation) {
+          dispatch({
+            type: "add_parts",
+            positions: [[...placement.mirrorPosition]],
             rotation: [...placement.mirrorRotation],
             kind: activePartKind,
             color,
             layer: DEFAULT_LAYER_ID,
             material,
-          };
+          });
         }
-        return next;
-      });
+      }
 
       playSnapSound();
     },
-    [activePartKind, nextIdRef, parts, pushHistory, setActiveBlueprint, setParts]
+    [activePartKind, dispatch, setActiveBlueprint]
   );
 
   const handleRemovePart = useCallback(
@@ -190,46 +214,46 @@ export const ShipyardWorkspace: React.FC = () => {
       const target = parts[partId];
       if (!target || getPartDefinition(target.kind).ship?.isCore) return;
 
-      pushHistory(parts);
       setActiveBlueprint(null);
 
-      setParts((prev) => {
-        const next = { ...prev };
-        delete next[partId];
-
-        if (mirrorX && target.position[0] !== 0) {
-          const mirrorKey = coordKey([
-            -target.position[0],
-            target.position[1],
-            target.position[2],
-          ]);
-          for (const [id, p] of Object.entries(next)) {
-            if (
-              coordKey(p.position) === mirrorKey &&
-              !getPartDefinition(p.kind).ship?.isCore
-            ) {
-              delete next[id];
-              break;
-            }
+      const idsToRemove = [partId];
+      if (mirrorX && target.position[0] !== 0) {
+        const mirrorKey = coordKey([
+          -target.position[0],
+          target.position[1],
+          target.position[2],
+        ]);
+        for (const [id, p] of Object.entries(parts)) {
+          if (
+            id !== partId &&
+            coordKey(p.position) === mirrorKey &&
+            !getPartDefinition(p.kind).ship?.isCore
+          ) {
+            idsToRemove.push(id);
+            break;
           }
         }
-        return next;
-      });
+      }
 
+      dispatch({ type: "remove_parts", ids: idsToRemove });
       playEraseSound();
     },
-    [mirrorX, parts, pushHistory, setActiveBlueprint, setParts]
+    [dispatch, mirrorX, parts, setActiveBlueprint]
   );
 
   const handleUndo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1]!;
-      setParts(last);
+    if (undo()) {
+      setActiveBlueprint(null);
       playUndoSound();
-      return prev.slice(0, -1);
-    });
-  }, [setHistory, setParts]);
+    }
+  }, [setActiveBlueprint, undo]);
+
+  const handleRedo = useCallback(() => {
+    if (redo()) {
+      setActiveBlueprint(null);
+      playUndoSound();
+    }
+  }, [redo, setActiveBlueprint]);
 
   const handleLaunch = useCallback(() => {
     if (!diagnostics.hasCore) return;
@@ -270,7 +294,14 @@ export const ShipyardWorkspace: React.FC = () => {
         setRemoveMode((v) => !v);
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        handleUndo();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        handleRedo();
       } else if (e.code === "Space" && !(e.target instanceof HTMLElement && e.target.closest("button, a"))) {
         e.preventDefault();
         handleLaunch();
@@ -279,7 +310,7 @@ export const ShipyardWorkspace: React.FC = () => {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, handleLaunch, handleUndo]);
+  }, [phase, handleLaunch, handleUndo, handleRedo]);
 
   const activeDef = getPartDefinition(activePartKind);
 
@@ -351,7 +382,7 @@ export const ShipyardWorkspace: React.FC = () => {
           <button
             type="button"
             onClick={handleUndo}
-            disabled={history.length === 0}
+            disabled={!canUndo}
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/80 text-slate-300 backdrop-blur-md transition hover:border-slate-500 hover:text-white disabled:opacity-40"
             title="Undo (Cmd/Ctrl+Z)"
           >

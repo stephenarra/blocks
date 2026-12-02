@@ -24,6 +24,7 @@ import {
 export const EXPERIENCE_LEVELS = [
   "lite",
   "shipyard",
+  "gauntlet",
   "defense",
   "party",
   "scrapyard_rumble",
@@ -252,12 +253,20 @@ export type ExecutionMode = (typeof EXECUTION_MODES)[number];
 export const SHELL_MODES = ["studio", "workshop", "spectator"] as const;
 export type ShellMode = (typeof SHELL_MODES)[number];
 
+export const SNAP_MODES = ["face", "socket", "grid"] as const;
+export type SnapMode = (typeof SNAP_MODES)[number];
+
+export const VISUAL_STYLES = ["studio", "workshop", "space"] as const;
+export type VisualStyle = (typeof VISUAL_STYLES)[number];
+
 export interface ExperienceProfile {
   id: ExperienceLevel;
   label: string;
   summary: string;
   route: string;
   shell: ShellMode;
+  snapMode: SnapMode;
+  visualStyle: VisualStyle;
   defaultExecutionMode: ExecutionMode;
   workspaceMode: WorkspaceMode;
   /** `"all"` or an explicit allowlist of part kinds editable in this experience */
@@ -282,6 +291,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "Visible-level 3D physics stages with wings, buoyancy, windmills, and 1-click Studio handoff.",
     route: "/workshop",
     shell: "workshop",
+    snapMode: "socket",
+    visualStyle: "workshop",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: LITE_PART_KINDS,
@@ -314,6 +325,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "Socket-snapping starship workshop with thrust/balance diagnostics and arcade asteroid flight tests.",
     route: "/workshop?mode=shipyard",
     shell: "workshop",
+    snapMode: "socket",
+    visualStyle: "space",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: SHIP_PART_KINDS,
@@ -338,12 +351,51 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     multiplayer: "none",
   },
   {
+    id: "gauntlet",
+    label: "Daily Gauntlet",
+    summary:
+      "Deterministic daily seeded physics auto-battler with opposing-goal arenas, autonomous sensors, and Trigger → Action wiring.",
+    route: "/gauntlet",
+    shell: "workshop",
+    snapMode: "socket",
+    visualStyle: "workshop",
+    defaultExecutionMode: "edit",
+    workspaceMode: "sculpt",
+    allowedPartKinds: "all",
+    allowedBehaviors: "all",
+    detailScales: [1],
+    maxParts: 24,
+    defaultBounds: WORLD_PRESETS.workshop.bounds,
+    allowLayers: false,
+    allowWires: true,
+    allowStretch: false,
+    capabilities: [
+      "socket_snap",
+      "face_snap",
+      "wire_connect",
+      "mirror_symmetry",
+      "rapier_physics",
+      "environment_forces",
+      "object_behaviors",
+      "signal_graph",
+      "stability_xray",
+      "budget_enforcer",
+      "potters_wheel_camera",
+      "follow_rig_camera",
+      "command_tools",
+      "scene_inspector",
+    ],
+    multiplayer: "none",
+  },
+  {
     id: "defense",
     label: "Tower Defense",
     summary:
       "Co-op 3D voxel tower defense with wave pathing, turret behaviors, and shared energy economy.",
     route: "/defense",
     shell: "workshop",
+    snapMode: "grid",
+    visualStyle: "workshop",
     defaultExecutionMode: "live",
     workspaceMode: "sculpt",
     allowedPartKinds: ["turret", "blaster", "cube", "shield"],
@@ -371,6 +423,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "60-90s multiplayer phone workshops that spawn contraptions into a shared live 3D arena.",
     route: "/games",
     shell: "workshop",
+    snapMode: "socket",
+    visualStyle: "workshop",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: LITE_PART_KINDS,
@@ -404,6 +458,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "90-second live detachment & mid-fight salvage arena — shear parts off rivals and magnetically snap them onto your own contraption.",
     route: "/games",
     shell: "workshop",
+    snapMode: "socket",
+    visualStyle: "workshop",
     defaultExecutionMode: "live",
     workspaceMode: "sculpt",
     allowedPartKinds: [
@@ -454,6 +510,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "Kid-friendly, touch-first 3D sandbox with big buttons, kitbash stamps, and 1-tap physics play.",
     route: "/dashboard",
     shell: "studio",
+    snapMode: "face",
+    visualStyle: "studio",
     defaultExecutionMode: "live",
     workspaceMode: "sculpt",
     allowedPartKinds: "all",
@@ -488,6 +546,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "Full-bleed 3D creative studio with 1×/½×/¼× detail, layers, materials, stamps, LDraw/VOX interop, and live co-building.",
     route: "/dashboard",
     shell: "studio",
+    snapMode: "face",
+    visualStyle: "studio",
     defaultExecutionMode: "edit",
     workspaceMode: "sculpt",
     allowedPartKinds: "all",
@@ -527,6 +587,8 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
       "Kids' robotics and logic lab with typed sockets, signal/power/mechanical wires, diagnostics, and live physics.",
     route: "/dashboard",
     shell: "studio",
+    snapMode: "socket",
+    visualStyle: "studio",
     defaultExecutionMode: "edit",
     workspaceMode: "lab",
     allowedPartKinds: "all",

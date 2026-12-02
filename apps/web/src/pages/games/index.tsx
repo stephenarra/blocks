@@ -5,12 +5,19 @@ import { useRouter } from "next/router";
 import { ArrowRight } from "lucide-react";
 import {
   generateRoomCode,
+  getExperienceProfile,
   isValidRoomCode,
   LIVE_SANDBOX_NAME,
   normalizeRoomCode,
 } from "@blocks/core";
 import Layout from "@/components/home/Layout";
-import { LAST_PARTY_KEY, SOLO_GAMES } from "@/components/party/partyGames";
+import {
+  LAST_PARTY_KEY,
+  PARTY_EXPERIENCE_PROFILE,
+  SOLO_GAMES,
+} from "@/components/party/partyGames";
+
+const FREE_PLAY_PROFILE = getExperienceProfile("toybox");
 
 export default function GamesPage() {
   const router = useRouter();
@@ -46,10 +53,10 @@ export default function GamesPage() {
           <h1 className="text-3xl font-bold tracking-tight">Games</h1>
           <section aria-labelledby="party-heading" className="mt-8">
             <h2 id="party-heading" className="text-lg font-semibold">
-              Party
+              {PARTY_EXPERIENCE_PROFILE.label}
             </h2>
             <p className="mt-2 text-sm text-slate-400">
-              Start a party or enter a friend’s code.
+              {PARTY_EXPERIENCE_PROFILE.summary}
             </p>
 
             <button
@@ -111,7 +118,7 @@ export default function GamesPage() {
                   {LIVE_SANDBOX_NAME}
                 </span>
                 <span className="block text-sm text-slate-300">
-                  Build now. Invite friends anytime.
+                  {FREE_PLAY_PROFILE.summary}
                 </span>
               </span>
               <ArrowRight
@@ -127,7 +134,7 @@ export default function GamesPage() {
             </h2>
             <ul className="mt-3 divide-y divide-white/10 rounded-xl border border-white/10 bg-slate-900/60">
               {SOLO_GAMES.map((g) => (
-                <li key={g.href}>
+                <li key={g.id}>
                   <Link
                     href={g.href}
                     className="group flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-white transition hover:bg-white/10 focus-visible:-outline-offset-2"

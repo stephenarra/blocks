@@ -951,6 +951,54 @@ export const listPartDefinitions = (
 ): PartDefinition[] =>
   partRegistry.list(category ? (def) => def.category === category : undefined);
 
+export interface PartTuningOverride {
+  label?: string;
+  physics?: Partial<PartPhysicsDefaults>;
+  ship?: Partial<PartShipStats>;
+  budgetCost?: number;
+  defaultProps?: Record<string, unknown>;
+}
+
+/**
+ * Returns a PartDefinition derived from `partRegistry.get(kind)` with mode-specific
+ * tuning overrides merged cleanly, without mutating the canonical registry.
+ */
+export const getPartWithOverrides = (
+  kind: string,
+  overrides?: PartTuningOverride
+): PartDefinition => {
+  const base = partRegistry.get(kind);
+  if (!overrides) return base;
+  return {
+    ...base,
+    label: overrides.label ?? base.label,
+    physics: overrides.physics
+      ? { ...base.physics, ...overrides.physics }
+      : base.physics,
+    ship:
+      overrides.ship || base.ship
+        ? { ...base.ship, ...overrides.ship }
+        : undefined,
+    budgetCost: overrides.budgetCost ?? base.budgetCost,
+    defaultProps:
+      overrides.defaultProps || base.defaultProps
+        ? { ...base.defaultProps, ...overrides.defaultProps }
+        : undefined,
+  };
+};
+
+/**
+ * Creates a reusable mode-specific tuning lookup backed by `partRegistry`,
+ * so modes can tune physics/visual defaults without duplicating a shadow catalog.
+ */
+export const createPartTuningPreset = (
+  overridesByKind: Readonly<Record<string, PartTuningOverride>>
+) => ({
+  get: (kind: string): PartDefinition =>
+    getPartWithOverrides(kind, overridesByKind[kind]),
+  overrides: overridesByKind,
+});
+
 export const isZeroRotation = (rotation?: QuarterTurn | null): boolean =>
   !rotation || (rotation[0] === 0 && rotation[1] === 0 && rotation[2] === 0);
 

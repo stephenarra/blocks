@@ -1,8 +1,5 @@
 import * as THREE from "three";
 import {
-  createWireSignalState,
-  evaluateWireMode,
-  getPartDefinition,
   getPartSensorConfig,
   rotateVectorByQuarterTurn,
   sampleEnvironmentFieldAt,
@@ -16,6 +13,13 @@ import {
   type WireSignalState,
 } from "@blocks/core";
 import { loadRapier, type RapierModule } from "./rapier";
+import {
+  createPartColliderDesc,
+  createWorldWithGravity,
+  readRigidBodyPose,
+  stepWireSignalGraph,
+} from "./rapierCore";
+import type { PlayRunner } from "./scenario";
 
 export type GauntletOutcome =
   | "fighting"
@@ -52,7 +56,8 @@ export interface GauntletFighterInput {
   wires: Record<string, Wire>;
 }
 
-export interface GauntletSimulation {
+export interface GauntletSimulation
+  extends PlayRunner<GauntletSimSnapshot, number> {
   readonly snapshot: GauntletSimSnapshot;
   step: (dt: number, timeScale?: number) => GauntletSimSnapshot;
   dispose: () => void;
@@ -73,7 +78,6 @@ interface FighterInternal {
 
 const tempQuat = new THREE.Quaternion();
 const tempVec = new THREE.Vector3();
-const tempEuler = new THREE.Euler();
 
 const attachAssemblyColliders = (
   RAPIER: RapierModule,
@@ -82,55 +86,12 @@ const attachAssemblyColliders = (
   parts: Array<Part & { id: string }>
 ) => {
   for (const part of parts) {
-    const def = getPartDefinition(part.kind);
-    const [sx, sy, sz] = part.scale ?? [1, 1, 1];
-    const hx = 0.5 * sx;
-    const hy = 0.5 * sy;
-    const hz = 0.5 * sz;
-
-    const desc =
-      def.physics.collider === "sphere"
-        ? RAPIER.ColliderDesc.ball(Math.max(hx, hy, hz))
-        : def.physics.collider === "cylinder"
-          ? RAPIER.ColliderDesc.cylinder(hy, Math.max(hx, hz))
-          : RAPIER.ColliderDesc.cuboid(hx, hy, hz);
-
-    desc.setTranslation(part.position[0], part.position[1], part.position[2]);
-    if (part.rotation) {
-      tempEuler.set(
-        part.rotation[0] * (Math.PI / 2),
-        part.rotation[1] * (Math.PI / 2),
-        part.rotation[2] * (Math.PI / 2),
-        "XYZ"
-      );
-      tempQuat.setFromEuler(tempEuler);
-      desc.setRotation({
-        x: tempQuat.x,
-        y: tempQuat.y,
-        z: tempQuat.z,
-        w: tempQuat.w,
-      });
-    }
-    const mass =
-      typeof part.props?.mass === "number" && part.props.mass > 0
-        ? part.props.mass
-        : def.physics.mass;
-    desc.setMass(Math.max(0.25, mass));
-    desc.setFriction(part.kind === "wheel" ? 0.14 : def.physics.friction);
-    desc.setRestitution(def.physics.restitution);
+    const desc = createPartColliderDesc(RAPIER, part, {
+      translation: part.position,
+      friction: part.kind === "wheel" ? 0.14 : undefined,
+    });
     world.createCollider(desc, rb);
   }
-};
-
-const readBodyPose = (
-  rb: import("@dimforge/rapier3d-compat").RigidBody
-): GauntletBodyPose => {
-  const t = rb.translation();
-  const r = rb.rotation();
-  return {
-    position: [t.x, t.y, t.z],
-    quaternion: [r.x, r.y, r.z, r.w],
-  };
 };
 
 /**
@@ -145,7 +106,7 @@ export const createGauntletSimulation = async (
 ): Promise<GauntletSimulation> => {
   const RAPIER = await loadRapier();
   const field = challenge.environmentField;
-  const world = new RAPIER.World({ x: 0, y: field.gravity, z: 0 });
+  const world = createWorldWithGravity(RAPIER, [0, field.gravity, 0]);
 
   // Build Arena Colliders
   let deckBody: import("@dimforge/rapier3d-compat").RigidBody | null = null;
@@ -320,27 +281,14 @@ export const createGauntletSimulation = async (
     }
 
     // 2. Propagate Trigger -> Action wires with while_active / pulse / toggle / invert modes
-    fighter.incomingSignals.clear();
-    fighter.activeWires.clear();
-    for (const wire of fighter.wires) {
-      const rawHigh = fighter.emittedSignals.has(wire.fromPartId);
-      let ws = fighter.wireStates.get(wire.id);
-      if (!ws) {
-        ws = createWireSignalState();
-        fighter.wireStates.set(wire.id, ws);
-      }
-      const isHigh = evaluateWireMode(
-        rawHigh,
-        wire.condition?.mode,
-        ws,
-        dt,
-        wire.condition?.pulseDurationSec ?? 1.0
-      );
-      if (isHigh) {
-        fighter.activeWires.add(wire.id);
-        fighter.incomingSignals.add(wire.toPartId);
-      }
-    }
+    stepWireSignalGraph({
+      wires: fighter.wires,
+      emittedSignals: fighter.emittedSignals,
+      wireStates: fighter.wireStates,
+      dt,
+      incomingSignals: fighter.incomingSignals,
+      activeWires: fighter.activeWires,
+    });
 
     // 3. Execute Actuators & Drive parts
     // Compute world forward (-Z in local contraption space)
@@ -495,10 +443,10 @@ export const createGauntletSimulation = async (
   };
 
   const buildSnapshot = (): GauntletSimSnapshot => {
-    const cPose = readBodyPose(challenger.body);
-    const oPose = readBodyPose(opponent.body);
-    const bPose = boulderBody ? readBodyPose(boulderBody) : null;
-    const dPose = deckBody ? readBodyPose(deckBody) : null;
+    const cPose = readRigidBodyPose(challenger.body);
+    const oPose = readRigidBodyPose(opponent.body);
+    const bPose = boulderBody ? readRigidBodyPose(boulderBody) : null;
+    const dPose = deckBody ? readRigidBodyPose(deckBody) : null;
 
     let challengerScore = 0;
     let opponentScore = 0;

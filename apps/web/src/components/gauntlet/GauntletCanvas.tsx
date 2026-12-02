@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { useFrame } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -11,6 +11,7 @@ import {
 import { CubesRenderer, type CubeRenderItem } from "@/components/editor/Cubes";
 import EnvironmentFieldVisuals from "@/components/editor/EnvironmentFieldVisuals";
 import SensorVolumes, { type SensorVisualEntry } from "@/components/editor/SensorVolumes";
+import { BlocksViewport } from "@/components/viewport";
 import {
   createGauntletSimulation,
   type GauntletFighterInput,
@@ -321,17 +322,6 @@ const GauntletStage = ({
 
   return (
     <>
-      <color attach="background" args={["#020617"]} />
-      <fog attach="fog" args={["#020617", 28, 70]} />
-      <hemisphereLight args={["#BAE6FD", "#0F172A", 1.1]} />
-      <directionalLight
-        castShadow
-        intensity={1.7}
-        position={[14, 22, 12]}
-        shadow-mapSize={[1024, 1024]}
-      />
-      <directionalLight color="#38BDF8" intensity={0.6} position={[-16, 12, -14]} />
-
       <GauntletArenaFloor
         challenge={challenge}
         deckRef={deckRef}
@@ -377,13 +367,11 @@ export interface GauntletCanvasProps {
 
 export default function GauntletCanvas(props: GauntletCanvasProps) {
   return (
-    <Canvas
-      shadows
-      dpr={[1, 2]}
-      className="h-full w-full touch-none select-none"
+    <BlocksViewport
+      visualStyle="studio"
       camera={{ fov: 44, position: [14, 11, 14], near: 0.2, far: 160 }}
     >
       <GauntletStage {...props} />
-    </Canvas>
+    </BlocksViewport>
   );
 }

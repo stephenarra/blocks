@@ -1,19 +1,16 @@
-import { getWorkshopPartFinish } from "@/components/workshop/partFinish";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { Starfield } from "@/components/workshop/Starfield";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
 import {
   evaluateSocketPlacement,
-  LITE_PART_SPECS,
   getOpenSockets,
   getPartDefinition,
   type AssemblyAttachment,
   type OpenSocket,
   type Part,
-  type Position,
   type QuarterTurn,
   type ShipDiagnostics,
   type ShipPartKind,
@@ -23,6 +20,7 @@ import {
   getPartGeometry,
   quarterTurnToRadians,
 } from "@/components/editor/parts/geometries";
+import { BlocksViewport, PartMesh } from "@/components/viewport";
 import {
   ShipFlightEngine,
   type FlightInput,
@@ -59,57 +57,6 @@ export interface ShipyardCanvasProps {
   onRemovePart: (partId: string) => void;
   onHoverPlacementChange: (placement: SocketPlacementResult | null) => void;
 }
-
-// ── Material Helper for Crisp Toy Sci-Fi Look ─────────────────────────────────
-
-const ShipPartMesh: React.FC<{
-  part: Part;
-  geometry?: THREE.BufferGeometry;
-  opacity?: number;
-  transparent?: boolean;
-  emissiveOverride?: string;
-  emissiveIntensity?: number;
-  scale?: number;
-}> = ({
-  part,
-  geometry,
-  opacity = 1,
-  transparent = false,
-  emissiveOverride,
-  emissiveIntensity,
-  scale = 1,
-}) => {
-  const shape = geometry ?? getPartGeometry(part.kind);
-  const rotation = useMemo(
-    () => quarterTurnToRadians(part.rotation),
-    [part.rotation]
-  );
-
-  const usesWheelPalette = shape.hasAttribute("color") && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
-  const isEmissive = part.material === "emissive";
-
-  return (
-    <mesh
-      geometry={shape}
-      rotation={rotation}
-      scale={scale}
-      castShadow={!transparent}
-      receiveShadow={!transparent}
-    >
-      <meshStandardMaterial
-        color={usesWheelPalette ? "#FFFFFF" : part.color}
-        vertexColors={shape.hasAttribute("color") && !transparent}
-        {...getWorkshopPartFinish(part.material)}
-        emissive={emissiveOverride ?? (isEmissive ? part.color : "#000000")}
-        emissiveIntensity={
-          emissiveIntensity ?? (isEmissive ? 0.45 : 0)
-        }
-        transparent={transparent}
-        opacity={opacity}
-      />
-    </mesh>
-  );
-};
 
 // ── Launchpad Floor with Forward Chevron ──────────────────────────────────────
 
@@ -244,7 +191,6 @@ const ShipyardBuildScene: React.FC<ShipyardCanvasProps> = ({
         maxDistance={24}
         maxPolarAngle={Math.PI / 2 - 0.08}
       />
-      <Starfield anchorZ={0} />
       <LaunchpadDeck />
 
       {/* Placed Ship Parts */}
@@ -254,9 +200,23 @@ const ShipyardBuildScene: React.FC<ShipyardCanvasProps> = ({
         const isWarned = blockedSet.has(id);
 
         return (
-          <group
+          <PartMesh
             key={id}
+            part={part}
             position={part.position}
+            style="space"
+            showDecals={false}
+            geometry={connectedGeometries.get(id)}
+            emissiveOverride={
+              isRemoveHover
+                ? "#EF4444"
+                : isWarned
+                  ? "#F59E0B"
+                  : undefined
+            }
+            emissiveIntensity={
+              isRemoveHover ? 0.65 : isWarned ? 0.45 : undefined
+            }
             onPointerOver={(e) => {
               e.stopPropagation();
               if (removeMode && !isCore) {
@@ -283,22 +243,7 @@ const ShipyardBuildScene: React.FC<ShipyardCanvasProps> = ({
                 onRemovePart(id);
               }
             }}
-          >
-            <ShipPartMesh
-              part={part}
-              geometry={connectedGeometries.get(id)}
-              emissiveOverride={
-                isRemoveHover
-                  ? "#EF4444"
-                  : isWarned
-                    ? "#F59E0B"
-                    : undefined
-              }
-              emissiveIntensity={
-                isRemoveHover ? 0.65 : isWarned ? 0.45 : undefined
-              }
-            />
-          </group>
+          />
         );
       })}
 
@@ -355,41 +300,45 @@ const ShipyardBuildScene: React.FC<ShipyardCanvasProps> = ({
       {/* Magnetic Preview Ghost (+ Mirror Twin) */}
       {activePlacement && (
         <>
-          <group position={activePlacement.position}>
-            <ShipPartMesh
+          <PartMesh
+            ghost
+            style="space"
+            showDecals={false}
+            position={activePlacement.position}
+            part={{
+              position: activePlacement.position,
+              rotation: activePlacement.rotation,
+              kind: activePartKind,
+              color: activeDef.ship?.defaultColor ?? "#38BDF8",
+              layer: "layer_1",
+              material: "glossy",
+            }}
+            transparent
+            opacity={0.65}
+            emissiveOverride={ghostColor}
+            emissiveIntensity={0.55}
+            scale={1.03}
+          />
+          {activePlacement.mirrorPosition && activePlacement.mirrorRotation && (
+            <PartMesh
+              ghost
+              style="space"
+              showDecals={false}
+              position={activePlacement.mirrorPosition}
               part={{
-                position: activePlacement.position,
-                rotation: activePlacement.rotation,
+                position: activePlacement.mirrorPosition,
+                rotation: activePlacement.mirrorRotation,
                 kind: activePartKind,
                 color: activeDef.ship?.defaultColor ?? "#38BDF8",
                 layer: "layer_1",
                 material: "glossy",
               }}
               transparent
-              opacity={0.65}
+              opacity={0.5}
               emissiveOverride={ghostColor}
-              emissiveIntensity={0.55}
+              emissiveIntensity={0.45}
               scale={1.03}
             />
-          </group>
-          {activePlacement.mirrorPosition && activePlacement.mirrorRotation && (
-            <group position={activePlacement.mirrorPosition}>
-              <ShipPartMesh
-                part={{
-                  position: activePlacement.mirrorPosition,
-                  rotation: activePlacement.mirrorRotation,
-                  kind: activePartKind,
-                  color: activeDef.ship?.defaultColor ?? "#38BDF8",
-                  layer: "layer_1",
-                  material: "glossy",
-                }}
-                transparent
-                opacity={0.5}
-                emissiveOverride={ghostColor}
-                emissiveIntensity={0.45}
-                scale={1.03}
-              />
-            </group>
           )}
         </>
       )}
@@ -545,7 +494,9 @@ const RocketFlightScene: React.FC<RocketCanvasProps> = ({
 
             return (
               <group key={live.id} position={live.localPos}>
-                <ShipPartMesh
+                <PartMesh
+                  style="space"
+                  showDecals={false}
                   part={live.part}
                   geometry={connectedGeometries.get(live.id)}
                   emissiveOverride={live.hitFlash > 0 ? "#FFFFFF" : undefined}
@@ -628,40 +579,35 @@ const RocketFlightScene: React.FC<RocketCanvasProps> = ({
 
 // ── Main Exported Canvas ──────────────────────────────────────────────────────
 
-const SpaceCanvas: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const SpaceCanvas: React.FC<{
+  showStarfield?: boolean;
+  children: React.ReactNode;
+}> = ({ showStarfield = true, children }) => {
   return (
     <div className="relative h-full w-full select-none bg-[#060913]">
-      <Canvas
-        shadows
-        dpr={[1, 2]}
+      <BlocksViewport
+        visualStyle="space"
+        showStarfield={showStarfield}
         camera={{ position: [6.5, 8.5, 8.5], fov: 45, near: 0.1, far: 300 }}
-        onContextMenu={(e) => e.preventDefault()}
       >
-        <color attach="background" args={["#060913"]} />
-        <fog attach="fog" args={["#060913", 48, 120]} />
-        <ambientLight intensity={0.5} />
-        <directionalLight
-          position={[12, 22, 10]}
-          intensity={1.35}
-          castShadow
-          shadow-mapSize={[1024, 1024]}
-        />
-        <directionalLight
-          position={[-10, 6, -12]}
-          intensity={0.4}
-          color="#38BDF8"
-        />
-
         {children}
-      </Canvas>
+      </BlocksViewport>
     </div>
   );
 };
 
 export function ShipyardCanvas(props: ShipyardCanvasProps) {
-  return <SpaceCanvas><ShipyardBuildScene {...props} /></SpaceCanvas>;
+  return (
+    <SpaceCanvas>
+      <ShipyardBuildScene {...props} />
+    </SpaceCanvas>
+  );
 }
 
 export function RocketCanvas(props: RocketCanvasProps) {
-  return <SpaceCanvas><RocketFlightScene {...props} /></SpaceCanvas>;
+  return (
+    <SpaceCanvas showStarfield={false}>
+      <RocketFlightScene {...props} />
+    </SpaceCanvas>
+  );
 }

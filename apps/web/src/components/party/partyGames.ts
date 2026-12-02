@@ -8,12 +8,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
-  PARTY_GAMES,
+  CONTRAPTION_ARENA_MODE_ID,
+  experienceProfileRegistry,
   getExperienceProfile,
   LIVE_SANDBOX_MODE_ID,
-  TOWER_DEFENSE_MODE_ID,
-  CONTRAPTION_ARENA_MODE_ID,
+  PARTY_GAMES,
   SCRAPYARD_RUMBLE_MODE_ID,
+  TOWER_DEFENSE_MODE_ID,
+  type ExperienceLevel,
+  type ExperienceProfile,
   type GameModeDefinition,
 } from "@blocks/core";
 
@@ -59,22 +62,31 @@ export const formatPlayers = (mode: GameModeDefinition): string =>
     ? `${mode.maxPlayers} players`
     : `${mode.minPlayers}–${mode.maxPlayers} players`;
 
-export const SOLO_GAMES: ReadonlyArray<{
+export interface SoloGameEntry {
+  id: ExperienceLevel;
   href: string;
   name: string;
   tagline: string;
-}> = [
-  {
-    href: "/gauntlet",
-    name: "Daily Physics Gauntlet",
-    tagline: "Seeded 3D contraption auto-battler with zero-wait async duels & battle postcards.",
-  },
-  {
-    href: getExperienceProfile("lite").route,
-    name: "Workshop",
-    tagline: "Build a contraption for physics trials or fly a ship through asteroids.",
-  },
-];
+  profile: ExperienceProfile;
+}
+
+/**
+ * Solo playable experiences derived directly from `@blocks/core`'s
+ * `experienceProfileRegistry` so routes, labels, and summaries stay single-sourced.
+ */
+export const SOLO_GAMES: readonly SoloGameEntry[] = experienceProfileRegistry
+  .list()
+  .filter((profile) => profile.multiplayer === "none")
+  .map((profile) => ({
+    id: profile.id,
+    href: profile.route,
+    name: profile.label,
+    tagline: profile.summary,
+    profile,
+  }));
+
+export const PARTY_EXPERIENCE_PROFILE: ExperienceProfile =
+  getExperienceProfile("party");
 
 /** localStorage key remembering the last party so it can be rejoined in one tap. */
 export const LAST_PARTY_KEY = "blocks:lastParty";

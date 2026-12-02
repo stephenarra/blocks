@@ -10,6 +10,8 @@ import {
 } from "@blocks/core";
 import { Euler, Quaternion } from "three";
 
+import type { PlayRunner } from "./scenario";
+
 export interface FlightInput {
   /** -1 (steer left) to +1 (steer right) */
   steer: number;
@@ -93,6 +95,25 @@ export interface FlightEvents {
 
 export type FlightStatus = "flying" | "destroyed";
 
+export interface ShipFlightSnapshot {
+  status: FlightStatus;
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  yaw: number;
+  angularVelocity: number;
+  visualRoll: number;
+  boosting: boolean;
+  distance: number;
+  score: number;
+  asteroidsDestroyed: number;
+  partsLost: number;
+  elapsed: number;
+  cameraShake: number;
+  livePartCount: number;
+}
+
 const CORRIDOR_HALF_WIDTH = 24;
 const LASER_COOLDOWN = 0.22;
 const LASER_SPEED = 56;
@@ -104,7 +125,9 @@ const MAX_ASTEROIDS = 28;
  * thrust imbalance, blaster clearance, and breakable wings all obey the exact
  * blueprint built in the Shipyard.
  */
-export class ShipFlightEngine {
+export class ShipFlightEngine
+  implements PlayRunner<ShipFlightSnapshot, FlightInput>
+{
   status: FlightStatus = "flying";
   x = 0;
   z = 0;
@@ -400,7 +423,37 @@ export class ShipFlightEngine {
     }
   }
 
-  step(rawDt: number, input: FlightInput = EMPTY_FLIGHT_INPUT) {
+  get snapshot(): ShipFlightSnapshot {
+    return {
+      status: this.status,
+      x: this.x,
+      z: this.z,
+      vx: this.vx,
+      vz: this.vz,
+      yaw: this.yaw,
+      angularVelocity: this.angularVelocity,
+      visualRoll: this.visualRoll,
+      boosting: this.boosting,
+      distance: this.distance,
+      score: this.score,
+      asteroidsDestroyed: this.asteroidsDestroyed,
+      partsLost: this.partsLost,
+      elapsed: this.elapsed,
+      cameraShake: this.cameraShake,
+      livePartCount: this.liveParts.size,
+    };
+  }
+
+  dispose(): void {
+    this.lasers.length = 0;
+    this.asteroids.length = 0;
+    this.debris.length = 0;
+  }
+
+  step(
+    rawDt: number,
+    input: FlightInput = EMPTY_FLIGHT_INPUT
+  ): ShipFlightSnapshot {
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.elapsed += dt;
     this.cameraShake = Math.max(0, this.cameraShake - dt * 2.8);
@@ -599,5 +652,7 @@ export class ShipFlightEngine {
         }
       }
     }
+
+    return this.snapshot;
   }
 }

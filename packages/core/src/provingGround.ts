@@ -7,9 +7,11 @@ import {
 } from "./sockets";
 import type { MaterialId } from "./materials";
 import {
+  createPartTuningPreset,
   DEFAULT_ROTATION,
   mirrorQuarterTurnX,
   rotateVectorByQuarterTurn,
+  type PartTuningOverride,
   type QuarterTurn,
 } from "./parts";
 import {
@@ -56,89 +58,108 @@ export interface LitePartSpec {
   maxCount?: number;
 }
 
-export const LITE_PART_SPECS: Record<LitePartKind, LitePartSpec> = {
+interface LitePartTuningEntry {
+  shortHint: string;
+  maxCount?: number;
+  override?: PartTuningOverride;
+}
+
+const LITE_PART_TUNING_ENTRIES: Record<LitePartKind, LitePartTuningEntry> = {
   cockpit: {
-    kind: "cockpit",
-    label: "Core",
     shortHint: "Precious pilot core — keep it safe!",
-    color: "#38BDF8",
-    material: "glossy",
-    mass: 2.2,
-    friction: 0.55,
-    restitution: 0.15,
-    isCore: true,
     maxCount: 1,
+    override: {
+      label: "Core",
+      physics: { mass: 2.2, friction: 0.55, restitution: 0.15 },
+    },
   },
   cube: {
-    kind: "cube",
-    label: "Frame",
     shortHint: "Light 3D chassis block — build cages, towers, axles",
-    color: "#E2E8F0",
-    material: "matte",
-    mass: 0.85,
-    friction: 0.5,
-    restitution: 0.1,
+    override: {
+      label: "Frame",
+      physics: { mass: 0.85, friction: 0.5 },
+      ship: { defaultColor: "#E2E8F0", defaultMaterial: "matte" },
+    },
   },
   wedge: {
-    kind: "wedge",
-    label: "Armor",
     shortHint: "Heavy sloped plow — lowers CG & deflects hits",
-    color: "#475569",
-    material: "metallic",
-    mass: 2.1,
-    friction: 0.4,
-    restitution: 0.12,
+    override: {
+      label: "Armor",
+      physics: { mass: 2.1, friction: 0.4, restitution: 0.12 },
+      ship: { defaultColor: "#475569", defaultMaterial: "metallic" },
+    },
   },
   wheel: {
-    kind: "wheel",
-    label: "Wheel",
     shortHint: "Powered grip wheel — wide base stops tipping",
-    color: "#1E293B",
-    material: "matte",
-    mass: 1.1,
-    friction: 0.12,
-    restitution: 0.18,
+    override: {
+      ship: { defaultColor: "#1E293B", defaultMaterial: "matte" },
+    },
   },
   wing: {
-    kind: "wing",
-    label: "Wing",
     shortHint: "Aero foil — generates 3D lift & lets you bank/glide",
-    color: "#38BDF8",
-    material: "glossy",
-    mass: 0.55,
-    friction: 0.35,
-    restitution: 0.12,
+    override: {
+      physics: { mass: 0.55, friction: 0.35, restitution: 0.12 },
+      ship: { defaultColor: "#38BDF8" },
+    },
   },
   pontoon: {
-    kind: "pontoon",
-    label: "Float",
     shortHint: "Buoyant pontoon — floats in water & stabilizes hulls",
-    color: "#FACC15",
-    material: "glossy",
-    mass: 0.45,
-    friction: 0.28,
-    restitution: 0.25,
+    override: {
+      physics: { friction: 0.28 },
+      ship: { defaultColor: "#FACC15", defaultMaterial: "glossy" },
+    },
   },
   thruster: {
-    kind: "thruster",
-    label: "Thruster",
     shortHint: "3D rocket — pushes opposite the nozzle (back=go, bottom=lift)",
-    color: "#F97316",
-    material: "glossy",
-    mass: 0.9,
-    friction: 0.45,
-    restitution: 0.15,
+    override: {
+      physics: { mass: 0.9, friction: 0.45, restitution: 0.15 },
+      ship: { defaultColor: "#F97316", defaultMaterial: "glossy" },
+    },
   },
   bumper: {
-    kind: "bumper",
-    label: "Bumper",
     shortHint: "Bouncy shock pad — cushions drops & impacts",
-    color: "#EC4899",
-    material: "glossy",
-    mass: 0.7,
-    friction: 0.35,
-    restitution: 0.88,
+    override: {
+      physics: { mass: 0.7, friction: 0.35, restitution: 0.88 },
+      ship: { defaultColor: "#EC4899", defaultMaterial: "glossy" },
+    },
   },
+};
+
+export const WORKSHOP_TRIALS_PART_TUNING = createPartTuningPreset(
+  Object.fromEntries(
+    LITE_PART_KINDS.flatMap((kind) => {
+      const override = LITE_PART_TUNING_ENTRIES[kind].override;
+      return override ? [[kind, override]] : [];
+    })
+  )
+);
+
+const buildLitePartSpec = (kind: LitePartKind): LitePartSpec => {
+  const def = WORKSHOP_TRIALS_PART_TUNING.get(kind);
+  const entry = LITE_PART_TUNING_ENTRIES[kind];
+  return {
+    kind,
+    label: def.label,
+    shortHint: entry.shortHint,
+    color: def.ship?.defaultColor ?? "#E2E8F0",
+    material: def.ship?.defaultMaterial ?? "matte",
+    mass: def.physics.mass,
+    friction: def.physics.friction,
+    restitution: def.physics.restitution,
+    ...(def.ship?.isCore ? { isCore: true } : {}),
+    ...(entry.maxCount !== undefined ? { maxCount: entry.maxCount } : {}),
+  };
+};
+
+export const LITE_PART_SPECS: Record<LitePartKind, LitePartSpec> = {
+  cockpit: buildLitePartSpec("cockpit"),
+  cube: buildLitePartSpec("cube"),
+  wedge: buildLitePartSpec("wedge"),
+  wheel: buildLitePartSpec("wheel"),
+  wing: buildLitePartSpec("wing"),
+  pontoon: buildLitePartSpec("pontoon"),
+  thruster: buildLitePartSpec("thruster"),
+  bumper: buildLitePartSpec("bumper"),
 };
 
 export const LITE_PLACEABLE_PARTS: readonly LitePartKind[] = [

@@ -1,7 +1,6 @@
-import { getWorkshopPartFinish } from "@/components/workshop/partFinish";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls } from "@react-three/drei";
 import {
   getLiteSockets,
@@ -15,10 +14,8 @@ import {
   type ProvingTrialId,
   type TrialEnvironment,
 } from "@blocks/core";
-import { Starfield } from "@/components/workshop/Starfield";
 import { getConnectedGeometries } from "@/components/editor/parts/connectedGeometries";
-import { getDecalTexture } from "@/components/editor/parts/decals";
-import { quarterTurnToRadians } from "@/components/editor/parts/geometries";
+import { BlocksViewport, PartMesh } from "@/components/viewport";
 import {
   ProvingGroundSimulation,
   type PilotControls,
@@ -54,112 +51,6 @@ export interface LiteCanvasProps {
   onRemovePart: (partId: string) => void;
   onSimSnapshot: (snap: ProvingSimSnapshot) => void;
 }
-
-const PartMesh: React.FC<{
-  part: Part;
-  position: Position;
-  ghost?: boolean;
-  thrusterFiring?: boolean;
-  highlighted?: boolean;
-  geometry?: THREE.BufferGeometry;
-  onClick?: (e: ThreeEvent<MouseEvent>) => void;
-  onContextMenu?: (e: ThreeEvent<MouseEvent>) => void;
-}> = ({
-  part,
-  position,
-  ghost = false,
-  thrusterFiring = false,
-  highlighted = false,
-  geometry,
-  onClick,
-  onContextMenu,
-}) => {
-  const shape = geometry ?? getLitePartGeometry(part.kind);
-  const rotation = useMemo(
-    () => quarterTurnToRadians(part.rotation),
-    [part.rotation]
-  );
-  const decalTexture = useMemo(
-    () => (!ghost && part.decal ? getDecalTexture(part.decal) : null),
-    [ghost, part.decal]
-  );
-
-  const usesWheelPalette = !ghost && part.kind === "wheel" && part.color === LITE_PART_SPECS.wheel.color;
-  const isBoosterXl = part.kind === "booster_xl";
-  const plumeColor =
-    typeof part.props?.plumeColor === "string"
-      ? part.props.plumeColor
-      : isBoosterXl
-        ? part.color || "#38BDF8"
-        : "#FDBA74";
-
-  return (
-    <group position={position} rotation={rotation}>
-      <mesh
-        geometry={shape}
-        castShadow={!ghost}
-        receiveShadow={!ghost}
-        raycast={ghost ? NO_RAYCAST : undefined}
-        onClick={onClick}
-        onContextMenu={onContextMenu}
-      >
-        <meshStandardMaterial
-          color={usesWheelPalette ? "#FFFFFF" : part.color}
-          vertexColors={shape.hasAttribute("color") && !ghost}
-          {...getWorkshopPartFinish(part.material)}
-          transparent={ghost}
-          opacity={ghost ? 0.45 : 1}
-          depthWrite={!ghost}
-          emissive={
-            highlighted
-              ? "#F59E0B"
-              : part.kind === "cockpit"
-                ? "#0284C7"
-                : "#000000"
-          }
-          emissiveIntensity={
-            highlighted ? 0.65 : part.kind === "cockpit" ? 0.12 : 0
-          }
-        />
-      </mesh>
-      {decalTexture && (
-        <mesh raycast={NO_RAYCAST}>
-          <boxGeometry args={[1.018, 1.018, 1.018]} />
-          <meshStandardMaterial
-            map={decalTexture}
-            transparent
-            alphaTest={0.05}
-            depthWrite={false}
-            polygonOffset
-            polygonOffsetFactor={-1}
-          />
-        </mesh>
-      )}
-      {highlighted && !ghost && (
-        <mesh raycast={NO_RAYCAST}>
-          <boxGeometry args={[1.14, 1.14, 1.14]} />
-          <meshBasicMaterial
-            color="#F59E0B"
-            wireframe
-            transparent
-            opacity={0.9}
-          />
-        </mesh>
-      )}
-      {(part.kind === "thruster" || isBoosterXl) && thrusterFiring && !ghost && (
-        <mesh
-          position={[0, 0, isBoosterXl ? 1.15 : 0.95]}
-          rotation={[Math.PI / 2, 0, 0]}
-        >
-          <coneGeometry
-            args={isBoosterXl ? [0.42, 1.6, 12] : [0.32, 1.15, 10]}
-          />
-          <meshBasicMaterial color={plumeColor} transparent opacity={0.92} />
-        </mesh>
-      )}
-    </group>
-  );
-};
 
 /** Animated 3D wind streaks so players immediately see crosswind/headwind direction & strength */
 const WindStreaks: React.FC<{ wind: Position; origin: Position }> = ({
@@ -815,29 +706,8 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
     diagnostics.centerOfMass[2],
   ];
 
-  const skyColor = spaceflight ? "#060913" : trialId === "canyon_jump" ? "#FBE2C7" : "#EEE6F2";
-
   return (
     <>
-      <color attach="background" args={[skyColor]} />
-      <fog attach="fog" args={[skyColor, 48, 125]} />
-
-      <ambientLight intensity={0.56} />
-      <hemisphereLight args={["#FFF6E7", "#8E83A4", 0.42]} />
-      <directionalLight
-        position={[18, 30, 18]}
-        intensity={1.2}
-        castShadow
-        shadow-mapSize-width={1024}
-        shadow-mapSize-height={1024}
-        shadow-camera-near={2}
-        shadow-camera-far={95}
-        shadow-camera-left={-35}
-        shadow-camera-right={35}
-        shadow-camera-top={35}
-        shadow-camera-bottom={-35}
-      />
-
       {phase === "build" && (
         <OrbitControls
           makeDefault
@@ -853,7 +723,6 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
 
       {spaceflight ? (
         <>
-          <Starfield />
           <gridHelper args={[16, 16, "#4c79a3", "#243a56"]} raycast={NO_RAYCAST} />
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]} raycast={NO_RAYCAST}>
             <ringGeometry args={[7.75, 7.95, 64]} />
@@ -899,6 +768,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
             return (
               <PartMesh
                 key={id}
+                style="workshop"
                 part={part}
                 position={localPos}
                 highlighted={highlightedSet.has(id)}
@@ -996,6 +866,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
               </mesh>
               <PartMesh
                 ghost
+                style="workshop"
                 part={{
                   kind: activePartKind,
                   position: hoveredSocket.position,
@@ -1013,6 +884,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
               {hoveredSocket.mirrorPosition && hoveredSocket.mirrorRotation && (
                 <PartMesh
                   ghost
+                  style="workshop"
                   part={{
                     kind: activePartKind,
                     position: hoveredSocket.mirrorPosition,
@@ -1056,7 +928,11 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
               else debrisGroups.current.delete(id);
             }}
           >
-            <PartMesh part={{ ...part, rotation: [0, 0, 0] }} position={[0, 0, 0]} />
+            <PartMesh
+              style="workshop"
+              part={{ ...part, rotation: [0, 0, 0] }}
+              position={[0, 0, 0]}
+            />
           </group>
         );
       })}
@@ -1070,6 +946,7 @@ const LiteSceneContent: React.FC<LiteCanvasProps & { canTap: () => boolean }> = 
           {Object.entries(parts).filter(([id]) => !detachedIds.has(id)).map(([id, part]) => (
             <PartMesh
               key={id}
+              style="workshop"
               part={part}
               position={[
                 part.position[0],
@@ -1096,6 +973,11 @@ export const LiteCanvas: React.FC<LiteCanvasProps> = (props) => {
       start.valid = false;
     }
   };
+  const skyColor = props.spaceflight
+    ? "#060913"
+    : props.trialId === "canyon_jump"
+      ? "#FBE2C7"
+      : "#EEE6F2";
 
   return (
     <div
@@ -1124,14 +1006,15 @@ export const LiteCanvas: React.FC<LiteCanvasProps> = (props) => {
         if (pointers.current.delete(event.pointerId) && tap.current) tap.current.valid = false;
       }}
     >
-      <Canvas
-        shadows
-        dpr={[1, 2]}
+      <BlocksViewport
+        visualStyle={props.spaceflight ? "space" : "workshop"}
+        background={skyColor}
+        fog={[skyColor, 48, 125]}
+        showStarfield={props.spaceflight}
         camera={{ fov: 46, near: 0.1, far: 160 }}
-        onContextMenu={(e) => e.preventDefault()}
       >
         <LiteSceneContent {...props} canTap={() => tap.current?.valid === true} />
-      </Canvas>
+      </BlocksViewport>
     </div>
   );
 };

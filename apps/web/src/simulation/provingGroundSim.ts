@@ -17,6 +17,12 @@ import {
 import * as THREE from "three";
 
 import { loadRapier, type RapierModule } from "./rapier";
+import {
+  createWorldWithGravity,
+  quarterTurnToRapierRotation,
+  readRigidBodyPose,
+} from "./rapierCore";
+import type { PlayRunner } from "./scenario";
 
 export interface ProvingBodyPose {
   position: Position;
@@ -80,14 +86,15 @@ interface InternalThruster {
 const tempVec = new THREE.Vector3();
 const tempVec2 = new THREE.Vector3();
 const tempQuat = new THREE.Quaternion();
-const tempEuler = new THREE.Euler();
 
 const FIXED_DT = 1 / 60;
 const BREAK_IMPULSE_PER_KG = 6;
 const MIN_CRASH_DELTA_SPEED = 6.5;
 const BUMPER_BREAK_IMPULSE_PER_KG = 12;
 
-export class ProvingGroundSimulation {
+export class ProvingGroundSimulation
+  implements PlayRunner<ProvingSimSnapshot, boolean | PilotControls>
+{
   private RAPIER: RapierModule;
   private world: InstanceType<RapierModule["World"]>;
   private trialId: ProvingTrialId;
@@ -168,11 +175,11 @@ export class ProvingGroundSimulation {
     this.areaY = diag.areaY;
     this.areaZ = diag.areaZ;
 
-    this.world = new RAPIER.World({
-      x: 0,
-      y: this.environment.gravity,
-      z: 0,
-    });
+    this.world = createWorldWithGravity(RAPIER, [
+      0,
+      this.environment.gravity,
+      0,
+    ]);
 
     if (trialId === "canyon_jump") this.breakEvents = new RAPIER.EventQueue(true);
 
@@ -239,20 +246,11 @@ export class ProvingGroundSimulation {
 
       // Armor is still a unit cube collider, so its slope rotation would only
       // shuffle identical contact points and throw tuned courses off line.
-      if (sp.part.rotation && kind !== "wedge") {
-        tempEuler.set(
-          sp.part.rotation[0] * (Math.PI / 2),
-          sp.part.rotation[1] * (Math.PI / 2),
-          sp.part.rotation[2] * (Math.PI / 2),
-          "XYZ"
-        );
-        tempQuat.setFromEuler(tempEuler);
-        colDesc.setRotation({
-          x: tempQuat.x,
-          y: tempQuat.y,
-          z: tempQuat.z,
-          w: tempQuat.w,
-        });
+      if (kind !== "wedge") {
+        const rot = quarterTurnToRapierRotation(sp.part.rotation);
+        if (rot) {
+          colDesc.setRotation(rot);
+        }
       }
 
       colDesc
@@ -1398,31 +1396,19 @@ export class ProvingGroundSimulation {
     }
   }
 
+  public get snapshot(): ProvingSimSnapshot {
+    return this.getSnapshot();
+  }
+
   public getSnapshot(): ProvingSimSnapshot {
-    const t = this.contraptionBody.translation();
-    const r = this.contraptionBody.rotation();
+    const contraption = readRigidBodyPose(this.contraptionBody);
     const v = this.contraptionBody.linvel();
     const corePos = this.getCoreWorldPosition();
 
-    let rival: ProvingBodyPose | null = null;
-    if (this.rivalBody) {
-      const rt = this.rivalBody.translation();
-      const rr = this.rivalBody.rotation();
-      rival = {
-        position: [rt.x, rt.y, rt.z],
-        quaternion: [rr.x, rr.y, rr.z, rr.w],
-      };
-    }
-
-    let boulder: ProvingBodyPose | null = null;
-    if (this.boulderBody) {
-      const bt = this.boulderBody.translation();
-      const br = this.boulderBody.rotation();
-      boulder = {
-        position: [bt.x, bt.y, bt.z],
-        quaternion: [br.x, br.y, br.z, br.w],
-      };
-    }
+    const rival = this.rivalBody ? readRigidBodyPose(this.rivalBody) : null;
+    const boulder = this.boulderBody
+      ? readRigidBodyPose(this.boulderBody)
+      : null;
 
     let wreckingBall: ProvingSimSnapshot["wreckingBall"] = null;
     if (this.wreckingBody) {
@@ -1453,10 +1439,7 @@ export class ProvingGroundSimulation {
       durationSec: this.durationSec,
       status: this.status,
       outcomeReason: this.outcomeReason,
-      contraption: {
-        position: [t.x, t.y, t.z],
-        quaternion: [r.x, r.y, r.z, r.w],
-      },
+      contraption,
       rival,
       boulder,
       wreckingBall,
@@ -1466,15 +1449,10 @@ export class ProvingGroundSimulation {
       firingThrusterIds: this.firingThrusterIds,
       landing: this.landing,
       detachments: this.detachments.slice(),
-      debris: Array.from(this.debris, ([id, body]) => {
-        const position = body.translation();
-        const rotation = body.rotation();
-        return {
-          id,
-          position: [position.x, position.y, position.z],
-          quaternion: [rotation.x, rotation.y, rotation.z, rotation.w],
-        };
-      }),
+      debris: Array.from(this.debris, ([id, body]) => ({
+        id,
+        ...readRigidBodyPose(body),
+      })),
       speed: Math.hypot(v.x, v.y, v.z),
       coreY: corePos.y,
       peakImpactG: this.peakImpactG,

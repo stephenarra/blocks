@@ -5,14 +5,17 @@ import {
   Crosshair,
   Flame,
   FlipHorizontal2,
+  Redo2,
   Shield,
   Sparkles,
   Trash2,
+  Undo2,
   Wrench,
 } from "lucide-react";
 import {
   analyzeShip,
   coordKey,
+  createDefaultSceneState,
   createShipSceneFromBlueprint,
   DEFAULT_LAYER_ID,
   getPartDefinition,
@@ -23,8 +26,9 @@ import {
   type SocketPlacementResult,
 } from "@blocks/core";
 import { ShipyardCanvas } from "@/components/shipyard/ShipyardCanvas";
+import { useSceneDocument } from "@/components/viewport";
 import { PENDING_ARENA_SHIP_KEY } from "@/components/viewer/PlayablePostcard";
-import { playEraseSound, playSnapSound } from "@/lib/sound";
+import { playEraseSound, playSnapSound, playUndoSound } from "@/lib/sound";
 
 const WORKSHOP_PARTS: ReadonlyArray<{
   kind: ShipPartKind;
@@ -58,26 +62,28 @@ export default function ContraptionWorkshop({
   onSubmit,
 }: ContraptionWorkshopProps) {
   const [craftName, setCraftName] = useState("My Battle Craft");
-  const [parts, setParts] = useState<Record<string, Part>>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const raw = sessionStorage.getItem(PENDING_ARENA_SHIP_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as {
-            name?: string;
-            parts?: Record<string, Part>;
-          };
-          if (parsed.parts && Object.keys(parsed.parts).length > 0) {
-            if (parsed.name) setCraftName(parsed.name);
-            return parsed.parts;
+  const { parts, dispatch, replaceParts, undo, redo, canUndo, canRedo } =
+    useSceneDocument(() => {
+      if (typeof window !== "undefined") {
+        try {
+          const raw = sessionStorage.getItem(PENDING_ARENA_SHIP_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as {
+              name?: string;
+              parts?: Record<string, Part>;
+            };
+            if (parsed.parts && Object.keys(parsed.parts).length > 0) {
+              const base = createDefaultSceneState();
+              base.parts = parsed.parts;
+              return base;
+            }
           }
+        } catch {
+          // Fallback to starter blueprint
         }
-      } catch {
-        // Fallback to starter blueprint
       }
-    }
-    return createShipSceneFromBlueprint("dart").parts;
-  });
+      return createShipSceneFromBlueprint("dart");
+    });
 
   // Keep name in sync if sessionStorage had one
   useEffect(() => {
@@ -103,60 +109,88 @@ export default function ContraptionWorkshop({
   const maxParts = Math.max(12, budgetMax);
 
   const handleLoadBlueprint = (bpId: ShipBlueprintId) => {
-    setParts(createShipSceneFromBlueprint(bpId).parts);
+    replaceParts(createShipSceneFromBlueprint(bpId).parts, {
+      recordHistory: true,
+    });
     playSnapSound();
   };
 
   const handleSocketClick = useCallback(
     (placement: SocketPlacementResult) => {
       if (placement.status === "invalid") return;
+      const hasMirror = Boolean(
+        placement.mirrorPosition &&
+          placement.mirrorRotation &&
+          coordKey(placement.mirrorPosition) !== coordKey(placement.position)
+      );
+      const needed = hasMirror ? 2 : 1;
+      if (partCount + needed > maxParts) return;
+
       const def = getPartDefinition(activePartKind);
       const color = def.ship?.defaultColor ?? "#CBD5E1";
       const material = def.ship?.defaultMaterial ?? "matte";
-      setParts((prev) => {
-        const count = Object.keys(prev).length;
-        const needed = placement.mirrorPosition ? 2 : 1;
-        if (count + needed > maxParts) return prev;
-        const next = { ...prev };
-        const id = coordKey(placement.position);
-        next[id] = {
-          position: placement.position,
+
+      const sameRotation =
+        hasMirror &&
+        placement.mirrorRotation &&
+        placement.mirrorRotation[0] === placement.rotation[0] &&
+        placement.mirrorRotation[1] === placement.rotation[1] &&
+        placement.mirrorRotation[2] === placement.rotation[2];
+
+      if (hasMirror && sameRotation && placement.mirrorPosition) {
+        dispatch({
+          type: "add_parts",
+          positions: [placement.position, placement.mirrorPosition],
           color,
           layer: DEFAULT_LAYER_ID,
           kind: activePartKind,
           material,
           rotation: placement.rotation,
-        };
-        if (placement.mirrorPosition && placement.mirrorRotation) {
-          const mid = coordKey(placement.mirrorPosition);
-          if (mid !== id && !next[mid]) {
-            next[mid] = {
-              position: placement.mirrorPosition,
-              color,
-              layer: DEFAULT_LAYER_ID,
-              kind: activePartKind,
-              material,
-              rotation: placement.mirrorRotation,
-            };
-          }
+        });
+      } else {
+        dispatch({
+          type: "add_parts",
+          positions: [placement.position],
+          color,
+          layer: DEFAULT_LAYER_ID,
+          kind: activePartKind,
+          material,
+          rotation: placement.rotation,
+        });
+        if (hasMirror && placement.mirrorPosition && placement.mirrorRotation) {
+          dispatch({
+            type: "add_parts",
+            positions: [placement.mirrorPosition],
+            color,
+            layer: DEFAULT_LAYER_ID,
+            kind: activePartKind,
+            material,
+            rotation: placement.mirrorRotation,
+          });
         }
-        return next;
-      });
+      }
       playSnapSound();
     },
-    [activePartKind, maxParts]
+    [activePartKind, dispatch, maxParts, partCount]
   );
 
-  const handlePartRemove = useCallback((partId: string) => {
-    setParts((prev) => {
-      const target = prev[partId];
-      if (!target || target.kind === "core") return prev;
-      const next = { ...prev };
-      delete next[partId];
-      return next;
-    });
-    playEraseSound();
-  }, []);
+  const handlePartRemove = useCallback(
+    (partId: string) => {
+      const target = parts[partId];
+      if (!target || target.kind === "core") return;
+      dispatch({ type: "remove_parts", ids: [partId] });
+      playEraseSound();
+    },
+    [dispatch, parts]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (undo()) playUndoSound();
+  }, [undo]);
+
+  const handleRedo = useCallback(() => {
+    if (redo()) playUndoSound();
+  }, [redo]);
 
   const noopHover = useCallback(() => {}, []);
 
@@ -267,6 +301,26 @@ export default function ContraptionWorkshop({
             title="Toggle Mirror X symmetry"
           >
             <FlipHorizontal2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!canUndo}
+            className="inline-flex items-center gap-1 rounded-xl bg-white/5 px-2.5 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/15 disabled:opacity-40"
+            title="Undo"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!canRedo}
+            className="inline-flex items-center gap-1 rounded-xl bg-white/5 px-2.5 py-2 text-xs font-bold text-slate-300 transition hover:bg-white/15 disabled:opacity-40"
+            title="Redo"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
           </button>
 
           <button
