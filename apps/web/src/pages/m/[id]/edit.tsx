@@ -1,9 +1,10 @@
+import dynamic from "next/dynamic";
 import { useRouter } from "next/router";
-import { StoreProvider } from "@/stores/editor/useStore";
-import Editor from "@/components/editor";
 
 import { api } from "@/utils/api";
 import { useEffect } from "react";
+
+const Editor = dynamic(() => import("@/components/editor"), { ssr: false });
 
 export default function EditModel() {
   const router = useRouter();

@@ -1,0 +1,37 @@
+name = "blocks-ws-server"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[dev]
+port = 4444
+
+[[durable_objects.bindings]]
+name = "MODEL_ROOM"
+class_name = "ModelRoom"
+
+[[durable_objects.bindings]]
+name = "GAME_ROOM"
+class_name = "GameRoom"
+
+[[durable_objects.bindings]]
+name = "DEFENSE_ROOM"
+class_name = "DefenseRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ModelRoom"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["GameRoom"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["DefenseRoom"]
+
+[vars]
+WEB_APP_URL = "https://block-art.vercel.app"
+
+[observability]
+enabled = true

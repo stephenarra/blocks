@@ -1,23 +1,21 @@
-version: "3.8"
 services:
-  redis:
-    image: redis
-    ports:
-      - 6379:6379
-    volumes:
-      - redis:/data
   postgres:
-    image: postgres
-    restart: always
+    image: postgres:16-alpine
+    restart: unless-stopped
     environment:
+      POSTGRES_USER: postgres
       POSTGRES_PASSWORD: secret
+      POSTGRES_DB: blocks
     ports:
-      - "5432:5432"
+      - "${BLOCKS_PG_PORT:-5439}:5432"
     volumes:
-      - postgres:/data/postgres
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d blocks"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
 
 volumes:
   postgres:
-    driver: local
-  redis:
     driver: local

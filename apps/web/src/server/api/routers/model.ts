@@ -1,39 +1,68 @@
-import * as Y from "yjs";
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
+import { createEmptyEncodedDocument } from "@blocks/core";
 
 import { createTRPCRouter, publicProcedure, protectedProcedure } from "../trpc";
-import { fromUint8Array } from "js-base64";
-import { TRPCError } from "@trpc/server";
-
-// create base document
-const ydoc = new Y.Doc();
-const ymap = ydoc.getMap("cubes");
-const layersMap = new Y.Map();
-const layerMap = new Y.Map();
-layerMap.set("name", "Layer 1");
-layerMap.set("visible", true);
-layersMap.set("layer_1", layerMap);
-ymap.set("cubes", new Y.Map());
-ymap.set("layers", layersMap);
-const layerOrder = new Y.Array();
-layerOrder.insert(0, ["layer_1"]);
-ymap.set("layerOrder", layerOrder);
 
 export const modelRouter = createTRPCRouter({
-  create: protectedProcedure.mutation(({ ctx }) => {
-    return ctx.prisma.model.create({
-      data: {
-        name: "Untitled",
-        data: fromUint8Array(Y.encodeStateAsUpdate(ydoc)),
-        authorId: ctx.session.user.id,
-      },
-    });
-  }),
+  create: protectedProcedure
+    .input(
+      z
+        .object({
+          name: z.string().min(1).max(64).optional(),
+          data: z.string().optional(),
+          published: z.boolean().optional(),
+        })
+        .optional()
+    )
+    .mutation(({ ctx, input }) => {
+      return ctx.prisma.model.create({
+        data: {
+          name: input?.name?.trim() || "Untitled",
+          data: input?.data || createEmptyEncodedDocument(),
+          published: input?.published ?? false,
+          authorId: ctx.session.user.id,
+        },
+      });
+    }),
+
+  fork: protectedProcedure
+    .input(z.object({ id: z.string() }))
+    .mutation(async ({ input, ctx }) => {
+      const source = await ctx.prisma.model.findUnique({
+        where: { id: input.id },
+      });
+      if (!source) {
+        throw new TRPCError({ code: "NOT_FOUND" });
+      }
+      if (!source.published && source.authorId !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Only published models or your own models may be remixed.",
+        });
+      }
+      const baseName = source.name.replace(/\s*\(Remix\)$/i, "").trim() || "Untitled";
+      return ctx.prisma.model.create({
+        data: {
+          name: `${baseName} (Remix)`.slice(0, 64),
+          data: source.data,
+          published: false,
+          authorId: ctx.session.user.id,
+        },
+      });
+    }),
 
   get: publicProcedure
     .input(z.object({ id: z.string() }))
     .query(({ input, ctx }) => {
-      return ctx.prisma.model.findUnique({ where: { id: input.id } });
+      return ctx.prisma.model.findUnique({
+        where: { id: input.id },
+        include: {
+          author: {
+            select: { id: true, name: true, image: true },
+          },
+        },
+      });
     }),
 
   getPublished: publicProcedure
@@ -43,15 +72,20 @@ export const modelRouter = createTRPCRouter({
         .optional()
     )
     .query(async ({ ctx, input }) => {
-      const limit = input?.limit || 8;
-      const page = input?.page || 0;
+      const limit = Math.min(Math.max(input?.limit ?? 8, 1), 24);
+      const page = Math.max(input?.page ?? 0, 0);
 
-      // must create a seperate count query for now: https://github.com/prisma/prisma/issues/7550
+      // must create a separate count query for now: https://github.com/prisma/prisma/issues/7550
       const res = await ctx.prisma.$transaction([
         ctx.prisma.model.count({ where: { published: true } }),
         ctx.prisma.model.findMany({
           where: { published: true },
-          include: { author: true },
+          include: {
+            author: {
+              select: { id: true, name: true, image: true },
+            },
+          },
+          orderBy: { updatedAt: "desc" },
           skip: limit * page,
           take: limit,
         }),
@@ -63,6 +97,8 @@ export const modelRouter = createTRPCRouter({
   getMine: protectedProcedure.query(({ ctx }) => {
     return ctx.prisma.model.findMany({
       where: { authorId: ctx.session.user.id },
+      orderBy: { updatedAt: "desc" },
+      take: 50,
     });
   }),
 
@@ -73,10 +109,32 @@ export const modelRouter = createTRPCRouter({
         data: z.object({ name: z.string(), published: z.boolean() }),
       })
     )
-    .mutation(({ input, ctx }) => {
+    .mutation(async ({ input, ctx }) => {
+      const model = await ctx.prisma.model.findUnique({
+        where: { id: input.id },
+        select: { id: true, authorId: true },
+      });
+
+      if (!model) {
+        throw new TRPCError({ code: "NOT_FOUND" });
+      }
+
+      if (model.authorId !== ctx.session.user.id) {
+        throw new TRPCError({
+          code: "UNAUTHORIZED",
+          message: "Only owner of model may update.",
+        });
+      }
+
       return ctx.prisma.model.update({
         where: { id: input.id },
         data: input.data,
+        select: {
+          id: true,
+          name: true,
+          published: true,
+          updatedAt: true,
+        },
       });
     }),
 
@@ -85,6 +143,7 @@ export const modelRouter = createTRPCRouter({
     .mutation(async ({ input, ctx }) => {
       const model = await ctx.prisma.model.findUnique({
         where: { id: input.id },
+        select: { id: true, authorId: true },
       });
 
       if (!model) {
@@ -98,6 +157,9 @@ export const modelRouter = createTRPCRouter({
         });
       }
 
-      return ctx.prisma.model.delete({ where: { id: input.id } });
+      return ctx.prisma.model.delete({
+        where: { id: input.id },
+        select: { id: true },
+      });
     }),
 });

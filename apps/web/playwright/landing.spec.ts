@@ -1,14 +1,14 @@
 import { test, expect } from "@playwright/test";
 
-test("get started link and login", async ({ page }) => {
+test("studio link and sign in", async ({ page }) => {
   await page.goto("/");
-  await expect(page).toHaveTitle(/Voxel Builder/);
-  await page.getByRole("button", { name: "Get Started" }).click();
+  await expect(page).toHaveTitle(/Blocks/);
+  await page.getByRole("link", { name: "Block Studio" }).click();
 
   await expect(page).toHaveURL(/.*accounts.google.com/);
 
   await page.goto("/");
-  await page.getByRole("button", { name: "Login" }).click();
+  await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page).toHaveURL(/.*accounts.google.com/);
 });
@@ -25,8 +25,8 @@ test.describe("auth", () => {
   test("can crud a model", async ({ page }) => {
     await page.goto("/");
 
-    await page.getByRole("link", { name: "Dashboard" }).click();
-    await page.getByRole("button", { name: "Create New" }).click();
+    await page.getByRole("link", { name: "Studio", exact: true }).click();
+    await page.getByRole("button", { name: "New model" }).click();
 
     await expect(page).toHaveURL(/m\/.*/);
 

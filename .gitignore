@@ -47,3 +47,5 @@ yarn-error.log*
 
 # indexdb in ws-server, should remove
 dbDir/
+
+.wrangler

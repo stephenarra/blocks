@@ -9,32 +9,34 @@
     "dist/**"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "node scripts/migrate-deploy.mjs --vercel-only && tsup",
     "clean": "rimraf .turbo node_modules dist",
-    "db:migrate:deploy": "prisma migrate deploy",
-    "db:migrate:dev": "prisma migrate dev",
+    "db:migrate:deploy": "npm run with-env node scripts/migrate-deploy.mjs",
+    "db:migrate:dev": "npm run with-env prisma migrate dev",
     "db:push": "npm run with-env prisma db push",
     "db:seed": "tsx src/seed.ts",
     "dev": "tsup --watch",
     "format": "prisma format",
-    "generate": "npm run with-env prisma generate",
+    "db:generate": "prisma generate",
+    "generate": "prisma generate",
     "lint": "eslint \"src/**/*.ts\"",
-    "prebuild": "npm run generate",
-    "predev": "npm run generate",
+    "typecheck": "tsc --noEmit",
+    "prebuild": "npm run db:generate",
+    "predev": "npm run db:generate",
     "studio": "npm run with-env prisma studio",
-    "with-env": "dotenv -e ../../.env --"
+    "with-env": "dotenv -e ../../.env.local -e ../../.env --"
   },
   "dependencies": {
-    "@prisma/client": "^4.10.1"
+    "@prisma/client": "^6.19.3"
   },
   "devDependencies": {
     "dotenv": "^16.0.3",
-    "eslint": "^8.34.0",
+    "eslint": "^8.57.1",
     "eslint-config-custom": "*",
-    "prisma": "^4.10.1",
+    "prisma": "^6.19.3",
     "rimraf": "^3.0.2",
-    "tsup": "^5.11.13",
-    "tsx": "^3.7.1",
-    "typescript": "^4.5.5"
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
   }
 }

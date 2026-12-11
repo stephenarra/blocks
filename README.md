@@ -1,73 +1,80 @@
-# Turborepo starter
+# Blocks
 
-This is an official npm starter turborepo.
+Real-time collaborative 3D voxel/block editor built as a TypeScript monorepo.
 
-## What's inside?
+## Architecture
 
-This turborepo uses [npm](https://www.npmjs.com/) as a package manager. It includes the following packages/apps:
+- **`packages/core` (`@blocks/core`)**: Zero-UI voxel domain primitives — Zod schemas, spatial index, grid math, serializable scene commands, and Yjs document codec.
+- **`packages/database` (`database`)**: Prisma schema and PostgreSQL client.
+- **`apps/web`**: Next.js + React Three Fiber 3D editor & viewer, Valtio/Yjs real-time store, tRPC API, NextAuth (Google), and internal snapshot sync API.
+- **`apps/ws-server`**: Cloudflare Worker + SQLite-backed Durable Objects (`ModelRoom`) speaking the standard `y-websocket` protocol with WebSocket hibernation and debounced snapshot sync back to Postgres (no Redis required).
 
-### Apps and Packages
+## Prerequisites
 
-- `docs`: a [Next.js](https://nextjs.org/) app
-- `web`: another [Next.js](https://nextjs.org/) app
-- `ui`: a stub React component library shared by both `web` and `docs` applications
-- `eslint-config-custom`: `eslint` configurations (includes `eslint-config-next` and `eslint-config-prettier`)
-- `tsconfig`: `tsconfig.json`s used throughout the monorepo
+- Node.js >= 20 (tested on Node 22)
+- Docker (for local PostgreSQL) or a free [Neon](https://neon.tech) database
 
-Each package/app is 100% [TypeScript](https://www.typescriptlang.org/).
+## Local Development
 
-### Utilities
+1. **Install dependencies**
 
-This turborepo has some additional tools already setup for you:
+   ```bash
+   npm install
+   ```
 
-- [TypeScript](https://www.typescriptlang.org/) for static type checking
-- [ESLint](https://eslint.org/) for code linting
-- [Prettier](https://prettier.io) for code formatting
+2. **Configure environment**
 
-### Build
+   ```bash
+   cp .env.example .env.local
+   ```
 
-To build all apps and packages, run the following command:
+   No Google OAuth credentials or `NEXTAUTH_URL` are needed locally — in development, **Login** signs in immediately via a local dev session (and lets you switch between two local builder personas from the user menu).
 
-```
-cd my-turborepo
-npm run build
-```
+3. **Start local Postgres & apply migrations**
 
-### Develop
+   ```bash
+   npm run db:up
+   ```
 
-To develop all apps and packages, run the following command:
+   Starts an isolated `postgres:16-alpine` container on port `5439` (override with `BLOCKS_PG_PORT`) and runs Prisma migrations.
 
-```
-cd my-turborepo
-npm run dev
-```
+4. **Run dev servers**
 
-### Remote Caching
+   ```bash
+   npm run dev
+   ```
 
-Turborepo can use a technique known as [Remote Caching](https://turbo.build/repo/docs/core-concepts/remote-caching) to share cache artifacts across machines, enabling you to share build caches with your team and CI/CD pipelines.
+   - Web app: `http://localhost:3000` (or `PORT=3001 npm run dev` — both `web` and `ws-server` pick up `PORT` automatically)
+   - Cloudflare Durable Objects WS server (`wrangler dev`): `ws://localhost:4444`
 
-By default, Turborepo will cache locally. To enable Remote Caching you will need an account with Vercel. If you don't have an account you can [create one](https://vercel.com/signup), then enter the following commands:
+5. **Verify your local stack**
 
-```
-cd my-turborepo
-npx turbo login
-```
+   ```bash
+   npm run doctor
+   ```
 
-This will authenticate the Turborepo CLI with your [Vercel account](https://vercel.com/docs/concepts/personal-accounts/overview).
+## Hosting ($0/mo Hobby Stack)
 
-Next, you can link your Turborepo to your Remote Cache by running the following command from the root of your turborepo:
+- **Database**: [Neon](https://neon.tech) free tier PostgreSQL (permanent, scales to zero).
+- **Web (`apps/web`)**: [Vercel](https://vercel.com) Hobby tier. Set `DATABASE_URL`, `NEXTAUTH_SECRET`, `NEXTAUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SYNC_API_SECRET`, and `NEXT_PUBLIC_WS_SERVER` (`wss://<your-worker>.workers.dev`).
+- **Realtime Sync (`apps/ws-server`)**: [Cloudflare Workers](https://workers.cloudflare.com) Free tier with SQLite Durable Objects (`ModelRoom`):
 
-```
-npx turbo link
-```
+  ```bash
+  cd apps/ws-server
+  npx wrangler secret put SYNC_API_SECRET   # same value as Vercel
+  npx wrangler deploy
+  ```
 
-## Useful Links
+  Update `WEB_APP_URL` in `apps/ws-server/wrangler.toml` to your Vercel URL before deploying.
 
-Learn more about the power of Turborepo:
+## Scripts
 
-- [Tasks](https://turbo.build/repo/docs/core-concepts/monorepos/running-tasks)
-- [Caching](https://turbo.build/repo/docs/core-concepts/caching)
-- [Remote Caching](https://turbo.build/repo/docs/core-concepts/remote-caching)
-- [Filtering](https://turbo.build/repo/docs/core-concepts/monorepos/filtering)
-- [Configuration Options](https://turbo.build/repo/docs/reference/configuration)
-- [CLI Usage](https://turbo.build/repo/docs/reference/command-line-reference)
+| Command | Description |
+| --- | --- |
+| `npm run check` | Run `typecheck`, `lint`, and `test:unit` across all workspaces |
+| `npm run typecheck` | Run TypeScript type checking |
+| `npm run lint` | Run ESLint across all workspaces |
+| `npm run test:unit` | Run hermetic unit tests (no DB required) |
+| `npm run test:e2e` | Run Playwright E2E tests |
+| `npm run build` | Build all packages and apps (includes `wrangler deploy --dry-run`) |
+| `npm run format` | Format with Prettier |

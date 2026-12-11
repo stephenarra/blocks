@@ -31,6 +31,17 @@ declare module "next-auth" {
   // }
 }
 
+const providers: NextAuthOptions["providers"] = [];
+
+if (env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET) {
+  providers.push(
+    GoogleProvider({
+      clientId: env.GOOGLE_CLIENT_ID,
+      clientSecret: env.GOOGLE_CLIENT_SECRET,
+    })
+  );
+}
+
 /**
  * Options for NextAuth.js used to configure adapters, providers, callbacks,
  * etc.
@@ -38,6 +49,9 @@ declare module "next-auth" {
  * @see https://next-auth.js.org/configuration/options
  **/
 export const authOptions: NextAuthOptions = {
+  secret:
+    env.NEXTAUTH_SECRET ||
+    (env.NODE_ENV !== "production" ? "blocks-dev-secret" : undefined),
   callbacks: {
     session({ session, user }) {
       if (session.user) {
@@ -48,12 +62,7 @@ export const authOptions: NextAuthOptions = {
     },
   },
   adapter: PrismaAdapter(prisma),
-  providers: [
-    GoogleProvider({
-      clientId: env.GOOGLE_CLIENT_ID,
-      clientSecret: env.GOOGLE_CLIENT_SECRET,
-    }),
-  ],
+  providers,
   theme: {
     colorScheme: "light",
     logo: "https://block-art.vercel.app/_next/image?url=%2Flogo.png&w=64&q=75",

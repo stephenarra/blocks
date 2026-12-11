@@ -25,31 +25,29 @@ export default function Pagination({
   const hasNext = page < pageCount - 1;
 
   return (
-    <div className={cn(className, "flex items-center justify-center")}>
+    <nav
+      aria-label="Model pages"
+      className={cn(className, "flex items-center justify-center")}
+    >
       <Button
         variant="ghost"
+        aria-label="Previous page"
         disabled={!hasPrev}
         onClick={() => onPageChange(page - 1)}
       >
         <ChevronLeft />
       </Button>
-      {/* Showing all pages for now, should limit what's shown */}
-      {[...Array(pageCount)].map((_d, i) => (
-        <Button
-          key={i}
-          onClick={() => onPageChange(i)}
-          variant={page === i ? "default" : "ghost"}
-        >
-          {i + 1}
-        </Button>
-      ))}
+      <span aria-live="polite" className="px-3 text-sm text-slate-600">
+        Page {page + 1} of {pageCount}
+      </span>
       <Button
         variant="ghost"
+        aria-label="Next page"
         disabled={!hasNext}
         onClick={() => onPageChange(page + 1)}
       >
         <ChevronRight />
       </Button>
-    </div>
+    </nav>
   );
 }

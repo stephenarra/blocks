@@ -7,8 +7,13 @@ import {
   DropdownMenuTrigger,
 } from "@/lib/ui/dropdown-menu";
 import { Button } from "@/lib/ui/button";
-import { signIn, signOut, useSession } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/lib/ui/avatar";
+import {
+  DEV_PERSONAS,
+  isDevAuthEnabled,
+  signInApp,
+} from "@/lib/auth-client";
 
 export function UserDropdown() {
   const { data: sessionData } = useSession();
@@ -21,12 +26,15 @@ export function UserDropdown() {
 
   if (!sessionData) {
     return (
-      <Button variant="outline" onClick={() => signIn("google")}>
+      <Button variant="outline" onClick={() => void signInApp()}>
         Login
       </Button>
     );
   }
   const user = sessionData.user;
+  const otherDevPersona = isDevAuthEnabled
+    ? DEV_PERSONAS.find((p) => p.email !== user.email)
+    : undefined;
 
   return (
     <>
@@ -38,6 +46,13 @@ export function UserDropdown() {
           </Avatar>
         </DropdownMenuTrigger>
         <DropdownMenuContent sideOffset={14}>
+          {otherDevPersona && (
+            <DropdownMenuItem
+              onClick={() => void signInApp({ devUser: otherDevPersona })}
+            >
+              Switch to {otherDevPersona.name}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem onClick={() => signOut()}>Log out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

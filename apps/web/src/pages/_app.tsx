@@ -2,8 +2,8 @@ import Head from "next/head";
 import { type AppType } from "next/app";
 import { type Session } from "next-auth";
 import { SessionProvider } from "next-auth/react";
-import localFont from "@next/font/local";
-import { Inter } from "@next/font/google";
+import localFont from "next/font/local";
+import { Inter } from "next/font/google";
 import cx from "classnames";
 
 import { api } from "../utils/api";
@@ -11,7 +11,9 @@ import "../styles/globals.css";
 import { AuthGuard } from "@/components/shared/AuthGuard";
 import { NextPage } from "next";
 import { Analytics } from "@vercel/analytics/react";
+import { OverlayHost } from "@ui-sdk/react/overlays";
 import HealthCheck from "@/components/shared/HealthCheck";
+import { TouchChrome } from "@/components/shared/TouchChrome";
 
 export type NextApplicationPage<P = any, IP = P> = NextPage<P, IP> & {
   requireAuth?: boolean;
@@ -35,8 +37,8 @@ const MyApp: AppType<{ session: Session | null }> = (props) => {
   return (
     <>
       <Head>
-        <title>Voxel Builder</title>
-        <meta name="description" content="Collaborative voxel builder" />
+        <title>Blocks</title>
+        <meta name="description" content="Build and play in 3D, solo or with friends." />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <link rel="icon" href="/favicon.ico" />
       </Head>
@@ -52,6 +54,8 @@ const MyApp: AppType<{ session: Session | null }> = (props) => {
             <Component {...pageProps} />
           )}
         </main>
+        <TouchChrome />
+        <OverlayHost />
         <Analytics />
         <HealthCheck />
       </SessionProvider>

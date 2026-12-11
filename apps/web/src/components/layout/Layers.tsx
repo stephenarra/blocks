@@ -118,7 +118,7 @@ export default function Layers() {
     <div className="flex w-full flex-col gap-2 p-2" data-testid="layers">
       <Label>Layers</Label>
       <Button
-        onClick={addLayer}
+        onClick={() => addLayer()}
         variant="ghost"
         className="justify-start"
         data-testid="add-layer"

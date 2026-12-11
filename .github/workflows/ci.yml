@@ -7,19 +7,39 @@ on:
     types: [opened, synchronize]
 
 env:
-  DATABASE_URL: "postgres://postgres:secret@localhost:5432"
-  REDIS_URL: "redis://127.0.0.1:6379/0"
+  DATABASE_URL: "postgres://postgres:secret@localhost:5432/blocks"
+  DATABASE_URL_UNPOOLED: "postgres://postgres:secret@localhost:5432/blocks"
   GOOGLE_CLIENT_ID: "123"
   GOOGLE_CLIENT_SECRET: "123"
   NEXTAUTH_SECRET: "secret"
   NEXTAUTH_URL: "http://localhost:3000"
   NEXT_PUBLIC_WS_SERVER: "ws://localhost:4444"
-  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: 1
-  PLAYWRIGHT_BROWSERS_PATH: 0
+  SYNC_API_SECRET: "ci-sync-secret"
 
 jobs:
-  build:
-    name: Build and Test
+  check:
+    name: Typecheck, Lint & Unit Tests
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run check (typecheck, lint, test:unit)
+        run: npm run check
+
+  build-and-e2e:
+    name: Build and E2E
+    needs: check
     timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
@@ -29,18 +49,21 @@ jobs:
 
     steps:
       - name: Check out code
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
         with:
           fetch-depth: 2
 
       - name: Setup Node.js environment
-        uses: actions/setup-node@v3
+        uses: actions/setup-node@v4
         with:
-          node-version: 16
+          node-version: 22
           cache: "npm"
 
-      - name: Run Postgres and Redis
-        run: docker-compose up -d
+      - name: Run Postgres
+        # docker-compose.yml defaults to host port 5439 for local dev; CI uses 5432.
+        env:
+          BLOCKS_PG_PORT: 5432
+        run: docker compose up -d --wait postgres
 
       - name: Install dependencies
         run: npm ci
@@ -51,18 +74,58 @@ jobs:
       - name: Install Playwright Browsers
         run: npx playwright install --with-deps
 
-      - name: Push Database Schema
-        run: npx turbo run db:push
+      - name: Apply Database Migrations
+        run: npx turbo run db:migrate:deploy
 
-      - name: Start and Test
-        run: npm run start &
-          sleep 5 &&
-          curl http://localhost:3000 -I &&
-          npm run test
+      - name: Start and Test E2E
+        run: |
+          npm --workspace=web run start &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:3000 -I >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -f http://localhost:3000 -I
+          npm run test:e2e
 
-      - uses: actions/upload-artifact@v3
+      - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: playwright-report
           path: playwright-report/
           retention-days: 30
+
+  deploy-ws-server:
+    name: Deploy Cloudflare Worker (ws-server)
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js environment
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build @blocks/core
+        run: npm --workspace=@blocks/core run build
+
+      - name: Deploy Worker with Wrangler
+        working-directory: apps/ws-server
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN secret is not set; skipping ws-server deploy."
+            exit 0
+          fi
+          npx wrangler deploy
