@@ -3,8 +3,9 @@
   "compilerOptions": {
     "target": "es2022",
     "module": "esnext",
-    "lib": ["es2022"]
+    "lib": ["es2022"],
+    "types": ["node"]
   },
-  "include": ["src/**/*", "tsup.config.ts"],
+  "include": ["src/**/*", "tsdown.config.ts"],
   "exclude": ["dist", "node_modules"]
 }

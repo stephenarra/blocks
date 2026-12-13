@@ -1,5 +1,8 @@
 {
   "extends": "tsconfig/node16.json",
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "tsup.config.ts"],
-  "exclude": ["node_modules"]
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "tsdown.config.ts"],
+  "exclude": ["dist", "node_modules"]
 }

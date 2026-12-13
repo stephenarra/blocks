@@ -16,11 +16,11 @@
     "dist/**"
   ],
   "scripts": {
-    "build": "tsup",
+    "build": "tsdown && tsgo -p tsconfig.build.json",
     "clean": "rimraf .turbo node_modules dist",
-    "dev": "tsup --watch",
-    "lint": "eslint \"src/**/*.ts\"",
-    "typecheck": "tsc --noEmit",
+    "dev": "tsdown --watch",
+    "lint": "oxlint -c ../../.oxlintrc.json src",
+    "typecheck": "tsgo --noEmit",
     "test:unit": "vitest run"
   },
   "dependencies": {

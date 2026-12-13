@@ -66,8 +66,8 @@ npm run check:village  # Fast targeted loop: @blocks/core build + village core t
 Individual commands:
 
 ```bash
-npm run typecheck    # TypeScript check across all workspaces
-npm run lint         # ESLint across all workspaces
+npm run typecheck    # TypeScript check across all workspaces (tsgo)
+npm run lint         # Oxlint across all workspaces (.oxlintrc.json)
 npm run test:unit    # Hermetic Vitest unit tests (core, web frontend/server, ws-server)
 npm run build        # Full production build (requires .env or SKIP_ENV_VALIDATION=1 for web)
 npm run test:e2e     # Playwright e2e tests (requires Postgres and running web/ws servers)
@@ -78,7 +78,6 @@ npm run doctor       # One-command stack diagnostic (local by default; pass -- -
 - **Local tooling notes**:
   - Node `>=22.12.0` (`.nvmrc` pins `22.24.0`). `npm run check` and `npm run test:unit` automatically set `SKIP_ENV_VALIDATION=1` and `NODE_OPTIONS=--experimental-require-module` for shells that still default to older Node 22.x.
   - After changing exports in `packages/core`, run `npm --workspace=@blocks/core run build` before running `web` typecheck or Vitest directly (`turbo` handles this automatically).
-  - `rg` (ripgrep) may not be installed; use `grep -rn` scoped to `apps/web/src packages/core/src` (avoid scanning `.next/` or `node_modules/`).
 
 ## Debugging & Diagnosis Playbook
 

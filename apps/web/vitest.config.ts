@@ -17,6 +17,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ["src/test/helpers/setup.ts"],
     environment: "jsdom",
+    environmentMatchGlobs: [["src/**/*.test.ts", "node"]],
     exclude: [...configDefaults.exclude, "**/playwright/**", "src/server"],
     pool: "forks",
     environmentOptions: {
