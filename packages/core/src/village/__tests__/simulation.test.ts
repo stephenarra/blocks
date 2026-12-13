@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  BRIDGE_CROWD_SPEED_SCALE,
+  MILL_SPEED_MULTIPLIER,
+  createVillageCombatState,
+  getBuildingCombatLimits,
+  getBuildingSpec,
+  getCottageCapacity,
+  isNearWindmill,
+  syncVillageCombatState,
+  type VillageDeliveryEvent,
+} from "../../index";
+import {
   elevationToWorldY,
   gridToWorldXZ,
   tileKey,
@@ -36,14 +47,15 @@ const building = (
   gx: number,
   gz: number,
   kind: VillageBuilding["kind"],
-  color: VillageColorId = "terracotta"
+  color: VillageColorId = "terracotta",
+  floors: VillageBuilding["floors"] = 1
 ): VillageBuilding => ({
   id,
   gx,
   gz,
   kind,
   color,
-  floors: 1,
+  floors,
   roofStyle: "gable",
   rotation: 0,
 });
@@ -99,6 +111,10 @@ const agentOn = (
 ): VillageAgent => ({
   id,
   color: "harbor",
+  species: "rabbit",
+  traitSeed: 1,
+  personality: "jolly",
+  activity: "walk",
   homeId: "scenic:0,0",
   targetId: "stroll:1,0",
   path,
@@ -106,6 +122,7 @@ const agentOn = (
   segmentT: 0,
   speed: 1.05,
   returning: false,
+  cargo: "none",
   worldX: 0,
   worldY: 0,
   worldZ: 0,
@@ -377,6 +394,7 @@ describe("village sandbox simulation", () => {
       expect(Number.isFinite(agent.worldY)).toBe(true);
       expect(Number.isFinite(agent.worldZ)).toBe(true);
       expect(agent.returning).toBe(false);
+      expect(agent.cargo).toBe("none");
     }
 
     const started = sim.agents.map((agent) => ({
@@ -557,16 +575,68 @@ describe("village flow simulation", () => {
     expect(homeward.servedCount).toBeGreaterThanOrEqual(delivered);
   });
 
-  it("does not dispatch a cottage whose color does not match the demand", () => {
-    const world = flowWorld("sage");
-    let sim = createVillageSimState();
-    for (let step = 0; step < 40; step += 1) {
+  const seededMarket = (): VillageSimState => ({
+    ...createVillageSimState(),
+    demands: {
+      market: {
+        buildingId: "market",
+        color: "terracotta",
+        pins: 6,
+        maxPins: 6,
+        spawnTimer: 5.5,
+        congestionScore: 0,
+      },
+    },
+  });
+
+  const firstDelivery = (world: VillageWorld): VillageSimState => {
+    let sim = seededMarket();
+    for (let step = 0; step < 80 && sim.servedCount === 0; step += 1) {
       sim = stepVillageSim(sim, world, 0.25);
     }
-    expect(sim.agents).toEqual([]);
-    expect(sim.servedCount).toBe(0);
-    expect(sim.demands.market?.pins).toBeGreaterThan(0);
-    expect(sim.demands.mill?.pins).toBeGreaterThan(0);
+    return sim;
+  };
+
+  it("lets a different-color cottage serve a market for one point", () => {
+    const sim = firstDelivery(flowWorld("sage"));
+    expect(sim.agents.length).toBeGreaterThan(0);
+    expect(sim.servedCount).toBe(1);
+    expect(sim.recentDeliveries).toHaveLength(1);
+    expect(sim.recentDeliveries[0]).toMatchObject({
+      gx: 5,
+      gz: 2,
+      color: "terracotta",
+      points: 1,
+      harmony: false,
+      plaza: false,
+      cargo: "coins",
+    });
+    expect(
+      sim.agents.every(
+        (agent) => agent.cargo === (agent.returning ? "none" : "coins")
+      )
+    ).toBe(true);
+    expect(
+      sim.agents.some((agent) => agent.returning && agent.cargo === "none")
+    ).toBe(true);
+    expect(sim.recentDeliveries[0]?.at).toBeCloseTo(sim.elapsed, 5);
+    expect(sim.demands.mill).toBeDefined();
+    expect(sim.agents.every((agent) => agent.targetId === "market")).toBe(
+      true
+    );
+  });
+
+  it("scores a harmony bonus when the cottage matches the destination", () => {
+    const sim = firstDelivery(flowWorld("terracotta"));
+    expect(sim.servedCount).toBe(2);
+    expect(sim.recentDeliveries[0]).toMatchObject({
+      gx: 5,
+      gz: 2,
+      color: "terracotta",
+      points: 2,
+      harmony: true,
+      plaza: false,
+    });
   });
 
   it("keeps at most two villagers per cottage and waits out the cooldown", () => {
@@ -642,6 +712,182 @@ describe("village flow simulation", () => {
     expect(capped.demands.market?.pins).toBe(6);
     expect(capped.servedCount).toBe(0);
   });
+
+  const plazaWorld = (cottageColor: VillageColorId): VillageWorld => {
+    const tiles: Record<string, VillageTile> = {};
+    paintPath(tiles, [
+      [2, 2],
+      [3, 2],
+      [4, 1],
+      [4, 2],
+      [4, 3],
+    ]);
+    return makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        cottage: building("cottage", 1, 2, "cottage", cottageColor),
+        market: building("market", 5, 2, "market", "terracotta"),
+      },
+    });
+  };
+
+  it("adds a plaza bonus when a destination opens onto a three-way path", () => {
+    const matched = firstDelivery(plazaWorld("terracotta"));
+    expect(matched.servedCount).toBe(3);
+    expect(matched.recentDeliveries[0]).toMatchObject({
+      points: 3,
+      harmony: true,
+      plaza: true,
+      color: "terracotta",
+      gx: 5,
+      gz: 2,
+    });
+
+    const mismatched = firstDelivery(plazaWorld("sage"));
+    expect(mismatched.servedCount).toBe(2);
+    expect(mismatched.recentDeliveries[0]).toMatchObject({
+      points: 2,
+      harmony: false,
+      plaza: true,
+    });
+  });
+
+  it("houses a third villager when pines stand beside the cottage", () => {
+    const tiles: Record<string, VillageTile> = {};
+    for (let gx = 1; gx <= 16; gx += 1) {
+      tiles[tileKey(gx, 2)] = tile({ hasPath: true });
+    }
+    tiles[tileKey(0, 1)] = tile({ foliage: "trees" });
+    tiles[tileKey(0, 3)] = tile({ foliage: "trees" });
+    const cottage = building("cottage", 0, 2, "cottage");
+    const world = makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        cottage,
+        market: building("market", 17, 2, "market"),
+      },
+    });
+    expect(getCottageCapacity(world, cottage)).toBe(3);
+
+    const diagonalOnly = makeWorld({
+      mode: "flow",
+      tiles: {
+        [tileKey(1, 1)]: tile({ foliage: "trees" }),
+        [tileKey(1, 2)]: tile({ hasPath: true }),
+      },
+      buildings: { cottage },
+    });
+    expect(getCottageCapacity(diagonalOnly, cottage)).toBe(2);
+
+    let sim: VillageSimState = {
+      ...createVillageSimState(),
+      demands: {
+        market: {
+          buildingId: "market",
+          color: "terracotta",
+          pins: 6,
+          maxPins: 6,
+          spawnTimer: 5.5,
+          congestionScore: 0,
+        },
+      },
+    };
+    for (let step = 0; step < 12; step += 1) {
+      sim = stepVillageSim(sim, world, 0.25);
+      expect(sim.agents.length).toBeLessThanOrEqual(3);
+    }
+    expect(sim.agents).toHaveLength(3);
+    expect(sim.agents.every((agent) => agent.homeId === "cottage")).toBe(true);
+  });
+
+  it("prefers a matching color when pins tie, and the fuller hub otherwise", () => {
+    const tiles: Record<string, VillageTile> = {};
+    for (let gx = 1; gx <= 12; gx += 1) {
+      tiles[tileKey(gx, 2)] = tile({ hasPath: true });
+    }
+    const world = makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        cottage: building("cottage", 0, 2, "cottage", "terracotta"),
+        near: building("near", 3, 2, "market", "sage"),
+        far: building("far", 12, 2, "market", "terracotta"),
+      },
+    });
+    const demand = (
+      buildingId: string,
+      color: VillageColorId,
+      pins: number
+    ) => ({
+      buildingId,
+      color,
+      pins,
+      maxPins: 6,
+      spawnTimer: 5.5,
+      congestionScore: 0,
+    });
+    const dispatchedTo = (nearPins: number, farPins: number) => {
+      const sim = stepVillageSim(
+        {
+          ...createVillageSimState(),
+          demands: {
+            near: demand("near", "sage", nearPins),
+            far: demand("far", "terracotta", farPins),
+          },
+        },
+        world,
+        0.25
+      );
+      return sim.agents.map((agent) => agent.targetId);
+    };
+    expect(dispatchedTo(6, 6)).toEqual(["far"]);
+    expect(dispatchedTo(6, 1)).toEqual(["near"]);
+  });
+
+  it("records a delivery pop and drops it after 1.8 seconds", () => {
+    const quiet = makeWorld({ mode: "flow" });
+    const event = (id: string, at: number): VillageDeliveryEvent => ({
+      id,
+      gx: 4,
+      gz: 2,
+      color: "ochre",
+      points: 2,
+      harmony: true,
+      plaza: false,
+      at,
+    });
+    const held = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        elapsed: 5,
+        recentDeliveries: [
+          event("keep", 5 - 1.8),
+          event("drop", 5 - 1.8 - 0.01),
+        ],
+      },
+      quiet,
+      0
+    );
+    expect(held.elapsed).toBe(5);
+    expect(held.recentDeliveries.map((entry) => entry.id)).toEqual(["keep"]);
+
+    let aging = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        recentDeliveries: [event("old", 0)],
+      },
+      quiet,
+      0.25
+    );
+    expect(aging.recentDeliveries.map((entry) => entry.id)).toEqual(["old"]);
+    while (aging.elapsed <= 1.8) {
+      aging = stepVillageSim(aging, quiet, 0.25);
+    }
+    expect(aging.recentDeliveries).toEqual([]);
+    expect(createVillageSimState().recentDeliveries).toEqual([]);
+  });
 });
 
 describe("village diagnostics", () => {
@@ -688,6 +934,10 @@ describe("village diagnostics", () => {
       disconnectedBuildings: [],
       servedCount: 14,
       activeAgents: 0,
+      cottageCapacity: 4,
+      pineBoostedCottages: 0,
+      millBoostedCottages: 0,
+      plazaDestinations: 0,
     });
     expect(diagnostics.summary).toBe(
       "2 cottages linked to 2 destinations via 1 bridge; 14 trips served, no bottlenecks."
@@ -746,5 +996,402 @@ describe("village diagnostics", () => {
     ).toEqual(["cottage", "market"]);
     expect(splitDiagnostics.summary).toContain("2 buildings disconnected");
     expect(splitDiagnostics.summary).toContain("no bottlenecks");
+  });
+
+  it("counts pine capacity, mill auras, and plaza hubs", () => {
+    const tiles: Record<string, VillageTile> = {};
+    tiles[tileKey(0, 1)] = tile({ foliage: "trees" });
+    paintPath(tiles, [
+      [3, 2],
+      [4, 1],
+      [4, 2],
+      [4, 3],
+    ]);
+    const pineCottage = building("pine", 0, 2, "cottage", "terracotta");
+    const plainCottage = building("plain", 10, 10, "cottage", "sage");
+    const world = makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        pine: pineCottage,
+        plain: plainCottage,
+        mill: building("mill", 1, 2, "mill", "sage"),
+        market: building("market", 5, 2, "market", "ochre"),
+      },
+    });
+    const diagnostics = inspectVillageDiagnostics(world);
+    expect(getCottageCapacity(world, pineCottage)).toBe(3);
+    expect(getCottageCapacity(world, plainCottage)).toBe(2);
+    expect(isNearWindmill(world, pineCottage.gx, pineCottage.gz)).toBe(true);
+    expect(isNearWindmill(world, plainCottage.gx, plainCottage.gz)).toBe(false);
+    expect(isNearWindmill(world, 4, 4)).toBe(false);
+    expect(diagnostics).toMatchObject({
+      cottageCapacity: 5,
+      pineBoostedCottages: 1,
+      millBoostedCottages: 1,
+      plazaDestinations: 1,
+    });
+  });
+});
+
+describe("village movement auras", () => {
+  it("walks 35% faster from a mill cottage or while standing in the aura", () => {
+    const tiles: Record<string, VillageTile> = {};
+    paintPath(tiles, [
+      [10, 10],
+      [11, 10],
+      [12, 10],
+      [13, 10],
+    ]);
+    const sentFromMill = makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        "near-cottage": building("near-cottage", 0, 0, "cottage"),
+        "far-cottage": building("far-cottage", 15, 15, "cottage", "sage"),
+        mill: building("mill", 1, 1, "mill", "sage"),
+        market: building("market", 18, 18, "market", "ochre"),
+      },
+    });
+    expect(isNearWindmill(sentFromMill, 0, 0)).toBe(true);
+    expect(isNearWindmill(sentFromMill, 2, 3)).toBe(true);
+    expect(isNearWindmill(sentFromMill, 4, 1)).toBe(false);
+    expect(isNearWindmill(sentFromMill, 10, 10)).toBe(false);
+
+    const dispatched = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        nextAgentSeq: 3,
+        agents: [
+          agentOn("near", coords([10, 10], [11, 10]), {
+            homeId: "near-cottage",
+            targetId: "market",
+            color: "terracotta",
+          }),
+          agentOn("far", coords([12, 10], [13, 10]), {
+            homeId: "far-cottage",
+            targetId: "market",
+            color: "sage",
+          }),
+        ],
+      },
+      sentFromMill,
+      0.25
+    );
+    expect(
+      dispatched.agents.find((agent) => agent.id === "near")?.segmentT
+    ).toBeCloseTo(1.05 * 0.25 * MILL_SPEED_MULTIPLIER, 5);
+    expect(
+      dispatched.agents.find((agent) => agent.id === "far")?.segmentT
+    ).toBeCloseTo(1.05 * 0.25, 5);
+
+    const standingTiles: Record<string, VillageTile> = {};
+    paintPath(standingTiles, [
+      [0, 2],
+      [1, 2],
+      [8, 2],
+      [9, 2],
+    ]);
+    const standing = makeWorld({
+      mode: "sandbox",
+      tiles: standingTiles,
+      buildings: {
+        mill: building("mill", 0, 3, "mill", "harbor"),
+      },
+    });
+    const walked = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        nextAgentSeq: 3,
+        agents: [
+          agentOn("aura", coords([0, 2], [1, 2])),
+          agentOn("clear", coords([8, 2], [9, 2]), { bobPhase: 0.2 }),
+        ],
+      },
+      standing,
+      0.25
+    );
+    expect(walked.agents.find((agent) => agent.id === "aura")?.segmentT).toBeCloseTo(
+      1.05 * 0.25 * MILL_SPEED_MULTIPLIER,
+      5
+    );
+    expect(
+      walked.agents.find((agent) => agent.id === "clear")?.segmentT
+    ).toBeCloseTo(1.05 * 0.25, 5);
+  });
+
+  it("jams a crowded bridge harder than a crowded land path", () => {
+    const bridgeWorld = makeWorld({
+      mode: "sandbox",
+      tiles: {
+        [tileKey(0, 2)]: tile({
+          terrain: "water",
+          elevation: 0,
+          hasPath: true,
+        }),
+        [tileKey(1, 2)]: tile({
+          terrain: "water",
+          elevation: 0,
+          hasPath: true,
+        }),
+      },
+    });
+    const pair = [
+      agentOn("villager-1", coords([0, 2], [1, 2])),
+      agentOn("villager-2", coords([0, 2], [1, 2]), { bobPhase: 0.4 }),
+    ];
+    const onBridge = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        nextAgentSeq: 3,
+        agents: pair,
+      },
+      bridgeWorld,
+      0.25
+    );
+    expect(onBridge.bottlenecks).toEqual([
+      { gx: 0, gz: 2, count: 2, isBridge: true, isGate: false },
+    ]);
+    expect(onBridge.agents[0]?.segmentT).toBeCloseTo(
+      1.05 * 0.25 * BRIDGE_CROWD_SPEED_SCALE,
+      5
+    );
+
+    const onPath = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        nextAgentSeq: 3,
+        agents: pair,
+      },
+      lineWorld("sandbox", 2),
+      0.25
+    );
+    expect(onPath.agents[0]?.segmentT).toBeCloseTo(1.05 * 0.25 * 0.8, 5);
+    expect(onPath.bottlenecks[0]?.isBridge).toBe(false);
+  });
+
+  it("widens a second-story windmill aura and speeds villagers by half", () => {
+    const tiles: Record<string, VillageTile> = {};
+    paintPath(tiles, [
+      [10, 10],
+      [11, 10],
+    ]);
+    const world = makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        cottage: building("cottage", 0, 0, "cottage"),
+        mill: building("mill", 1, 1, "mill", "sage", 2),
+      },
+    });
+    expect(isNearWindmill(world, 4, 1)).toBe(true);
+    expect(isNearWindmill(world, 5, 1)).toBe(false);
+    const walked = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        agents: [
+          agentOn("near", coords([10, 10], [11, 10]), {
+            homeId: "cottage",
+            targetId: "mill",
+            cargo: "coins",
+          }),
+        ],
+      },
+      world,
+      0.25
+    );
+    expect(walked.agents[0]?.segmentT).toBeCloseTo(1.05 * 0.25 * 1.5, 5);
+  });
+});
+
+describe("watchtower ammo and carried cargo", () => {
+  const resupplyWorld = (linkMill: boolean): VillageWorld => {
+    const tiles: Record<string, VillageTile> = {};
+    paintPath(tiles, [
+      [2, 2],
+      [3, 2],
+      [4, 2],
+    ]);
+    const buildings: Record<string, VillageBuilding> = {
+      cottage: building("cottage", 1, 2, "cottage", "terracotta"),
+      tower: building("tower", 4, 3, "tower", "harbor"),
+      mill: linkMill
+        ? building("mill", 2, 1, "mill", "sage")
+        : building("mill", 12, 12, "mill", "ochre"),
+    };
+    return makeWorld({ mode: "flow", tiles, buildings });
+  };
+
+  const untilAmmo = (world: VillageWorld, ammo: number) => {
+    let sim = createVillageSimState();
+    for (
+      let step = 0;
+      step < 40 && (sim.combat.towerAmmo.tower ?? 0) < ammo;
+      step += 1
+    ) {
+      sim = stepVillageSim(sim, world, 0.25);
+    }
+    return sim;
+  };
+
+  it("starts a watchtower at 2/3 and reloads it from a connected windmill", () => {
+    const world = resupplyWorld(true);
+    const limits = getBuildingCombatLimits(world.buildings.tower!);
+    expect(limits).toEqual({ maxHp: 5, ammoCap: 3 });
+    const synced = syncVillageCombatState(world, createVillageCombatState());
+    expect(synced.towerAmmo.tower).toBe(2);
+
+    const first = stepVillageSim(createVillageSimState(), world, 0.25);
+    expect(first.combat.towerAmmo.tower).toBe(2);
+    const runner = first.agents.find((agent) => agent.cargo === "ammo");
+    expect(runner).toMatchObject({
+      homeId: "mill",
+      targetId: "tower",
+      returning: false,
+      cargo: "ammo",
+    });
+    expect(runner?.speed).toBeCloseTo(1.05 * MILL_SPEED_MULTIPLIER, 5);
+    expect(first.agents.some((agent) => agent.homeId === "cottage")).toBe(
+      false
+    );
+
+    const reloaded = untilAmmo(world, 3);
+    expect(reloaded.combat.towerAmmo.tower).toBe(3);
+    expect(reloaded.recentDeliveries.find((event) => event.cargo === "ammo")).toMatchObject({
+      points: 1,
+      cargo: "ammo",
+      gx: 4,
+      gz: 3,
+    });
+    expect(
+      reloaded.agents.some(
+        (agent) =>
+          agent.homeId === "mill" && agent.returning && agent.cargo === "none"
+      )
+    ).toBe(true);
+  });
+
+  it("falls back to a cottage when no windmill can reach the tower", () => {
+    const world = resupplyWorld(false);
+    const first = stepVillageSim(createVillageSimState(), world, 0.25);
+    expect(first.combat.towerAmmo.tower).toBe(2);
+    expect(first.agents).toHaveLength(1);
+    expect(first.agents[0]).toMatchObject({
+      homeId: "cottage",
+      targetId: "tower",
+      cargo: "ammo",
+      returning: false,
+    });
+    expect(first.agents[0]?.speed).toBeCloseTo(1.05, 5);
+
+    const reloaded = untilAmmo(world, 3);
+    expect(reloaded.combat.towerAmmo.tower).toBe(3);
+    expect(
+      reloaded.recentDeliveries.some((event) => event.cargo === "ammo")
+    ).toBe(true);
+  });
+
+  it("does not send a cottage runner while a windmill can reach but is cooling down", () => {
+    const world = resupplyWorld(true);
+    const held = stepVillageSim(
+      {
+        ...createVillageSimState(),
+        dispatchReadyAt: { mill: 100 },
+      },
+      world,
+      0.25
+    );
+    expect(held.agents.filter((agent) => agent.cargo === "ammo")).toHaveLength(
+      0
+    );
+    expect(held.combat.towerAmmo.tower).toBe(2);
+  });
+});
+
+describe("level 2 building upgrades", () => {
+  it("houses one more villager in a second-story cottage", () => {
+    const tiles: Record<string, VillageTile> = {};
+    tiles[tileKey(0, 1)] = tile({ foliage: "trees" });
+    const plain = building("plain", 5, 5, "cottage", "sage", 2);
+    const pine = building("pine", 0, 2, "cottage", "terracotta", 2);
+    const world = makeWorld({
+      tiles,
+      buildings: { plain, pine },
+    });
+    expect(getCottageCapacity(world, plain)).toBe(3);
+    expect(getCottageCapacity(world, pine)).toBe(4);
+    expect(getCottageCapacity(world, { ...plain, floors: 1 })).toBe(2);
+  });
+
+  it("scores an extra coin when the market has a second floor", () => {
+    const tiles: Record<string, VillageTile> = {};
+    paintPath(tiles, [
+      [2, 2],
+      [4, 2],
+    ]);
+    paintPath(tiles, [[3, 2]], { terrain: "water", elevation: 0 });
+    const world = makeWorld({
+      mode: "flow",
+      tiles,
+      buildings: {
+        cottage: building("cottage", 1, 2, "cottage", "sage"),
+        market: building("market", 5, 2, "market", "terracotta", 2),
+      },
+    });
+    let sim: VillageSimState = {
+      ...createVillageSimState(),
+      demands: {
+        market: {
+          buildingId: "market",
+          color: "terracotta",
+          pins: 6,
+          maxPins: 6,
+          spawnTimer: 5.5,
+          congestionScore: 0,
+        },
+      },
+    };
+    for (let step = 0; step < 80 && sim.servedCount === 0; step += 1) {
+      sim = stepVillageSim(sim, world, 0.25);
+    }
+    expect(sim.servedCount).toBe(2);
+    expect(sim.recentDeliveries[0]).toMatchObject({
+      points: 2,
+      harmony: false,
+      plaza: false,
+      cargo: "coins",
+    });
+  });
+
+  it("charges less to raise a second story", () => {
+    expect(getBuildingSpec("cottage").upgradeCost).toBe(4);
+    expect(getBuildingSpec("market").upgradeCost).toBe(5);
+    expect(getBuildingSpec("mill").upgradeCost).toBe(5);
+    expect(getBuildingSpec("tower").upgradeCost).toBe(6);
+  });
+
+  it("gives a second-story watchtower a larger magazine and more health", () => {
+    const tower = building("tower", 4, 3, "tower", "harbor", 2);
+    expect(getBuildingCombatLimits(tower)).toEqual({ maxHp: 7, ammoCap: 5 });
+    expect(getBuildingCombatLimits({ ...tower, floors: 1 })).toEqual({
+      maxHp: 5,
+      ammoCap: 3,
+    });
+    const world = makeWorld({
+      mode: "flow",
+      buildings: { tower },
+    });
+    expect(syncVillageCombatState(world).towerAmmo.tower).toBe(2);
+    const kept = syncVillageCombatState(world, {
+      ...createVillageCombatState(),
+      towerAmmo: { tower: 3 },
+    });
+    expect(kept.towerAmmo.tower).toBe(3);
+    const clamped = syncVillageCombatState(world, {
+      ...createVillageCombatState(),
+      towerAmmo: { tower: 9 },
+    });
+    expect(clamped.towerAmmo.tower).toBe(5);
+    expect(stepVillageSim(createVillageSimState(), world, 0.25).combat.towerAmmo.tower).toBe(2);
   });
 });

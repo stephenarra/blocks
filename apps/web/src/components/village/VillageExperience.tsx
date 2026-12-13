@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef } from "react";
-import type { GridCoord } from "@blocks/core";
+import { StoryViewButton } from "./StoryViewButton";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { DAY_DURATION_SEC, type GridCoord, type VillageThreatBuoy } from "@blocks/core";
+import type { VillageCameraCommand } from "@/components/village/VillageCamera";
 import { VillageHUD } from "@/components/village/VillageHUD";
 import { VillageScene } from "@/components/village/VillageScene";
 import { useVillageStore, type VillageTool } from "@/components/village/useVillageStore";
@@ -45,13 +47,103 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
     undo,
     redo,
     deckState,
+    playKitCards,
     selectedCard,
     selectedCardId,
     selectCard,
     cycleCard,
     validCardCells,
     playCardAt,
+    inspectedCell,
+    setInspectedCell,
+    upgradeBuildingAt,
+    dawnBanner,
+    ringDuskBell,
+    dawnBoonChoices,
+    pickDawnBoon,
+    victoryReached,
+    continueEndless,
+    restartPlayRun,
+    breachBanner,
   } = useVillageStore(roomId);
+
+  const [story, setStory] = useState(false);
+  const cottages = Object.values(world.buildings).filter(b => b.kind === "cottage");
+  const subject = cottages.find(b => b.gx === inspectedCell?.gx && b.gz === inspectedCell?.gz) ?? cottages[0];
+  const canRead = !!subject && !simState.combat.gameOver && !victoryReached && dawnBoonChoices === null;
+  useEffect(() => {
+    if (!canRead) setStory(false);
+  }, [canRead]);
+  const [painted,setPainted]=useState(true);
+  const [forecastOpen, setForecastOpen] = useState(false);
+  const cameraCommandIdRef = useRef(0);
+  const jamCursorRef = useRef(0);
+  const [cameraCommand, setCameraCommand] = useState<VillageCameraCommand | null>(null);
+
+  const pushCamera = useCallback((command: VillageCameraCommand) => {
+    setCameraCommand(command);
+  }, []);
+
+  const clearCardSelection = useCallback(() => {
+    selectCard(null);
+  }, [selectCard]);
+
+  const onSelectThreatBuoy = useCallback((_buoy: VillageThreatBuoy) => {
+    setForecastOpen(true);
+  }, []);
+
+  const onFocusJam = useCallback(() => {
+    const jams = diagnostics.bottlenecks;
+    if (jams.length === 0) return;
+    const index = jamCursorRef.current % jams.length;
+    jamCursorRef.current = index + 1;
+    const jam = jams[index];
+    if (!jam) return;
+    selectCard(null);
+    setInspectedCell({ gx: jam.gx, gz: jam.gz });
+    cameraCommandIdRef.current += 1;
+    pushCamera({
+      id: cameraCommandIdRef.current,
+      type: "focus_cell",
+      gx: jam.gx,
+      gz: jam.gz,
+    });
+  }, [diagnostics.bottlenecks, pushCamera, selectCard, setInspectedCell]);
+
+  const onLocateBreach = useCallback(
+    (gx: number, gz: number) => {
+      cameraCommandIdRef.current += 1;
+      pushCamera({
+        id: cameraCommandIdRef.current,
+        type: "focus_cell",
+        gx,
+        gz,
+      });
+    },
+    [pushCamera]
+  );
+
+  const onRotateCamera = useCallback(
+    (deltaRadians: number) => {
+      cameraCommandIdRef.current += 1;
+      pushCamera({
+        id: cameraCommandIdRef.current,
+        type: "rotate_step",
+        deltaRadians,
+      });
+    },
+    [pushCamera]
+  );
+
+  const onResetCamera = useCallback(() => {
+    cameraCommandIdRef.current += 1;
+    pushCamera({ id: cameraCommandIdRef.current, type: "reset" });
+  }, [pushCamera]);
+
+  const dayProgress =
+    world.mode === "flow" && world.timeOfDay === "day"
+      ? Math.min(1, Math.max(0, deckState.dayElapsed / DAY_DURATION_SEC))
+      : undefined;
 
   const isDrawingRef = useRef(false);
 
@@ -71,7 +163,13 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (story) {
+        if (event.key === "Escape") setStory(false);
+        return;
+      }
       if (isTypingTarget(event.target)) return;
+      const runOver = world.mode === "flow" && simState.combat.gameOver;
+      if (dawnBoonChoices !== null || runOver || victoryReached) return;
       const meta = event.metaKey || event.ctrlKey;
       if (meta && event.key.toLowerCase() === "z" && !event.shiftKey) {
         event.preventDefault();
@@ -93,31 +191,26 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
         setSpeed(speed === 0 ? 1 : 0);
         return;
       }
-      if (event.key.toLowerCase() === "d") {
+      if (event.key === "Escape") {
+        if (world.mode === "flow") selectCard(null);
+        setInspectedCell(null);
+        return;
+      }
+      if (event.shiftKey) return;
+      if (world.mode === "flow") {
+        const cardDigit = /^Digit([1-9])$/.exec(event.code);
+        if (!cardDigit) return;
+        const card = playKitCards[Number(cardDigit[1]) - 1];
+        if (card) selectCard(selectedCardId === card.id ? null : card.id);
+        return;
+      }
+      if (event.code === "KeyT") {
         if (event.repeat) return;
         event.preventDefault();
         dispatch({
           type: "set_time_of_day",
           timeOfDay: world.timeOfDay === "day" ? "dusk" : "day",
         });
-        return;
-      }
-      if (event.key === "Escape") {
-        if (world.mode === "flow") selectCard(null);
-        return;
-      }
-      if (event.shiftKey) return;
-      if (world.mode === "flow") {
-        if (event.code === "KeyR") {
-          if (event.repeat) return;
-          event.preventDefault();
-          if (selectedCardId) cycleCard(selectedCardId);
-          return;
-        }
-        const cardDigit = /^Digit([1-3])$/.exec(event.code);
-        if (!cardDigit) return;
-        const card = deckState.hand[Number(cardDigit[1]) - 1];
-        if (card) selectCard(card.id);
         return;
       }
       const digit = /^Digit([1-5])$/.exec(event.code);
@@ -128,16 +221,20 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    cycleCard,
-    deckState.hand,
+    story,
+    dawnBoonChoices,
     dispatch,
+    playKitCards,
     redo,
     selectCard,
     selectedCardId,
+    setInspectedCell,
     setSpeed,
     setTool,
+    simState.combat.gameOver,
     speed,
     undo,
+    victoryReached,
     world.mode,
     world.timeOfDay,
   ]);
@@ -145,7 +242,7 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
   return (
     <div className="fixed inset-0 touch-none select-none overflow-hidden overscroll-none">
       <h1 className="sr-only">Cozy village diorama</h1>
-      <VillageScene
+      <VillageScene painted={painted} storySubject={story ? subject : undefined}
         world={world}
         features={features}
         simState={simState}
@@ -162,8 +259,17 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
         selectedCard={selectedCard}
         validCardCells={validCardCells}
         onPlayCardAt={playCardAt}
+        onInspectCell={setInspectedCell}
+        dayProgress={dayProgress}
+        cameraCommand={cameraCommand}
+        onClearCardSelection={clearCardSelection}
+        onSelectThreatBuoy={onSelectThreatBuoy}
       />
-      <VillageHUD
+      {story ? (
+        <div className="absolute left-4 top-4 z-50">
+          <StoryViewButton active onClick={() => setStory(false)} />
+        </div>
+      ) : <VillageHUD onStoryView={painted && canRead ? () => setStory(true) : undefined} painted={painted} onTogglePaint={()=>setPainted(p=>!p)}
         roomId={roomId}
         tool={tool}
         setTool={setTool}
@@ -186,11 +292,31 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
         onRedo={redo}
         onDispatch={dispatch}
         deckState={deckState}
+        playKitCards={playKitCards}
         selectedCardId={selectedCardId}
-        servedCount={simState.servedCount}
         onSelectCard={selectCard}
         onCycleCard={cycleCard}
-      />
+        onRingDuskBell={ringDuskBell}
+        dawnBanner={dawnBanner}
+        breachBanner={breachBanner}
+        onLocateBreach={onLocateBreach}
+        onFocusJam={onFocusJam}
+        onRotateCamera={onRotateCamera}
+        onResetCamera={onResetCamera}
+        world={world}
+        simState={simState}
+        inspectedCell={inspectedCell}
+        setInspectedCell={setInspectedCell}
+        upgradeBuildingAt={upgradeBuildingAt}
+        dawnBoonChoices={dawnBoonChoices}
+        onPickDawnBoon={pickDawnBoon}
+        victoryReached={victoryReached}
+        onContinueEndless={continueEndless}
+        forecastOpen={forecastOpen}
+        onForecastOpenChange={setForecastOpen}
+        onRestartRun={restartPlayRun}
+        onSwitchToSandbox={() => dispatch({ type: "set_mode", mode: "sandbox" })}
+      />}
     </div>
   );
 }

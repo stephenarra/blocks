@@ -3,26 +3,42 @@ import { WebsocketProvider } from "y-websocket";
 import * as Y from "yjs";
 import {
   advanceDeckState,
+  applyDawnBoon,
   applyVillageCommand,
   applyVillageCommandToYDoc,
   buildCommandsForCardPlacement,
+  buildVillagePathGraph,
+  canAffordCard,
   claimNextDeckCursorInYDoc,
   consumeCardCharge,
   createInitialDeckState,
-  createStarterVillage,
   createVillageSimState,
   cycleCardInHand,
   deriveVillageFeatures,
   drawNextVillageCard,
+  DUSK_CLEAR_SETTLE_SEC,
+  DUSK_MAX_DURATION_SEC,
+  getBuildingAt,
+  getBuildingSpec,
+  getDawnBoonChoices,
+  getDawnCoinBreakdown,
+  getFortificationBonus,
+  getNewlyUnlockedAtDawn,
+  getPlayKitCost,
+  getUnlockedPlayKit,
   getValidCellsForCard,
   inspectVillageDiagnostics,
+  isDuskWaveCleared,
   isValidCardPlacement,
+  PAID_CYCLE_COST,
+  RUN_VICTORY_DAWN,
   readVillageGameStateFromYDoc,
   readVillageWorldFromYDoc,
+  spendCoins,
   stepVillageSim,
   tileKey,
   updateVillageGameStateInYDoc,
-  VILLAGE_GRID_SIZE,
+  VILLAGE_COLORS,
   VILLAGE_HAND_SIZE,
   writeVillageWorldToYDoc,
   YJS_VILLAGE_ROOT,
@@ -30,27 +46,66 @@ import {
   type GridCoord,
   type VillageBuildingKind,
   type VillageCard,
+  type VillageCardKind,
   type VillageColorId,
   type VillageCommand,
+  type VillageDawnBoon,
+  type VillageDawnBoonId,
   type VillageDeckState,
   type VillageDiagnostics,
   type VillageRoomGameState,
   type VillageSimState,
   type VillageWorld,
 } from "@blocks/core";
+import {
+  cloneVillage,
+  CONNECT_FALLBACK_MS,
+  createFlowStarter,
+  CURSOR_BROADCAST_MS,
+  deckPublishKey,
+  DIAGNOSTIC_PUBLISH_MS,
+  DUSK_SYNC_SEC,
+  GAME_ORIGIN,
+  identityFor,
+  LOCAL_ORIGIN,
+  nextDeckSeed,
+  readCursor,
+  readWsUrl,
+  samePeers,
+  sameVillage,
+  SIM_PUBLISH_MS,
+  trimGroups,
+  trimSnapshots,
+  trimUndoManager,
+  type HistorySession,
+  type VillageAwareness,
+  type VillageConnectionStatus,
+  type VillageDawnBanner,
+  type VillagePeerCursor,
+  type VillageSimSpeed,
+  type VillageTerraBrush,
+  type VillageTool,
+} from "@/components/village/villageSyncHelpers";
 
-export type VillageTool = "path" | "build" | "wall" | "terra" | "erase";
-export type VillageTerraBrush = "meadow" | "hill" | "water" | "trees" | "flowers";
-export type VillageSimSpeed = 0 | 1 | 2;
-export type VillageConnectionStatus = "local" | "connecting" | "local-tabs" | "connected";
+export type {
+  VillageConnectionStatus,
+  VillageDawnBanner,
+  VillagePeerCursor,
+  VillageSimSpeed,
+  VillageTerraBrush,
+  VillageTool,
+};
 
-export interface VillagePeerCursor {
-  clientId: number;
-  name: string;
-  color: string;
+const DAWN_BANNER_MS = 4500;
+const BREACH_BANNER_MS = 4500;
+
+export type VillageBreachBanner = {
+  id: string;
   gx: number;
   gz: number;
-}
+  buildingKind: VillageBuildingKind;
+  heartsLeft: number;
+};
 
 export interface VillageStoreState {
   world: VillageWorld;
@@ -84,6 +139,8 @@ export interface VillageStoreState {
   /** Advance the sim by `dt` seconds. The hook already calls this while `speed` is above 0. */
   stepSim: (dt: number) => void;
   deckState: VillageDeckState;
+  /** Thronefall-style unlocked build kit for Play mode (grows across Dawns). */
+  playKitCards: VillageCard[];
   selectedCardId: string | null;
   selectCard: (cardId: string | null) => void;
   selectedCard: VillageCard | null;
@@ -91,138 +148,34 @@ export interface VillageStoreState {
   validCardCells: Set<string>;
   playCardAt: (cell: GridCoord) => boolean;
   cycleCard: (cardId: string) => void;
+  /** Building, bridge, or road chosen in Play. */
+  inspectedCell: GridCoord | null;
+  setInspectedCell: (cell: GridCoord | null) => void;
+  /** Spend Coins to raise a building to level 2. Returns false when it cannot. */
+  upgradeBuildingAt: (cell: GridCoord) => boolean;
+  /** Set when a Dusk Tide ends. Clears itself after a few seconds. */
+  dawnBanner: VillageDawnBanner | null;
+  /** Set when a raider breaches a building. Clears itself after a few seconds. */
+  breachBanner: VillageBreachBanner | null;
+  /** Start Dusk immediately. The wave runs until it clears, or until the 45s ceiling. */
+  ringDuskBell: () => void;
+  /** Two Dawn gifts offered when a Dusk tide ends, until the player picks one. */
+  dawnBoonChoices: [VillageDawnBoon, VillageDawnBoon] | null;
+  /** Apply one Dawn gift and resume the run. */
+  pickDawnBoon: (boonId: VillageDawnBoonId) => void;
+  /** True on the Solstice Dawn until the player continues or starts a new village. */
+  victoryReached: boolean;
+  /** True after Solstice Victory once the player chooses to keep building. */
+  endlessMode: boolean;
+  /** Leave the Solstice Victory modal, then offer this Dawn's boons. */
+  continueEndless: () => void;
+  /** Reload Willow Bend in Play and start a fresh run. */
+  restartPlayRun: () => void;
 }
 
-const HISTORY_LIMIT = 40;
-const LOCAL_ORIGIN = "village-local";
-const GAME_ORIGIN = "village-game";
-const SIM_PUBLISH_MS = 50;
-const DIAGNOSTIC_PUBLISH_MS = 250;
-const CURSOR_BROADCAST_MS = 80;
-const CONNECT_FALLBACK_MS = 1200;
-const DUSK_SYNC_SEC = 0.5;
-
-const createFlowStarter = (): VillageWorld => ({
-  ...createStarterVillage("meadow_island"),
-  mode: "flow",
-});
-
-const deckPublishKey = (deck: VillageDeckState): string => {
-  const hand = deck.hand.map((card) => `${card.id}:${card.charges}`).join(",");
-  return [
-    deck.seed,
-    hand,
-    deck.cardsPlayed,
-    deck.cycleCount,
-    Math.round(deck.drawProgress * 20),
-    Math.ceil(deck.duskRemaining),
-  ].join("|");
-};
-
-const nextDeckSeed = (current: number): number => {
-  const mixed = (Math.floor(performance.now() * 1000) ^ ((current + 1) >>> 0) ^ 0x9e3779b9) >>> 0;
-  return mixed === current ? (current + 1) >>> 0 : mixed;
-};
-
-const PEER_NAMES = ["Pip", "Moss", "Bram", "Lark", "Nell", "Wren", "Otto", "Ivy"] as const;
-const PEER_COLORS = [
-  "#e07a5f",
-  "#7d9a78",
-  "#e0a14a",
-  "#4f7f9a",
-  "#c46b4a",
-  "#8b6b9a",
-  "#d36b5f",
-  "#3f8f78",
-] as const;
-
-interface VillageAwareness {
-  clientID: number;
-  setLocalState: (state: Record<string, unknown> | null) => void;
-  setLocalStateField: (field: string, value: unknown) => void;
-  getStates: () => Map<number, Record<string, unknown>>;
-  on: (name: string, fn: () => void) => void;
-  off: (name: string, fn: () => void) => void;
-}
-
-interface HistorySession {
-  before: VillageWorld | null;
-  commands: VillageCommand[];
-  via: "local" | "ydoc";
-}
-
-const cloneVillage = (world: VillageWorld): VillageWorld => structuredClone(world);
-
-const sameVillage = (a: VillageWorld, b: VillageWorld): boolean =>
-  a === b || JSON.stringify(a) === JSON.stringify(b);
-
-const readWsUrl = (): string | null => {
-  const value = process.env.NEXT_PUBLIC_WS_SERVER;
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-};
-
-const identityFor = (clientId: number): { name: string; color: string } => {
-  const index = Math.abs(clientId) % PEER_NAMES.length;
-  return {
-    name: PEER_NAMES[index] ?? "Pip",
-    color: PEER_COLORS[index] ?? "#e07a5f",
-  };
-};
-
-const readCursor = (
-  state: Record<string, unknown>
-): { gx: number; gz: number; name?: string; color?: string } | null => {
-  const cursor = state.villageCursor;
-  if (!cursor || typeof cursor !== "object") return null;
-  const record = cursor as Record<string, unknown>;
-  const { gx, gz } = record;
-  if (typeof gx !== "number" || typeof gz !== "number") return null;
-  if (!Number.isInteger(gx) || !Number.isInteger(gz)) return null;
-  if (gx < 0 || gz < 0 || gx >= VILLAGE_GRID_SIZE || gz >= VILLAGE_GRID_SIZE) return null;
-  const name = typeof record.name === "string" ? record.name : undefined;
-  const color = typeof record.color === "string" ? record.color : undefined;
-  return { gx, gz, name, color };
-};
-
-const samePeers = (a: VillagePeerCursor[], b: VillagePeerCursor[]): boolean => {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index += 1) {
-    const left = a[index];
-    const right = b[index];
-    if (!left || !right) return false;
-    if (
-      left.clientId !== right.clientId ||
-      left.gx !== right.gx ||
-      left.gz !== right.gz ||
-      left.name !== right.name ||
-      left.color !== right.color
-    ) {
-      return false;
-    }
-  }
-  return true;
-};
-
-const trimSnapshots = (stack: VillageWorld[]) => {
-  if (stack.length > HISTORY_LIMIT) {
-    stack.splice(0, stack.length - HISTORY_LIMIT);
-  }
-};
-
-const trimGroups = (stack: VillageCommand[][]) => {
-  if (stack.length > HISTORY_LIMIT) {
-    stack.splice(0, stack.length - HISTORY_LIMIT);
-  }
-};
-
-const trimUndoManager = (undoManager: Y.UndoManager) => {
-  if (undoManager.undoStack.length > HISTORY_LIMIT) {
-    undoManager.undoStack.splice(0, undoManager.undoStack.length - HISTORY_LIMIT);
-  }
-  if (undoManager.redoStack.length > HISTORY_LIMIT) {
-    undoManager.redoStack.splice(0, undoManager.redoStack.length - HISTORY_LIMIT);
+const alignCoinStack = (coins: number[], worlds: readonly VillageWorld[]) => {
+  if (coins.length > worlds.length) {
+    coins.splice(0, coins.length - worlds.length);
   }
 };
 
@@ -239,6 +192,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   );
   const [deckState, setDeckState] = useState<VillageDeckState>(() => createInitialDeckState());
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
+  const [inspectedCell, setInspectedCellState] = useState<GridCoord | null>(null);
   const [tool, setToolState] = useState<VillageTool>("path");
   const [buildKind, setBuildKindState] = useState<VillageBuildingKind>("cottage");
   const [buildColor, setBuildColorState] = useState<VillageColorId>("terracotta");
@@ -250,10 +204,24 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const [connectionStatus, setConnectionStatus] = useState<VillageConnectionStatus>("local");
   const [undoDepth, setUndoDepth] = useState(0);
   const [redoDepth, setRedoDepth] = useState(0);
+  const [dawnBanner, setDawnBanner] = useState<VillageDawnBanner | null>(null);
+  const [breachBanner, setBreachBanner] = useState<VillageBreachBanner | null>(null);
+  const [dawnBoonChoices, setDawnBoonChoices] = useState<
+    [VillageDawnBoon, VillageDawnBoon] | null
+  >(null);
+  const [victoryReached, setVictoryReached] = useState(false);
+  const [endlessMode, setEndlessMode] = useState(false);
+  const dawnBoonChoicesRef = useRef<[VillageDawnBoon, VillageDawnBoon] | null>(null);
+  const victoryReachedRef = useRef(false);
+  const endlessModeRef = useRef(false);
+  const pendingVictoryBoonsRef = useRef<[VillageDawnBoon, VillageDawnBoon] | null>(null);
 
   const worldRef = useRef(world);
   worldRef.current = world;
   const simRef = useRef(simState);
+  // World edits replace the snapshot. Reuse the graph and its local approach
+  // cache between edits, including when multiple ticks run before a render.
+  const routesRef = useRef<{world:VillageWorld;graph:ReturnType<typeof buildVillagePathGraph>} | null>(null);
   const speedRef = useRef(speed);
   speedRef.current = speed;
   const modeRef = useRef<"solo" | "live">(roomId ? "live" : "solo");
@@ -270,6 +238,13 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const identityRef = useRef(identityFor(1));
   const undoStackRef = useRef<VillageWorld[]>([]);
   const redoStackRef = useRef<VillageWorld[]>([]);
+  const undoCoinsRef = useRef<number[]>([]);
+  const redoCoinsRef = useRef<number[]>([]);
+  /** Coins before a Play spend, read when the local history session opens. */
+  const pendingUndoCoinsRef = useRef<number | null>(null);
+  const openSessionCoinsRef = useRef<number | null>(null);
+  const duskClearTimerRef = useRef(0);
+  const publishDeckRef = useRef<(deck: VillageDeckState) => void>(() => {});
   const pendingGroupsRef = useRef<VillageCommand[][]>([]);
   const redoGroupsRef = useRef<VillageCommand[][]>([]);
   const sessionRef = useRef<HistorySession | null>(null);
@@ -290,11 +265,44 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const mirrorGameRef = useRef<(game: VillageRoomGameState) => void>(() => {});
   const resetDeckRef = useRef<() => void>(() => {});
   const advanceDeckRef = useRef<(simDt: number) => void>(() => {});
+  const dawnClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const breachClearRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const announcedBreachIdsRef = useRef(new Set<string>());
+  const resetBreachAlertRef = useRef<() => void>(() => {});
+  const celebrateDawnRef = useRef<
+    (cycle: number, fortBonus: number, coinsEarned: number) => void
+  >(() => {});
+
+  celebrateDawnRef.current = (cycle, fortBonus, coinsEarned) => {
+    setDawnBanner({
+      cycle,
+      fortBonus,
+      coinsEarned,
+      unlockedKinds: getNewlyUnlockedAtDawn(cycle),
+      reachedGoal: false,
+      at: performance.now(),
+    });
+    if (dawnClearRef.current !== null) clearTimeout(dawnClearRef.current);
+    dawnClearRef.current = setTimeout(() => {
+      dawnClearRef.current = null;
+      if (mountedRef.current) setDawnBanner(null);
+    }, DAWN_BANNER_MS);
+  };
 
   const commitWorld = useCallback((next: VillageWorld) => {
     worldRef.current = next;
     setWorld(next);
   }, []);
+
+  const resetBreachAlert = () => {
+    if (breachClearRef.current !== null) {
+      clearTimeout(breachClearRef.current);
+      breachClearRef.current = null;
+    }
+    announcedBreachIdsRef.current.clear();
+    setBreachBanner(null);
+  };
+  resetBreachAlertRef.current = resetBreachAlert;
 
   const publishHistory = useCallback(() => {
     const manager = undoManagerRef.current;
@@ -312,6 +320,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     simRef.current = fresh;
     setSimState(fresh);
     setDiagnostics(inspectVillageDiagnostics(worldRef.current, fresh));
+    resetBreachAlertRef.current();
   }, []);
 
   const publishSim = useCallback((forceDiagnostics: boolean) => {
@@ -329,8 +338,41 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const stepSim = useCallback(
     (dt: number) => {
       const beforeServed = simRef.current.servedCount;
-      simRef.current = stepVillageSim(simRef.current, worldRef.current, dt);
+      const priorBreachIds = new Set(
+        (simRef.current.combat.recentBreaches ?? []).map((entry) => entry.id)
+      );
+      const snapshot=worldRef.current;
+      if(routesRef.current?.world!==snapshot){
+        routesRef.current={world:snapshot,graph:buildVillagePathGraph(snapshot)};
+      }
+      simRef.current = stepVillageSim(simRef.current, snapshot, dt, routesRef.current.graph);
       const afterServed = simRef.current.servedCount;
+      if (worldRef.current.mode === "flow") {
+        let newest: (typeof simRef.current.combat.recentBreaches)[number] | null = null;
+        for (const entry of simRef.current.combat.recentBreaches ?? []) {
+          if (priorBreachIds.has(entry.id) || announcedBreachIdsRef.current.has(entry.id)) {
+            continue;
+          }
+          announcedBreachIdsRef.current.add(entry.id);
+          newest = entry;
+        }
+        if (newest) {
+          const breachId = newest.id;
+          setBreachBanner({
+            id: breachId,
+            gx: newest.gx,
+            gz: newest.gz,
+            buildingKind: newest.buildingKind,
+            heartsLeft: simRef.current.combat.villageHearts,
+          });
+          if (breachClearRef.current !== null) clearTimeout(breachClearRef.current);
+          breachClearRef.current = setTimeout(() => {
+            breachClearRef.current = null;
+            if (!mountedRef.current) return;
+            setBreachBanner((current) => (current?.id === breachId ? null : current));
+          }, BREACH_BANNER_MS);
+        }
+      }
       const ydoc = ydocRef.current;
       if (
         afterServed > beforeServed &&
@@ -348,6 +390,8 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const finishSession = useCallback(() => {
     const session = sessionRef.current;
     sessionRef.current = null;
+    const coinsBefore = openSessionCoinsRef.current;
+    openSessionCoinsRef.current = null;
     if (!session || !mountedRef.current) return;
     const applied = session.commands.slice();
     if (session.via === "ydoc") {
@@ -362,8 +406,11 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     const snapshot = session.before;
     if (!snapshot || sameVillage(snapshot, worldRef.current)) return;
     undoStackRef.current.push(snapshot);
+    undoCoinsRef.current.push(coinsBefore ?? deckRef.current.coins);
     trimSnapshots(undoStackRef.current);
+    alignCoinStack(undoCoinsRef.current, undoStackRef.current);
     redoStackRef.current = [];
+    redoCoinsRef.current = [];
     if (modeRef.current === "live") {
       pendingGroupsRef.current.push(applied);
       trimGroups(pendingGroupsRef.current);
@@ -375,6 +422,15 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const enqueue = useCallback(
     (commands: VillageCommand[]) => {
       if (commands.length === 0 || !mountedRef.current) return;
+      if (
+        commands.some(
+          (command) =>
+            command.type === "load_preset" ||
+            (command.type === "set_mode" && command.mode === "sandbox")
+        )
+      ) {
+        resetBreachAlertRef.current();
+      }
       const live = modeRef.current === "live";
       const manager = undoManagerRef.current;
       const ydoc = ydocRef.current;
@@ -384,6 +440,10 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
       if (!sessionRef.current) {
         sessionGenRef.current += 1;
         const generation = sessionGenRef.current;
+        openSessionCoinsRef.current =
+          pendingUndoCoinsRef.current !== null
+            ? pendingUndoCoinsRef.current
+            : deckRef.current.coins;
         sessionRef.current = {
           before: via === "local" ? cloneVillage(worldRef.current) : null,
           commands: [],
@@ -428,8 +488,16 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     [enqueue]
   );
 
+  const playHistoryLocked = () =>
+    worldRef.current.mode === "flow" && worldRef.current.timeOfDay === "dusk";
+
+  const restorePlayCoins = (coins: number) => {
+    if (worldRef.current.mode !== "flow") return;
+    publishDeckRef.current({ ...deckRef.current, coins });
+  };
+
   const undo = useCallback(() => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || playHistoryLocked()) return;
     const manager = undoManagerRef.current;
     if (modeRef.current === "live" && syncedRef.current && manager) {
       manager.undo();
@@ -439,7 +507,12 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     }
     const snapshot = undoStackRef.current.pop();
     if (!snapshot) return;
+    const coins = undoCoinsRef.current.pop();
     redoStackRef.current.push(cloneVillage(worldRef.current));
+    if (typeof coins === "number") {
+      redoCoinsRef.current.push(deckRef.current.coins);
+      restorePlayCoins(coins);
+    }
     if (modeRef.current === "live") {
       const group = pendingGroupsRef.current.pop();
       if (group) redoGroupsRef.current.push(group);
@@ -449,7 +522,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   }, [commitWorld, publishHistory]);
 
   const redo = useCallback(() => {
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || playHistoryLocked()) return;
     const manager = undoManagerRef.current;
     if (modeRef.current === "live" && syncedRef.current && manager) {
       manager.redo();
@@ -459,7 +532,13 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     }
     const snapshot = redoStackRef.current.pop();
     if (!snapshot) return;
+    const coins = redoCoinsRef.current.pop();
     undoStackRef.current.push(cloneVillage(worldRef.current));
+    if (typeof coins === "number") {
+      undoCoinsRef.current.push(deckRef.current.coins);
+      alignCoinStack(undoCoinsRef.current, undoStackRef.current);
+      restorePlayCoins(coins);
+    }
     if (modeRef.current === "live") {
       const group = redoGroupsRef.current.pop();
       if (group) pendingGroupsRef.current.push(group);
@@ -525,6 +604,14 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
         clearTimeout(cursorTimerRef.current);
         cursorTimerRef.current = null;
       }
+      if (dawnClearRef.current !== null) {
+        clearTimeout(dawnClearRef.current);
+        dawnClearRef.current = null;
+      }
+      if (breachClearRef.current !== null) {
+        clearTimeout(breachClearRef.current);
+        breachClearRef.current = null;
+      }
     };
   }, []);
 
@@ -538,15 +625,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     lastDeckKeyRef.current = key;
     setDeckState(deck);
   };
-
-  const maybeSelectDrawn = (before: VillageDeckState, next: VillageDeckState) => {
-    if (selectedCardIdRef.current !== null) return;
-    const previousIds = new Set(before.hand.map((card) => card.id));
-    const drawn = next.hand.find((card) => !previousIds.has(card.id));
-    if (!drawn) return;
-    selectedCardIdRef.current = drawn.id;
-    setSelectedCardId(drawn.id);
-  };
+  publishDeckRef.current = publishDeck;
 
   const syncTimeFromDusk = (duskRemaining: number) => {
     if (worldRef.current.mode !== "flow") return;
@@ -577,9 +656,10 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     sharedDuskRef.current = 0;
     duskTickRef.current = 0;
     publishDeck(fresh);
-    const first = fresh.hand[0]?.id ?? null;
-    selectedCardIdRef.current = first;
-    setSelectedCardId(first);
+    selectedCardIdRef.current = null;
+    setSelectedCardId(null);
+    setInspectedCellState(null);
+    resetBreachAlertRef.current();
     simRef.current = { ...simRef.current, servedCount: 0 };
     setSimState(simRef.current);
     setDiagnostics(inspectVillageDiagnostics(worldRef.current, simRef.current));
@@ -592,6 +672,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
           drawCursor: fresh.drawCursor,
           servedCount: 0,
           cardsPlayed: 0,
+          dayElapsed: 0,
           duskRemaining: 0,
           cycleCount: 0,
         },
@@ -603,19 +684,19 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   mirrorGameRef.current = (game: VillageRoomGameState) => {
     if (!mountedRef.current) return;
     const local = deckRef.current;
+    const leader = isRoomLeader();
     if (game.deckSeed !== local.seed) {
       const fresh = createInitialDeckState(game.deckSeed);
       fresh.cardsPlayed = game.cardsPlayed;
+      fresh.dayElapsed = game.dayElapsed;
       fresh.duskRemaining = game.duskRemaining;
       fresh.cycleCount = game.cycleCount;
       fresh.drawCursor = Math.max(fresh.drawCursor, game.drawCursor);
       sharedDuskRef.current = game.duskRemaining;
       publishDeck(fresh);
-      const first = fresh.hand[0]?.id ?? null;
-      if (selectedCardIdRef.current !== first) {
-        selectedCardIdRef.current = first;
-        setSelectedCardId(first);
-      }
+      selectedCardIdRef.current = null;
+      setSelectedCardId(null);
+      setInspectedCellState(null);
       if (simRef.current.servedCount !== game.servedCount) {
         simRef.current = { ...simRef.current, servedCount: game.servedCount };
         setSimState(simRef.current);
@@ -636,40 +717,76 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
 
     const previousShared = sharedDuskRef.current;
     sharedDuskRef.current = game.duskRemaining;
-    const duskEndedNow = previousShared > 0 && game.duskRemaining === 0;
+    const duskEndedNow = !leader && previousShared > 0 && game.duskRemaining === 0;
+    const remoteBell = leader && local.duskRemaining <= 0 && game.duskRemaining > 0;
     let next = local;
     if (duskEndedNow) {
       const span = Math.max(local.duskRemaining, 0.001);
+      const dawnCoins = getDawnCoinBreakdown(
+        worldRef.current,
+        simRef.current.combat.breachesThisWave,
+        simRef.current.combat.ruinedBuildingIds
+      ).total;
       const finished = advanceDeckState(
         { ...local, duskRemaining: span },
         simRef.current.servedCount,
-        span
+        span,
+        dawnCoins
       ).deck;
       next = {
         ...finished,
+        dayElapsed: game.dayElapsed,
         duskRemaining: 0,
         cardsPlayed: Math.max(finished.cardsPlayed, game.cardsPlayed),
         cycleCount: Math.max(finished.cycleCount, game.cycleCount),
         drawCursor: Math.max(finished.drawCursor, game.drawCursor),
       };
+      celebrateDawnRef.current(
+        next.cycleCount,
+        getFortificationBonus(worldRef.current),
+        dawnCoins
+      );
+    } else if (!leader) {
+      if (
+        game.drawCursor !== local.drawCursor ||
+        game.cardsPlayed !== local.cardsPlayed ||
+        game.cycleCount !== local.cycleCount ||
+        game.duskRemaining !== local.duskRemaining ||
+        game.dayElapsed !== local.dayElapsed
+      ) {
+        next = {
+          ...local,
+          drawCursor: Math.max(local.drawCursor, game.drawCursor),
+          cardsPlayed: Math.max(local.cardsPlayed, game.cardsPlayed),
+          cycleCount: Math.max(local.cycleCount, game.cycleCount),
+          dayElapsed: game.dayElapsed,
+          duskRemaining: game.duskRemaining,
+        };
+      }
+    } else if (remoteBell) {
+      next = {
+        ...local,
+        drawCursor: Math.max(local.drawCursor, game.drawCursor),
+        cardsPlayed: Math.max(local.cardsPlayed, game.cardsPlayed),
+        cycleCount: Math.max(local.cycleCount, game.cycleCount),
+        dayElapsed: game.dayElapsed,
+        duskRemaining: game.duskRemaining,
+      };
     } else if (
       game.drawCursor !== local.drawCursor ||
       game.cardsPlayed !== local.cardsPlayed ||
-      game.cycleCount !== local.cycleCount ||
-      game.duskRemaining !== local.duskRemaining
+      game.cycleCount !== local.cycleCount
     ) {
       next = {
         ...local,
         drawCursor: Math.max(local.drawCursor, game.drawCursor),
         cardsPlayed: Math.max(local.cardsPlayed, game.cardsPlayed),
         cycleCount: Math.max(local.cycleCount, game.cycleCount),
-        duskRemaining: game.duskRemaining,
       };
     }
 
     if (next !== local) {
       publishDeck(next);
-      maybeSelectDrawn(local, next);
     }
     syncTimeFromDusk(deckRef.current.duskRemaining);
   };
@@ -677,62 +794,143 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   advanceDeckRef.current = (simDt: number) => {
     if (!mountedRef.current || worldRef.current.mode !== "flow") return;
     const before = deckRef.current;
-    const { deck: advanced, duskEnded } = advanceDeckState(
-      before,
-      simRef.current.servedCount,
-      simDt
-    );
     const ydoc = ydocRef.current;
     const live = modeRef.current === "live" && syncedRef.current && ydoc !== null;
-    const leader = isRoomLeader();
+    const leader = !live || isRoomLeader();
+    let stepDt = simDt;
+    if (before.duskRemaining > 0) {
+      if (isDuskWaveCleared(simRef.current.combat)) {
+        duskClearTimerRef.current += simDt;
+      } else {
+        duskClearTimerRef.current = 0;
+      }
+      if (leader && duskClearTimerRef.current >= DUSK_CLEAR_SETTLE_SEC) {
+        stepDt = before.duskRemaining;
+        duskClearTimerRef.current = 0;
+      }
+    } else {
+      duskClearTimerRef.current = 0;
+    }
+    const dawnIncome =
+      before.duskRemaining > 0 && before.duskRemaining - stepDt <= 0
+        ? getDawnCoinBreakdown(
+            worldRef.current,
+            simRef.current.combat.breachesThisWave,
+            simRef.current.combat.ruinedBuildingIds
+          ).total
+        : undefined;
+    const { deck: advanced, duskStarted, duskEnded } = advanceDeckState(
+      before,
+      simRef.current.servedCount,
+      stepDt,
+      dawnIncome
+    );
     let nextDeck = advanced;
+    let started = duskStarted;
     let ended = duskEnded;
-    if (live && !leader) {
+    if (!leader) {
       nextDeck = {
         ...advanced,
+        dayElapsed: before.dayElapsed,
         duskRemaining: before.duskRemaining,
         cycleCount: before.cycleCount,
+        cyclesRemaining: before.cyclesRemaining,
       };
+      started = false;
       ended = false;
     }
-    maybeSelectDrawn(before, nextDeck);
     publishDeck(nextDeck);
 
+    if (!leader) return;
+
+    if (started && worldRef.current.timeOfDay !== "dusk") {
+      dispatchRef.current({ type: "set_time_of_day", timeOfDay: "dusk" });
+    }
+
+    let fortBonus = 0;
     if (ended) {
       duskTickRef.current = 0;
       sharedDuskRef.current = 0;
-      if (live && ydoc) {
-        updateVillageGameStateInYDoc(
-          ydoc,
-          { duskRemaining: 0, cycleCount: nextDeck.cycleCount },
-          GAME_ORIGIN
-        );
+      fortBonus = getFortificationBonus(worldRef.current);
+      if (fortBonus > 0) {
+        simRef.current = {
+          ...simRef.current,
+          servedCount: simRef.current.servedCount + fortBonus,
+        };
+        setSimState(simRef.current);
+        setDiagnostics(inspectVillageDiagnostics(worldRef.current, simRef.current));
       }
-      dispatchRef.current({ type: "set_time_of_day", timeOfDay: "day" });
-      return;
+      celebrateDawnRef.current(
+        nextDeck.cycleCount,
+        fortBonus,
+        dawnIncome ?? nextDeck.coins - before.coins
+      );
+      if (!simRef.current.combat.gameOver) {
+        const choices = getDawnBoonChoices(nextDeck.seed, nextDeck.cycleCount);
+        const victorious =
+          nextDeck.cycleCount >= RUN_VICTORY_DAWN && !endlessModeRef.current;
+        if (victorious) {
+          pendingVictoryBoonsRef.current = choices;
+          victoryReachedRef.current = true;
+          setVictoryReached(true);
+        } else {
+          dawnBoonChoicesRef.current = choices;
+          setDawnBoonChoices(choices);
+        }
+      }
+      if (worldRef.current.timeOfDay !== "day") {
+        dispatchRef.current({ type: "set_time_of_day", timeOfDay: "day" });
+      }
     }
 
-    if (live && leader && ydoc && nextDeck.duskRemaining > 0) {
+    if (!live || !ydoc) return;
+    if (!started && !ended) {
       duskTickRef.current += simDt;
-      if (duskTickRef.current >= DUSK_SYNC_SEC) {
-        duskTickRef.current = 0;
-        updateVillageGameStateInYDoc(
-          ydoc,
-          { duskRemaining: nextDeck.duskRemaining, cycleCount: nextDeck.cycleCount },
-          GAME_ORIGIN
-        );
-      }
-      return;
+      if (duskTickRef.current < DUSK_SYNC_SEC) return;
     }
     duskTickRef.current = 0;
+    updateVillageGameStateInYDoc(
+      ydoc,
+      ended && fortBonus > 0
+        ? {
+            dayElapsed: nextDeck.dayElapsed,
+            duskRemaining: nextDeck.duskRemaining,
+            cycleCount: nextDeck.cycleCount,
+            servedCount: simRef.current.servedCount,
+          }
+        : {
+            dayElapsed: nextDeck.dayElapsed,
+            duskRemaining: nextDeck.duskRemaining,
+            cycleCount: nextDeck.cycleCount,
+          },
+      GAME_ORIGIN
+    );
   };
 
   useEffect(() => {
     let cancelled = false;
+    setDawnBanner(null);
+    resetBreachAlertRef.current();
+    dawnBoonChoicesRef.current = null;
+    setDawnBoonChoices(null);
+    pendingVictoryBoonsRef.current = null;
+    victoryReachedRef.current = false;
+    setVictoryReached(false);
+    endlessModeRef.current = false;
+    setEndlessMode(false);
+    duskClearTimerRef.current = 0;
+    undoCoinsRef.current = [];
+    redoCoinsRef.current = [];
+    if (dawnClearRef.current !== null) {
+      clearTimeout(dawnClearRef.current);
+      dawnClearRef.current = null;
+    }
     sessionGenRef.current += 1;
     sessionRef.current = null;
     undoStackRef.current = [];
     redoStackRef.current = [];
+    undoCoinsRef.current = [];
+    redoCoinsRef.current = [];
     pendingGroupsRef.current = [];
     redoGroupsRef.current = [];
     syncedRef.current = false;
@@ -747,6 +945,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     setDeckState(openingDeck);
     selectedCardIdRef.current = null;
     setSelectedCardId(null);
+    setInspectedCellState(null);
 
     const clearRoom = () => {
       setPeerCursors([]);
@@ -808,6 +1007,7 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
           drawCursor: VILLAGE_HAND_SIZE,
           servedCount: 0,
           cardsPlayed: 0,
+          dayElapsed: 0,
           duskRemaining: 0,
           cycleCount: 0,
         },
@@ -881,6 +1081,8 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
         sessionRef.current = null;
         undoStackRef.current = [];
         redoStackRef.current = [];
+        undoCoinsRef.current = [];
+        redoCoinsRef.current = [];
         pendingGroupsRef.current = [];
         redoGroupsRef.current = [];
         syncedRef.current = true;
@@ -1005,6 +1207,10 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   }, [world]);
 
   useEffect(() => {
+    if (world.mode === "sandbox") resetBreachAlertRef.current();
+  }, [world.mode]);
+
+  useEffect(() => {
     if (speed === 0 || typeof requestAnimationFrame !== "function") return;
     let frame = 0;
     let last = performance.now();
@@ -1014,9 +1220,16 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
       last = now;
       const currentSpeed = speedRef.current;
       if (currentSpeed > 0) {
-        const simDt = dt * currentSpeed;
-        stepSim(simDt);
-        advanceDeckRef.current(simDt);
+        const holdForBoon =
+          modeRef.current === "solo" && dawnBoonChoicesRef.current !== null;
+        const holdForDefeat =
+          worldRef.current.mode === "flow" && simRef.current.combat.gameOver;
+        const holdForVictory = victoryReachedRef.current;
+        if (!holdForBoon && !holdForDefeat && !holdForVictory) {
+          const simDt = dt * currentSpeed;
+          stepSim(simDt);
+          advanceDeckRef.current(simDt);
+        }
       }
     };
     frame = requestAnimationFrame(tick);
@@ -1024,10 +1237,39 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   }, [speed, stepSim]);
 
   const features = useMemo(() => deriveVillageFeatures(world), [world]);
+
+  const playKitCards = useMemo<VillageCard[]>(() => {
+    const unlocked = getUnlockedPlayKit(deckState.cycleCount);
+    return unlocked.map((kind, index) => {
+      const isBuilding =
+        kind === "cottage" ||
+        kind === "market" ||
+        kind === "windmill" ||
+        kind === "watchtower";
+      const color = isBuilding
+        ? VILLAGE_COLORS[(deckState.cardsPlayed + index) % VILLAGE_COLORS.length]
+        : undefined;
+      return {
+        id: `kit_${kind}`,
+        kind,
+        ...(color ? { color } : {}),
+        charges: 1,
+        maxCharges: 1,
+      };
+    });
+  }, [deckState.cardsPlayed, deckState.cycleCount]);
+
+  const playKitCardsRef = useRef(playKitCards);
+  playKitCardsRef.current = playKitCards;
+
   const selectedCard = useMemo(() => {
     if (!selectedCardId) return null;
-    return deckState.hand.find((card) => card.id === selectedCardId) ?? null;
-  }, [deckState, selectedCardId]);
+    return (
+      playKitCards.find((card) => card.id === selectedCardId) ??
+      deckState.hand.find((card) => card.id === selectedCardId) ??
+      null
+    );
+  }, [deckState, playKitCards, selectedCardId]);
   const validCardCells = useMemo(() => {
     const cells = new Set<string>();
     if (world.mode !== "flow" || !selectedCard) return cells;
@@ -1040,23 +1282,95 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
   const selectCard = useCallback((cardId: string | null) => {
     selectedCardIdRef.current = cardId;
     setSelectedCardId(cardId);
+    if (cardId !== null) setInspectedCellState(null);
   }, []);
 
   const playCardAt = useCallback((cell: GridCoord): boolean => {
     const cardId = selectedCardIdRef.current;
     if (!cardId) return false;
     const deck = deckRef.current;
+
+    if (cardId.startsWith("kit_")) {
+      const card = playKitCardsRef.current.find((entry) => entry.id === cardId) ?? null;
+      if (!card) return false;
+      const cost = getPlayKitCost(card.kind);
+      if (deck.coins < cost) return false;
+      const worldNow = worldRef.current;
+      if (!isValidCardPlacement(worldNow, card, cell)) return false;
+      const commands = buildCommandsForCardPlacement(worldNow, card, cell);
+      if (commands.length === 0) return false;
+      const spent = spendCoins(deck, cost);
+      if (!spent) return false;
+      pendingUndoCoinsRef.current = deck.coins;
+      try {
+        dispatchBatchRef.current(commands);
+      } finally {
+        pendingUndoCoinsRef.current = null;
+      }
+
+      const nextDeck: VillageDeckState = {
+        ...spent,
+        cardsPlayed: spent.cardsPlayed + 1,
+      };
+      // Keep single-tile terrain/road/wall brushes selected while affordable;
+      // deselect structures after placing so you don't accidentally double-build.
+      const isTileBrush =
+        card.kind === "cobble_road" ||
+        card.kind === "stone_wall" ||
+        card.kind === "pine_grove" ||
+        card.kind === "terrace_hill";
+      if (!isTileBrush || nextDeck.coins < cost) {
+        selectedCardIdRef.current = null;
+        setSelectedCardId(null);
+      }
+      deckRef.current = nextDeck;
+      const key = deckPublishKey(nextDeck);
+      if (key !== lastDeckKeyRef.current) {
+        lastDeckKeyRef.current = key;
+        setDeckState(nextDeck);
+      }
+      const ydoc = ydocRef.current;
+      if (modeRef.current === "live" && syncedRef.current && ydoc) {
+        updateVillageGameStateInYDoc(
+          ydoc,
+          { cardsPlayed: nextDeck.cardsPlayed },
+          GAME_ORIGIN
+        );
+      }
+      return true;
+    }
+
     const card = deck.hand.find((entry) => entry.id === cardId) ?? null;
+    if (!card || !canAffordCard(deck, card)) return false;
     const worldNow = worldRef.current;
-    if (!card || !isValidCardPlacement(worldNow, card, cell)) return false;
+    if (!isValidCardPlacement(worldNow, card, cell)) return false;
     const commands = buildCommandsForCardPlacement(worldNow, card, cell);
     if (commands.length === 0) return false;
-    dispatchBatchRef.current(commands);
+    pendingUndoCoinsRef.current = deck.coins;
+    try {
+      dispatchBatchRef.current(commands);
+    } finally {
+      pendingUndoCoinsRef.current = null;
+    }
     const consumed = consumeCardCharge(deck, card.id);
-    const nextDeck = consumed.deck;
+    let nextDeck = consumed.deck;
+    const ydoc = ydocRef.current;
+    const live = modeRef.current === "live" && syncedRef.current && ydoc !== null;
+    if (consumed.cardCompleted && live && ydoc) {
+      const claimed = claimNextDeckCursorInYDoc(ydoc, 1, GAME_ORIGIN);
+      const hand = nextDeck.hand.slice();
+      const drawn = drawNextVillageCard(claimed.seed, claimed.startCursor);
+      if (hand.length === 0) hand.push(drawn);
+      else hand[hand.length - 1] = drawn;
+      nextDeck = {
+        ...nextDeck,
+        hand,
+        drawCursor: Math.max(nextDeck.drawCursor, claimed.startCursor + 1),
+      };
+    }
     let nextSelected = selectedCardIdRef.current;
     if (consumed.cardCompleted) {
-      nextSelected = nextDeck.hand[0]?.id ?? null;
+      nextSelected = null;
     }
     if (consumed.triggeredDusk) sharedDuskRef.current = nextDeck.duskRemaining;
     deckRef.current = nextDeck;
@@ -1068,9 +1382,8 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     if (nextSelected !== selectedCardIdRef.current) {
       selectedCardIdRef.current = nextSelected;
       setSelectedCardId(nextSelected);
+      if (nextSelected) setInspectedCellState(null);
     }
-    const ydoc = ydocRef.current;
-    const live = modeRef.current === "live" && syncedRef.current && ydoc !== null;
     if (live && ydoc) {
       updateVillageGameStateInYDoc(
         ydoc,
@@ -1088,12 +1401,14 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
 
   const cycleCard = useCallback((cardId: string) => {
     const deck = deckRef.current;
+    const useFree = deck.cyclesRemaining > 0;
+    if (!useFree && deck.coins < PAID_CYCLE_COST) return;
+    const index = deck.hand.findIndex((card) => card.id === cardId);
+    if (index < 0) return;
     const ydoc = ydocRef.current;
     const live = modeRef.current === "live" && syncedRef.current && ydoc !== null;
     let next: VillageDeckState;
     if (live && ydoc) {
-      const index = deck.hand.findIndex((card) => card.id === cardId);
-      if (index < 0) return;
       const claimed = claimNextDeckCursorInYDoc(ydoc, 1, GAME_ORIGIN);
       const hand = deck.hand.slice();
       hand[index] = drawNextVillageCard(claimed.seed, claimed.startCursor);
@@ -1101,6 +1416,8 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
         ...deck,
         hand,
         drawCursor: Math.max(deck.drawCursor, claimed.startCursor + 1),
+        cyclesRemaining: useFree ? deck.cyclesRemaining - 1 : deck.cyclesRemaining,
+        coins: useFree ? deck.coins : deck.coins - PAID_CYCLE_COST,
       };
     } else {
       next = cycleCardInHand(deck, cardId);
@@ -1113,13 +1430,43 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
       setDeckState(next);
     }
     if (selectedCardIdRef.current === cardId) {
-      const index = deck.hand.findIndex((card) => card.id === cardId);
       const replacement = next.hand[index];
       if (replacement) {
         selectedCardIdRef.current = replacement.id;
         setSelectedCardId(replacement.id);
+        setInspectedCellState(null);
       }
     }
+  }, []);
+
+  const setInspectedCell = useCallback((cell: GridCoord | null) => {
+    setInspectedCellState(cell);
+  }, []);
+
+  const upgradeBuildingAt = useCallback((cell: GridCoord): boolean => {
+    const building = getBuildingAt(worldRef.current, cell.gx, cell.gz);
+    if (!building || building.floors >= 2) return false;
+    const spec = getBuildingSpec(building.kind);
+    const coinsBefore = deckRef.current.coins;
+    const spent = spendCoins(deckRef.current, spec.upgradeCost);
+    if (!spent) return false;
+    pendingUndoCoinsRef.current = coinsBefore;
+    try {
+      dispatchRef.current({
+        type: "update_building",
+        id: building.id,
+        floors: 2,
+      });
+    } finally {
+      pendingUndoCoinsRef.current = null;
+    }
+    deckRef.current = spent;
+    const key = deckPublishKey(spent);
+    if (key !== lastDeckKeyRef.current) {
+      lastDeckKeyRef.current = key;
+      setDeckState(spent);
+    }
+    return true;
   }, []);
 
   const setTool = useCallback((next: VillageTool) => setToolState(next), []);
@@ -1131,6 +1478,107 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     setSpeedState(next);
   }, []);
   const setHoveredCell = useCallback((cell: GridCoord | null) => setHoveredCellState(cell), []);
+
+  const pickDawnBoon = useCallback((boonId: VillageDawnBoonId) => {
+    if (!mountedRef.current || dawnBoonChoicesRef.current === null) return;
+    const result = applyDawnBoon(
+      deckRef.current,
+      simRef.current.combat,
+      worldRef.current,
+      boonId
+    );
+    deckRef.current = result.deck;
+    const key = deckPublishKey(result.deck);
+    if (key !== lastDeckKeyRef.current) {
+      lastDeckKeyRef.current = key;
+      setDeckState(result.deck);
+    }
+    simRef.current = { ...simRef.current, combat: result.combat };
+    setSimState(simRef.current);
+    setDiagnostics(inspectVillageDiagnostics(worldRef.current, simRef.current));
+    lastSimPublishRef.current = performance.now();
+    dawnBoonChoicesRef.current = null;
+    setDawnBoonChoices(null);
+  }, []);
+
+  const continueEndless = useCallback(() => {
+    if (!mountedRef.current || !victoryReachedRef.current) return;
+    endlessModeRef.current = true;
+    setEndlessMode(true);
+    victoryReachedRef.current = false;
+    setVictoryReached(false);
+    const choices = pendingVictoryBoonsRef.current;
+    pendingVictoryBoonsRef.current = null;
+    if (choices) {
+      dawnBoonChoicesRef.current = choices;
+      setDawnBoonChoices(choices);
+    }
+  }, []);
+
+  const restartPlayRun = useCallback(() => {
+    if (!mountedRef.current) return;
+    dawnBoonChoicesRef.current = null;
+    setDawnBoonChoices(null);
+    pendingVictoryBoonsRef.current = null;
+    victoryReachedRef.current = false;
+    setVictoryReached(false);
+    endlessModeRef.current = false;
+    setEndlessMode(false);
+    duskClearTimerRef.current = 0;
+    if (dawnClearRef.current !== null) {
+      clearTimeout(dawnClearRef.current);
+      dawnClearRef.current = null;
+    }
+    setDawnBanner(null);
+    selectedCardIdRef.current = null;
+    setSelectedCardId(null);
+    setInspectedCellState(null);
+    resetBreachAlertRef.current();
+    setSpeed(1);
+    const fresh = createFlowStarter();
+    const ydoc = ydocRef.current;
+    if (modeRef.current === "live" && ydoc) {
+      writeVillageWorldToYDoc(ydoc, fresh);
+    }
+    commitWorld(fresh);
+    resetDeckRef.current();
+    resetSim();
+  }, [commitWorld, resetSim, setSpeed]);
+
+  const ringDuskBell = useCallback(() => {
+    if (!mountedRef.current || worldRef.current.mode !== "flow") return;
+    const current = deckRef.current;
+    if (current.duskRemaining > 0) return;
+    const next: VillageDeckState = {
+      ...current,
+      dayElapsed: 0,
+      duskRemaining: DUSK_MAX_DURATION_SEC,
+    };
+    sharedDuskRef.current = DUSK_MAX_DURATION_SEC;
+    duskTickRef.current = 0;
+    duskClearTimerRef.current = 0;
+    deckRef.current = next;
+    const key = deckPublishKey(next);
+    if (key !== lastDeckKeyRef.current) {
+      lastDeckKeyRef.current = key;
+      setDeckState(next);
+    }
+    const ydoc = ydocRef.current;
+    if (modeRef.current === "live" && syncedRef.current && ydoc) {
+      updateVillageGameStateInYDoc(
+        ydoc,
+        {
+          dayElapsed: 0,
+          duskRemaining: DUSK_MAX_DURATION_SEC,
+          cycleCount: next.cycleCount,
+        },
+        GAME_ORIGIN
+      );
+    }
+    if (worldRef.current.timeOfDay !== "dusk") {
+      dispatchRef.current({ type: "set_time_of_day", timeOfDay: "dusk" });
+    }
+  }, []);
 
   return {
     world,
@@ -1154,19 +1602,32 @@ export const useVillageStore = (roomId?: string | null): VillageStoreState => {
     peerCursors,
     peerCount,
     connectionStatus,
-    canUndo: undoDepth > 0,
-    canRedo: redoDepth > 0,
+    canUndo: undoDepth > 0 && !(world.mode === "flow" && world.timeOfDay === "dusk"),
+    canRedo: redoDepth > 0 && !(world.mode === "flow" && world.timeOfDay === "dusk"),
     dispatch,
     dispatchBatch,
     undo,
     redo,
     stepSim,
     deckState,
+    playKitCards,
     selectedCardId,
     selectCard,
     selectedCard,
     validCardCells,
     playCardAt,
     cycleCard,
+    inspectedCell,
+    setInspectedCell,
+    upgradeBuildingAt,
+    dawnBanner,
+    breachBanner,
+    ringDuskBell,
+    dawnBoonChoices,
+    pickDawnBoon,
+    victoryReached,
+    endlessMode,
+    continueEndless,
+    restartPlayRun,
   };
 };

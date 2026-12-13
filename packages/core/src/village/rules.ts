@@ -456,6 +456,29 @@ const buildMeadowIsland = (world: VillageWorld) => {
   ]);
 };
 
+/** A single connected lane through the orchard, over the brook and up to the mill. */
+const buildWillowBend = (world: VillageWorld) => {
+  const brook = [10,10,11,11,10,9,9,10,10,9,9,9,8,7,7,8,8,7,7,7];
+  for(let gz=0;gz<world.height;gz++){
+    for(let gx=0;gx<world.width;gx++){
+      if(!inDisk(gx,gz,9.5,9.5,8.9) || gx===brook[gz]) continue;
+      if(inDisk(gx,gz,14,4,2.5) || inDisk(gx,gz,5,4,1.6)){
+        setLand(world,gx,gz,"hill",2);
+      } else setLand(world,gx,gz,"meadow",1);
+    }
+  }
+  stampPaths(world,[
+    [3,7],[4,7],[4,8],[5,8],[5,9],[6,9],[6,10],[7,10],[8,10],[9,10],[10,10],[11,10],[12,10],[13,10],[13,9],[14,9],
+    [13,8],[13,7],[13,6],[14,6],[14,5],
+  ]);
+  addStarterBuilding(world,{id:"willow_cottage",gx:5,gz:7,kind:"cottage",color:"terracotta"});
+  addStarterBuilding(world,{id:"orchard_cottage",gx:3,gz:6,kind:"cottage",color:"sage",rotation:1});
+  addStarterBuilding(world,{id:"orchard_market",gx:14,gz:8,kind:"market",color:"terracotta"});
+  addStarterBuilding(world,{id:"hill_mill",gx:14,gz:4,kind:"mill",color:"sage",floors:2});
+  plantAll(world,"trees",[[6,6],[2,10],[6,15],[16,14],[16,7],[12,7],[12,4],[15,5],[8,2],[4,4],[3,5]]);
+  plantAll(world,"flowers",[[3,12],[5,10],[5,15],[7,8],[11,11],[12,15],[13,14],[15,9],[16,8],[14,7],[10,5],[7,4]]);
+};
+
 /** Two rivers pinch a market island. One bridge is in; the other bank is yours. */
 const buildTwinRivers = (world: VillageWorld) => {
   for (let gz = 0; gz < VILLAGE_GRID_SIZE; gz += 1) {
@@ -814,10 +837,199 @@ const buildHilltopKeep = (world: VillageWorld) => {
 const STARTER_BUILDERS: Record<VillagePresetId, (world: VillageWorld) => void> =
   {
     meadow_island: buildMeadowIsland,
+    willow_bend: buildWillowBend,
     twin_rivers: buildTwinRivers,
     harbor_cove: buildHarborCove,
     hilltop_keep: buildHilltopKeep,
   };
+
+/**
+ * True Day-1 Founding meadow for Play mode:
+ * Same winding brook, east ridge, weeping willow, and blossom trees as Willow Bend,
+ * anchored by a pre-placed Town Hall on the west meadow. Natural coastal bluffs
+ * (`elevation: 2`) shield the north-west and far-west rims, funneling Dusk threats
+ * through 3 readable lowland approach coves (Southwest Meadow, Southeast Brook,
+ * and Northeast Shore) so walling chokepoints and guarding bridges genuinely pays off.
+ */
+export const createFoundingVillage = (seed = 42): VillageWorld => {
+  const world = createEmptyVillage(seed);
+  const brook = [10, 10, 11, 11, 10, 9, 9, 10, 10, 9, 9, 9, 8, 7, 7, 8, 8, 7, 7, 7];
+  for (let gz = 0; gz < world.height; gz++) {
+    for (let gx = 0; gx < world.width; gx++) {
+      if (!inDisk(gx, gz, 9.5, 9.5, 8.9) || gx === brook[gz]) continue;
+      const onRim = !inDisk(gx, gz, 9.5, 9.5, 7.2);
+      // Natural coastal bluffs shield the north/west/far-east rims, leaving
+      // 3 clear lowland meadow coves: SW (gz >= 13, gx <= 6), SE (gz >= 13, gx >= 11),
+      // and NE (gz 7..11, gx >= 15).
+      const isWestBluff = onRim && gx <= 4 && gz <= 12;
+      const isNorthBluff = onRim && gz <= 5;
+      const isEastRidge = inDisk(gx, gz, 14, 4, 2.5);
+      const isWestKnoll = inDisk(gx, gz, 5, 4, 1.6);
+      if (isEastRidge || isWestKnoll || isWestBluff || isNorthBluff) {
+        setLand(world, gx, gz, "hill", 2);
+      } else {
+        setLand(world, gx, gz, "meadow", 1);
+      }
+    }
+  }
+  stampPaths(world, [
+    [5, 8],
+    [6, 8],
+    [6, 9],
+    [7, 9],
+  ]);
+  addStarterBuilding(world, {
+    id: "town_center",
+    gx: 5,
+    gz: 7,
+    kind: "town_center",
+    color: "terracotta",
+    floors: 2,
+  });
+  plantAll(world, "trees", [
+    [6, 6],
+    [2, 10],
+    [6, 15],
+    [16, 14],
+    [16, 7],
+    [12, 7],
+    [12, 4],
+    [15, 5],
+    [8, 2],
+    [4, 4],
+    [3, 5],
+  ]);
+  plantAll(world, "flowers", [
+    [3, 12],
+    [5, 10],
+    [5, 15],
+    [7, 8],
+    [11, 11],
+    [12, 15],
+    [13, 14],
+    [15, 9],
+    [16, 8],
+    [14, 7],
+    [10, 5],
+    [7, 4],
+  ]);
+  return {
+    ...world,
+    mode: "flow",
+  };
+};
+
+/**
+ * Computes a short, organic desire-path cobble lane connecting a newly placed
+ * building (or bridgehead) to the nearest existing village road or Town Hall.
+ * Never carves through open water, occupied buildings, or un-gated walls.
+ */
+export const computeAutoRoadCells = (
+  world: VillageWorld,
+  origin: { gx: number; gz: number },
+  maxSteps = 10
+): Array<{ gx: number; gz: number }> => {
+  if (!isInVillageBounds(origin.gx, origin.gz, world.width, world.height)) {
+    return [];
+  }
+
+  const buildingAtCell = new Set<string>();
+  let anchor: VillageBuilding | null = null;
+  for (const building of Object.values(world.buildings)) {
+    buildingAtCell.add(tileKey(building.gx, building.gz));
+    if (
+      building.kind === "town_center" ||
+      (!anchor && building.id === "hearth_cottage")
+    ) {
+      anchor = building;
+    }
+  }
+
+  // Already touching an existing road or the Town Hall? No extra road needed.
+  for (const step of CARDINALS) {
+    const nx = origin.gx + step.dx;
+    const nz = origin.gz + step.dz;
+    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
+    const neighbor = getTileAt(world, nx, nz);
+    if (neighbor.hasPath) return [];
+    if (anchor && nx === anchor.gx && nz === anchor.gz) return [];
+  }
+
+  const originKey = tileKey(origin.gx, origin.gz);
+  const visited = new Set<string>([originKey]);
+  const parent = new Map<string, string>();
+  const queue: Array<{ gx: number; gz: number; dist: number }> = [];
+
+  for (const step of CARDINALS) {
+    const nx = origin.gx + step.dx;
+    const nz = origin.gz + step.dz;
+    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
+    const nKey = tileKey(nx, nz);
+    const tile = getTileAt(world, nx, nz);
+    if (tile.terrain === "water" && !tile.hasPath) continue;
+    if (buildingAtCell.has(nKey)) continue;
+    if (tile.hasWall && !tile.hasPath) continue;
+    visited.add(nKey);
+    parent.set(nKey, originKey);
+    queue.push({ gx: nx, gz: nz, dist: 1 });
+  }
+
+  let goalKey: string | null = null;
+  let head = 0;
+  while (head < queue.length) {
+    const current = queue[head]!;
+    head += 1;
+    const currentKey = tileKey(current.gx, current.gz);
+    const currentTile = getTileAt(world, current.gx, current.gz);
+
+    if (currentTile.hasPath) {
+      goalKey = currentKey;
+      break;
+    }
+    if (anchor) {
+      const dAnchor =
+        Math.abs(current.gx - anchor.gx) + Math.abs(current.gz - anchor.gz);
+      if (dAnchor === 1) {
+        goalKey = currentKey;
+        break;
+      }
+    }
+    if (current.dist >= maxSteps) continue;
+
+    for (const step of CARDINALS) {
+      const nx = current.gx + step.dx;
+      const nz = current.gz + step.dz;
+      if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
+      const nKey = tileKey(nx, nz);
+      if (visited.has(nKey)) continue;
+      const tile = getTileAt(world, nx, nz);
+      if (tile.terrain === "water" && !tile.hasPath) continue;
+      if (buildingAtCell.has(nKey)) continue;
+      if (tile.hasWall && !tile.hasPath) continue;
+      visited.add(nKey);
+      parent.set(nKey, currentKey);
+      queue.push({ gx: nx, gz: nz, dist: current.dist + 1 });
+    }
+  }
+
+  if (!goalKey) return [];
+  const cells: Array<{ gx: number; gz: number }> = [];
+  let cursor: string | undefined = goalKey;
+  while (cursor && cursor !== originKey) {
+    const [gxStr, gzStr] = cursor.split(",");
+    const gx = Number(gxStr);
+    const gz = Number(gzStr);
+    if (Number.isInteger(gx) && Number.isInteger(gz)) {
+      const tile = getTileAt(world, gx, gz);
+      if (!tile.hasPath && !buildingAtCell.has(cursor)) {
+        cells.push({ gx, gz });
+      }
+    }
+    cursor = parent.get(cursor);
+  }
+  cells.reverse();
+  return cells;
+};
 
 export const createStarterVillage = (
   preset: VillagePresetId = "meadow_island",
@@ -1039,14 +1251,13 @@ export const applyVillageCommand = (
 const inBounds = (world: VillageWorld, gx: number, gz: number): boolean =>
   isInVillageBounds(gx, gz, world.width, world.height);
 
-const neighborHasPathOrLand = (
+const neighborIsLand = (
   world: VillageWorld,
   gx: number,
   gz: number
 ): boolean => {
   if (!inBounds(world, gx, gz)) return false;
-  const tile = getTileAt(world, gx, gz);
-  return tile.hasPath || tile.terrain !== "water";
+  return getTileAt(world, gx, gz).terrain !== "water";
 };
 
 const bridgeOrientation = (
@@ -1054,13 +1265,25 @@ const bridgeOrientation = (
   gx: number,
   gz: number
 ): "ns" | "ew" => {
-  const ew =
-    neighborHasPathOrLand(world, gx + 1, gz) ||
-    neighborHasPathOrLand(world, gx - 1, gz);
-  const ns =
-    neighborHasPathOrLand(world, gx, gz - 1) ||
-    neighborHasPathOrLand(world, gx, gz + 1);
-  return ew && !ns ? "ew" : "ns";
+  // 1. Align with the axis that has more connected paths.
+  const ewPaths =
+    (pathContinues(world, gx + 1, gz) ? 1 : 0) +
+    (pathContinues(world, gx - 1, gz) ? 1 : 0);
+  const nsPaths =
+    (pathContinues(world, gx, gz - 1) ? 1 : 0) +
+    (pathContinues(world, gx, gz + 1) ? 1 : 0);
+  if (ewPaths !== nsPaths) return ewPaths > nsPaths ? "ew" : "ns";
+
+  // 2. Otherwise span between the axis with more land banks (e.g. a bend in the brook).
+  const ewLand =
+    (neighborIsLand(world, gx + 1, gz) ? 1 : 0) +
+    (neighborIsLand(world, gx - 1, gz) ? 1 : 0);
+  const nsLand =
+    (neighborIsLand(world, gx, gz - 1) ? 1 : 0) +
+    (neighborIsLand(world, gx, gz + 1) ? 1 : 0);
+  if (ewLand !== nsLand) return ewLand > nsLand ? "ew" : "ns";
+
+  return ewLand > 0 || ewPaths > 0 ? "ew" : "ns";
 };
 
 const bridgeDeckY = (world: VillageWorld, gx: number, gz: number): number => {

@@ -1,439 +1,311 @@
+import { StoryViewButton } from "./StoryViewButton";
 import {
   memo,
   useEffect,
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import {
-  BrickWall,
-  Castle,
+  Bell,
   Check,
   ChevronDown,
-  Eraser,
-  Flower2,
-  Hammer,
-  House,
+  Coins,
+  Compass,
+  Heart,
   Map,
   Moon,
-  Mountain,
   Pause,
-  Redo2,
-  RefreshCw,
-  Route,
-  Sprout,
-  Store,
+  RotateCcw,
+  RotateCw,
   Sun,
-  Trees,
-  Undo2,
   Users,
-  Waves,
-  Wind,
-  type LucideIcon,
 } from "lucide-react";
 import {
-  CARDS_PER_DUSK,
-  EMPTY_HAND_REFILL_SEC,
+  getBuildingSpec,
+  getDawnChapter,
+  getDawnCoinBreakdown,
+  getThreatKindHint,
+  getThreatKindLabel,
+  isDuskWaveCleared,
   VILLAGE_CARD_DEFS,
-  VILLAGE_COLOR_SPECS,
-  VILLAGE_COLORS,
+  type GridCoord,
+  type PastoralThreatKind,
   type VillageBuildingKind,
-  type VillageCardKind,
+  type VillageCard,
   type VillageColorId,
   type VillageCommand,
+  type VillageDawnBoon,
+  type VillageDawnBoonId,
   type VillageDeckState,
   type VillageDiagnostics,
   type VillageMode,
   type VillagePresetId,
+  type VillageSimState,
   type VillageTimeOfDay,
+  type VillageWorld,
 } from "@blocks/core";
 import { cn } from "@/lib/utils";
+import { FlowHandDock } from "@/components/village/VillageCardDock";
+import { VillageDawnBoonModal } from "@/components/village/VillageDawnBoonModal";
+import { VillageForecastPopover } from "@/components/village/VillageForecastPopover";
+import { VillageInspector } from "@/components/village/VillageInspector";
+import { VillageRulesPopover } from "@/components/village/VillageRulesPopover";
+import { VillageRunOverModal } from "@/components/village/VillageRunOverModal";
+import { VillageSandboxDock } from "@/components/village/VillageSandboxDock";
+import {
+  CONNECTION_BADGE,
+  createRoomId,
+  FOCUS,
+  GLASS,
+  ISLANDS,
+  segmentClass,
+  SPEEDS,
+} from "@/components/village/hudTheme";
 import type {
+  VillageBreachBanner,
   VillageConnectionStatus,
+  VillageDawnBanner,
   VillageSimSpeed,
   VillageTerraBrush,
   VillageTool,
 } from "@/components/village/useVillageStore";
 
-const GLASS =
-  "border border-white/70 bg-[rgba(255,248,238,0.78)] text-[#3c342c] shadow-[0_10px_28px_rgba(72,52,32,0.12)] backdrop-blur-xl";
+const CAMERA_NUDGE = cn(
+  "inline-flex h-9 w-9 items-center justify-center rounded-full text-[#5c5146] hover:bg-white/80",
+  FOCUS
+);
 
-const FOCUS =
-  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#c65d42]";
-
-const ROOM_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
-
-const TOOLS: {
-  id: VillageTool;
-  label: string;
-  hint: string;
-  icon: LucideIcon;
-}[] = [
-  {
-    id: "path",
-    label: "Path",
-    hint: "Drag to draw · Slide back to undo · Cross water for a bridge",
-    icon: Route,
-  },
-  {
-    id: "build",
-    label: "Build",
-    hint: "Tap to place · Drag up for floors · Tap to recolor",
-    icon: Hammer,
-  },
-  {
-    id: "wall",
-    label: "Wall",
-    hint: "Drag a wall · Cross it with a path to open a gate",
-    icon: BrickWall,
-  },
-  {
-    id: "terra",
-    label: "Terra",
-    hint: "Drag to paint meadow, hill, water, trees, or flowers",
-    icon: Mountain,
-  },
-  {
-    id: "erase",
-    label: "Erase",
-    hint: "Drag to clear paths, walls, trees, and buildings",
-    icon: Eraser,
-  },
-];
-
-const ISLANDS: { preset: VillagePresetId; label: string }[] = [
-  { preset: "meadow_island", label: "Meadow Island" },
-  { preset: "twin_rivers", label: "Twin Rivers" },
-  { preset: "harbor_cove", label: "Harbor Cove" },
-  { preset: "hilltop_keep", label: "Hilltop Keep" },
-];
-
-const BUILD_KINDS: {
-  kind: VillageBuildingKind;
-  label: string;
-  icon: LucideIcon;
-}[] = [
-  { kind: "cottage", label: "Cottage", icon: House },
-  { kind: "market", label: "Market", icon: Store },
-  { kind: "mill", label: "Mill", icon: Wind },
-  { kind: "tower", label: "Tower", icon: Castle },
-];
-
-const TERRA_BRUSHES: {
-  brush: VillageTerraBrush;
-  label: string;
-  icon: LucideIcon;
-}[] = [
-  { brush: "meadow", label: "Meadow", icon: Sprout },
-  { brush: "hill", label: "Hill", icon: Mountain },
-  { brush: "water", label: "Water", icon: Waves },
-  { brush: "trees", label: "Trees", icon: Trees },
-  { brush: "flowers", label: "Flowers", icon: Flower2 },
-];
-
-const CARD_ICONS: Record<VillageCardKind, LucideIcon> = {
-  cobble_road: Route,
-  stone_bridge: Waves,
-  cottage: House,
-  market: Store,
-  windmill: Wind,
-  stone_wall: BrickWall,
-  watchtower: Castle,
-  pine_grove: Trees,
-  terrace_hill: Mountain,
+const THREAT_SHORT: Record<PastoralThreatKind, string> = {
+  mist: "Mist",
+  bramble: "Bramble",
+  crows: "Crows",
+  surge: "Surge",
 };
 
-const CONNECTION_BADGE: Record<
-  VillageConnectionStatus,
-  { dot: string; pulse: boolean; label: (peerCount: number) => string }
-> = {
-  connected: {
-    dot: "bg-emerald-500",
-    pulse: false,
-    label: (peerCount) => `Live · ${peerCount}`,
-  },
-  "local-tabs": {
-    dot: "bg-teal-500",
-    pulse: false,
-    label: (peerCount) => `Tabs · ${peerCount}`,
-  },
-  connecting: {
-    dot: "bg-amber-500",
-    pulse: true,
-    label: () => "Syncing…",
-  },
-  local: {
-    dot: "bg-[#b7aa9c]",
-    pulse: false,
-    label: () => "Local",
-  },
-};
-
-const SPEEDS: { speed: VillageSimSpeed; label: string }[] = [
-  { speed: 0, label: "Pause" },
-  { speed: 1, label: "1×" },
-  { speed: 2, label: "2×" },
-];
-
-const createRoomId = (): string => {
-  let suffix = "";
-  const push = (index: number) => {
-    suffix += ROOM_ALPHABET[index % ROOM_ALPHABET.length] ?? "a";
-  };
-  try {
-    const bytes = new Uint8Array(6);
-    crypto.getRandomValues(bytes);
-    for (const byte of bytes) push(byte);
-  } catch {
-    for (let index = 0; index < 6; index += 1) {
-      push(Math.floor(Math.random() * ROOM_ALPHABET.length));
-    }
+const incomingThreats = (
+  buoys: VillageSimState["combat"]["buoys"]
+): PastoralThreatKind[] => {
+  const seen = new Set<PastoralThreatKind>();
+  const kinds: PastoralThreatKind[] = [];
+  for (const buoy of buoys) {
+    const kind = buoy.threatKind ?? "mist";
+    if (seen.has(kind)) continue;
+    seen.add(kind);
+    kinds.push(kind);
   }
-  return `village-${suffix}`;
+  return kinds;
 };
 
-const segmentClass = (active: boolean) =>
-  cn(
-    "inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold transition-colors",
-    FOCUS,
-    active
-      ? "bg-white text-[#3c342c] shadow-[0_1px_2px_rgba(72,52,32,0.16)]"
-      : "text-[#6f6458] hover:bg-white/55"
-  );
-
-function ChargePips({ charges, max }: { charges: number; max: number }) {
-  return (
-    <span className="flex h-2 items-center justify-center gap-1" aria-hidden>
-      {Array.from({ length: max }, (_, index) => (
-        <span
-          key={index}
-          className={cn(
-            "h-1.5 w-1.5 rounded-full",
-            index < charges
-              ? "bg-[#c65d42]"
-              : "border border-[#c65d42]/40 bg-transparent"
-          )}
-        />
-      ))}
-    </span>
-  );
-}
-
-function FlowHandDock({
+function PlayStatusStrip({
+  world,
   deckState,
-  selectedCardId,
-  servedCount,
-  canUndo,
-  canRedo,
-  onUndo,
-  onRedo,
-  onSelectCard,
-  onCycleCard,
+  simState,
+  diagnostics,
+  heartsPulse,
+  timeOfDay,
+  onRingDuskBell,
+  onFocusJam,
+  forecastOpen,
+  forecastButtonRef,
+  onToggleForecast,
 }: {
+  world: VillageWorld;
   deckState: VillageDeckState;
-  selectedCardId: string | null;
-  servedCount: number;
-  canUndo: boolean;
-  canRedo: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
-  onSelectCard: (cardId: string | null) => void;
-  onCycleCard: (cardId: string) => void;
+  simState: VillageSimState;
+  diagnostics: VillageDiagnostics;
+  heartsPulse: boolean;
+  timeOfDay: VillageTimeOfDay;
+  onRingDuskBell: () => void;
+  onFocusJam: () => void;
+  forecastOpen: boolean;
+  forecastButtonRef: RefObject<HTMLButtonElement | null>;
+  onToggleForecast: () => void;
 }) {
-  const selected =
-    deckState.hand.find((card) => card.id === selectedCardId) ?? null;
-  const hint = selected
-    ? VILLAGE_CARD_DEFS[selected.kind].subtitle
-    : "Tap a card, then tap a glowing tile on the island";
-  const drawPct = Math.round(
-    Math.min(1, Math.max(0, deckState.drawProgress)) * 100
+  const dawnIncome = getDawnCoinBreakdown(
+    world,
+    simState.combat.breachesThisWave,
+    simState.combat.ruinedBuildingIds
   );
-  const cardsToDusk =
-    CARDS_PER_DUSK - (deckState.cardsPlayed % CARDS_PER_DUSK);
-  const refill =
-    deckState.hand.length === 0
-      ? Math.min(
-          1,
-          Math.max(0, deckState.emptyRefillTimer / EMPTY_HAND_REFILL_SEC)
-        )
-      : 0;
+  const dawnIncomeBreakdown = [
+    `Base +${dawnIncome.baseCoins}`,
+    dawnIncome.buildingCoins > 0 ? `Buildings +${dawnIncome.buildingCoins}` : null,
+    dawnIncome.synergyCoins > 0 ? `Synergies +${dawnIncome.synergyCoins}` : null,
+    dawnIncome.ruinedBuildingCount > 0
+      ? `${dawnIncome.ruinedBuildingCount} ruined (repairs at Dawn)`
+      : null,
+    dawnIncome.cleanDefenseBonus > 0
+      ? `Clean Dusk +${dawnIncome.cleanDefenseBonus}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const villagerLabel = `${diagnostics.cottageCapacity} ${
+    diagnostics.cottageCapacity === 1 ? "villager" : "villagers"
+  }`;
+  const jamCount = diagnostics.bottlenecks.length;
+  const hearts = simState.combat.villageHearts;
+  const maxHearts = simState.combat.maxHearts;
+  const incoming = simState.combat.buoys.reduce(
+    (sum, buoy) => sum + Math.max(0, buoy.raiderCount - buoy.spawnedCount),
+    0
+  );
+  const raidersLeft = incoming + simState.combat.raiders.length;
+  const waveCleared =
+    deckState.duskRemaining > 0 && isDuskWaveCleared(simState.combat);
+  const chapter = getDawnChapter(deckState.cycleCount);
+  const duskThreats =
+    timeOfDay !== "dusk" &&
+    deckState.duskRemaining <= 0 &&
+    simState.combat.buoys.length > 0
+      ? incomingThreats(simState.combat.buoys)
+      : [];
+  const onlyThreat = duskThreats[0];
+  const threatSummary =
+    duskThreats.length === 1 && onlyThreat
+      ? getThreatKindLabel(onlyThreat)
+      : duskThreats.length > 1
+      ? duskThreats.map((kind) => THREAT_SHORT[kind]).join(" · ")
+      : "";
+  const duskHint = duskThreats
+    .map((kind) => getThreatKindHint(kind))
+    .join(" · ");
 
   return (
-    <div className="flex w-full max-w-md flex-col gap-2">
-      <div
-        className={cn(
-          GLASS,
-          "pointer-events-auto flex w-full flex-wrap items-center gap-1.5 rounded-2xl px-2 py-1.5"
-        )}
-      >
-        <div className="flex min-w-[9.5rem] flex-1 items-center gap-1.5">
-          <span className="shrink-0 whitespace-nowrap text-[10px] font-semibold text-[#6b5f54]">
-            <span className="tabular-nums text-[#3c342c]">{servedCount}</span>{" "}
-            deliveries
-          </span>
-          <div
-            className="h-1.5 min-w-[2.75rem] flex-1 overflow-hidden rounded-full bg-[#eadfce]"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={drawPct}
-            aria-label="Delivery to card draw"
-          >
-            <div
-              className="h-full rounded-full bg-[#e2b15a] transition-[width] duration-500 ease-out"
-              style={{ width: `${drawPct}%` }}
-            />
-          </div>
-        </div>
-        {deckState.duskRemaining > 0 ? (
-          <span className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#f8d48a] px-2 py-1 text-[10px] font-semibold text-[#7a4b10] shadow-[0_0_14px_rgba(244,176,74,0.75)]">
-            Dusk Tide · {Math.ceil(deckState.duskRemaining)}s
-          </span>
-        ) : (
-          <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-white/55 px-2 py-1 text-[10px] font-medium text-[#7a6e62]">
-            {cardsToDusk} cards to Dusk
-            {deckState.cycleCount > 0 ? (
-              <span className="font-semibold text-[#8a5a22]">
-                Dawn {deckState.cycleCount}
-              </span>
-            ) : null}
-          </span>
-        )}
-        <div className="ml-auto flex shrink-0 items-center">
-          <button
-            type="button"
-            aria-label="Undo"
-            onClick={onUndo}
-            disabled={!canUndo}
-            className={cn(segmentClass(false), "w-11 px-0 disabled:opacity-40")}
-          >
-            <Undo2 aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
-          <button
-            type="button"
-            aria-label="Redo"
-            onClick={onRedo}
-            disabled={!canRedo}
-            className={cn(segmentClass(false), "w-11 px-0 disabled:opacity-40")}
-          >
-            <Redo2 aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-          </button>
-        </div>
-      </div>
-
-      {deckState.hand.length === 0 ? (
-        <div
-          className={cn(
-            GLASS,
-            "pointer-events-auto w-full rounded-[1.6rem] px-4 py-3"
-          )}
-        >
-          <p className="text-center text-xs font-medium text-[#7a6e62]">
-            Dealing next card…
-          </p>
-          <div
-            className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#eadfce]"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={Math.round(refill * 100)}
-            aria-label="Dealing next card"
-          >
-            <div
-              className="h-full rounded-full bg-[#e2b15a] transition-[width] duration-200 ease-out"
-              style={{ width: `${Math.round(refill * 100)}%` }}
-            />
-          </div>
-        </div>
-      ) : (
-        <div
-          role="group"
-          aria-label="Card hand"
-          className={cn(
-            GLASS,
-            "pointer-events-auto flex w-full items-stretch gap-1.5 rounded-[1.6rem] p-1.5 pt-2.5"
-          )}
-        >
-          {deckState.hand.map((card) => {
-            const def = VILLAGE_CARD_DEFS[card.kind];
-            const Icon = CARD_ICONS[card.kind];
-            const isSelected = card.id === selectedCardId;
-            const swatch = card.color
-              ? VILLAGE_COLOR_SPECS[card.color].roofHex
-              : null;
-            return (
-              <div
-                key={card.id}
-                className={cn(
-                  "relative min-w-0 flex-1",
-                  isSelected && "z-10 -translate-y-1.5"
-                )}
-              >
-                <button
-                  type="button"
-                  aria-pressed={isSelected}
-                  aria-label={
-                    card.maxCharges > 1
-                      ? `${def.label}, ${card.charges} of ${card.maxCharges}`
-                      : def.label
-                  }
-                  onClick={() => onSelectCard(card.id)}
-                  className={cn(
-                    "flex h-full min-h-[5.25rem] w-full flex-col items-center justify-center gap-1 rounded-2xl px-1 py-2 text-center transition-colors",
-                    FOCUS,
-                    isSelected
-                      ? "bg-[#fff6e8] text-[#3c342c] shadow-[0_10px_22px_rgba(198,93,66,0.16)] ring-2 ring-[#c65d42]"
-                      : "bg-white/40 text-[#4d433a] hover:bg-white/70"
-                  )}
-                >
-                  <Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-                  {swatch ? (
-                    <span
-                      aria-hidden
-                      className="h-2 w-5 rounded-full shadow-[inset_0_0_0_1px_rgba(60,52,44,0.16)]"
-                      style={{ backgroundColor: swatch }}
-                    />
-                  ) : null}
-                  <span className="line-clamp-2 w-full text-[11px] font-semibold leading-tight">
-                    {def.label}
-                  </span>
-                  {card.maxCharges > 1 ? (
-                    <ChargePips charges={card.charges} max={card.maxCharges} />
-                  ) : null}
-                </button>
-                {isSelected ? (
-                  <button
-                    type="button"
-                    aria-label={`Cycle ${def.label}`}
-                    onClick={() => onCycleCard(card.id)}
-                    className={cn(
-                      "absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#c65d42] shadow-[0_4px_10px_rgba(72,52,32,0.16)]",
-                      FOCUS
-                    )}
-                  >
-                    <RefreshCw aria-hidden className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-        </div>
+    <div
+      className={cn(
+        GLASS,
+        "pointer-events-auto flex w-fit max-w-full flex-wrap items-center gap-1.5 self-start rounded-full px-2 py-1"
       )}
-
-      <p
-        className="pointer-events-none w-full truncate rounded-full bg-[rgba(255,248,238,0.72)] px-3 py-1.5 text-center text-[11px] font-medium text-[#7a6e62] shadow-[0_4px_16px_rgba(72,52,32,0.08)] backdrop-blur-md sm:text-xs"
-        title={hint}
+    >
+      <span
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#f8e3a4] px-2 py-1 text-[10px] font-semibold text-[#8a5a22]"
+        title={`Next Dawn payout: +${dawnIncome.total} Coins (${dawnIncomeBreakdown}) · ${villagerLabel}`}
+        aria-label={`${deckState.coins} Coins, +${dawnIncome.total} at Dawn`}
       >
-        {hint}
-      </p>
+        <Coins aria-hidden className="h-3 w-3" strokeWidth={1.75} />
+        <span className="tabular-nums">{deckState.coins}</span>
+        <span className="rounded-full bg-white/60 px-1.5 py-0.5 text-[9px] font-semibold text-[#7a4b10] tabular-nums">
+          +{dawnIncome.total} Dawn
+        </span>
+      </span>
+      <span
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#fde4dc] px-2 py-1 text-[10px] font-semibold text-[#9a3529]",
+          heartsPulse && "animate-pulse ring-2 ring-[#e15a4a]/80"
+        )}
+        title={`Town Hall HP (${hearts}/${maxHearts}) — protect the Town Hall to survive Dusk`}
+        aria-label={`Town Hall ${hearts} of ${maxHearts} HP`}
+      >
+        <Heart
+          aria-hidden
+          className="h-3 w-3 fill-[#e15a4a] text-[#e15a4a]"
+          strokeWidth={1.75}
+        />
+        <span className="tabular-nums">
+          Hall {hearts}/{maxHearts}
+        </span>
+      </span>
+      <button
+        ref={forecastButtonRef}
+        type="button"
+        onClick={onToggleForecast}
+        aria-expanded={forecastOpen}
+        aria-haspopup="dialog"
+        title={
+          duskHint
+            ? `Click for Wave ${simState.combat.wave} details (${incoming} incoming) · ${duskHint}`
+            : `Click for Wave ${simState.combat.wave} details (${incoming} incoming)`
+        }
+        aria-label={`Wave ${simState.combat.wave}, ${incoming} incoming${
+          threatSummary ? `, ${threatSummary}` : ""
+        }. Click for details`}
+        className={cn(
+          "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#f3e6c8] px-2 py-1 text-[10px] font-semibold text-[#6d5430] transition hover:bg-[#ecd8ae]",
+          forecastOpen && "ring-2 ring-[#d9b36c]",
+          FOCUS
+        )}
+      >
+        <span className="tabular-nums">Wave {simState.combat.wave}</span>
+        {threatSummary ? (
+          <span className="text-[#8a6a38]">· {threatSummary}</span>
+        ) : (
+          <span className="tabular-nums text-[#8a6a38]">· {incoming}</span>
+        )}
+        <ChevronDown
+          aria-hidden
+          className={cn(
+            "h-3 w-3 text-[#8a6a38] transition-transform",
+            forecastOpen && "rotate-180"
+          )}
+          strokeWidth={2}
+        />
+      </button>
+      <span
+        className="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-white/70 px-2 py-1 text-[10px] font-semibold text-[#8a5a22]"
+        title={chapter.subtitle}
+      >
+        Day {chapter.day} · {chapter.title}
+      </span>
+      {deckState.duskRemaining > 0 ? (
+        <span
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#f8d48a] px-2 py-1 text-[10px] font-semibold text-[#7a4b10] shadow-[0_0_14px_rgba(244,176,74,0.75)]"
+          aria-label={
+            waveCleared
+              ? "Wave cleared"
+              : `Dusk, wave ${simState.combat.wave}, ${raidersLeft} ${
+                  raidersLeft === 1 ? "raider" : "raiders"
+                } remaining`
+          }
+        >
+          <span className="tabular-nums">
+            {waveCleared ? "Wave cleared!" : `Dusk · Wave ${simState.combat.wave}`}
+          </span>
+          {waveCleared ? null : (
+            <span className="tabular-nums">
+              {raidersLeft} {raidersLeft === 1 ? "raider" : "raiders"}
+            </span>
+          )}
+        </span>
+      ) : (
+        <button
+          type="button"
+          title="Start Dusk now"
+          aria-label="Start Dusk now"
+          onClick={onRingDuskBell}
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#f6da9c] px-2 py-1 text-[10px] font-semibold text-[#7a4b10] transition hover:bg-[#f2ca78]",
+            FOCUS
+          )}
+        >
+          <Bell aria-hidden className="h-3 w-3" strokeWidth={1.85} />
+          <span>Ring Dusk</span>
+        </button>
+      )}
+      {timeOfDay === "dusk" && jamCount > 0 ? (
+        <button
+          type="button"
+          onClick={onFocusJam}
+          aria-label={`${jamCount} Jam, show crowded road`}
+          className={cn(
+            "inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-[#f6c9a1] px-2 py-1 text-[10px] font-semibold text-[#9a4030] hover:bg-[#f3b98a]",
+            FOCUS
+          )}
+        >
+          {jamCount} Jam
+        </button>
+      ) : null}
     </div>
   );
 }
 
 export interface VillageHUDProps {
+  painted: boolean;
+  onTogglePaint: () => void;
   roomId?: string | null;
   tool: VillageTool;
   setTool: (tool: VillageTool) => void;
@@ -456,14 +328,37 @@ export interface VillageHUDProps {
   onRedo: () => void;
   onDispatch: (command: VillageCommand) => void;
   deckState: VillageDeckState;
+  playKitCards: VillageCard[];
   selectedCardId: string | null;
-  servedCount: number;
   onSelectCard: (cardId: string | null) => void;
   onCycleCard: (cardId: string) => void;
+  onRingDuskBell: () => void;
+  dawnBanner: VillageDawnBanner | null;
+  breachBanner: VillageBreachBanner | null;
+  onLocateBreach: (gx: number, gz: number) => void;
+  onFocusJam: () => void;
+  onRotateCamera: (deltaRadians: number) => void;
+  onResetCamera: () => void;
+  onStoryView?: () => void;
+  world: VillageWorld;
+  simState: VillageSimState;
+  inspectedCell: GridCoord | null;
+  setInspectedCell: (cell: GridCoord | null) => void;
+  upgradeBuildingAt: (cell: GridCoord) => boolean;
+  dawnBoonChoices: [VillageDawnBoon, VillageDawnBoon] | null;
+  onPickDawnBoon: (boonId: VillageDawnBoonId) => void;
+  victoryReached: boolean;
+  onContinueEndless: () => void;
+  forecastOpen: boolean;
+  onForecastOpenChange: (open: boolean) => void;
+  onRestartRun: () => void;
+  onSwitchToSandbox: () => void;
   children?: ReactNode;
 }
 
 export const VillageHUD = memo(function VillageHUD({
+  painted,
+  onTogglePaint,
   roomId,
   tool,
   setTool,
@@ -486,10 +381,31 @@ export const VillageHUD = memo(function VillageHUD({
   onRedo,
   onDispatch,
   deckState,
+  playKitCards,
   selectedCardId,
-  servedCount,
   onSelectCard,
   onCycleCard,
+  onRingDuskBell,
+  dawnBanner,
+  breachBanner,
+  onLocateBreach,
+  onFocusJam,
+  onRotateCamera,
+  onResetCamera,
+  onStoryView,
+  world,
+  simState,
+  inspectedCell,
+  setInspectedCell,
+  upgradeBuildingAt,
+  dawnBoonChoices,
+  onPickDawnBoon,
+  victoryReached,
+  onContinueEndless,
+  forecastOpen,
+  onForecastOpenChange,
+  onRestartRun,
+  onSwitchToSandbox,
   children,
 }: VillageHUDProps) {
   const router = useRouter();
@@ -499,8 +415,9 @@ export const VillageHUD = memo(function VillageHUD({
   const [menuPos, setMenuPos] = useState({ top: 0, left: 0 });
   const islandsButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const hint = TOOLS.find((item) => item.id === tool)?.hint ?? "";
-  const crowded = diagnostics.bottlenecks.length > 0;
+  const [forecastPos, setForecastPos] = useState({ top: 0, left: 0 });
+  const forecastButtonRef = useRef<HTMLButtonElement>(null);
+  const forecastRef = useRef<HTMLDivElement>(null);
   const connectionBadge = CONNECTION_BADGE[connectionStatus];
   const connectionLabel = connectionBadge.label(peerCount);
 
@@ -516,7 +433,10 @@ export const VillageHUD = memo(function VillageHUD({
       const rect = islandsButtonRef.current?.getBoundingClientRect();
       if (!rect) return;
       const width = 208;
-      const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+      const left = Math.max(
+        12,
+        Math.min(rect.left, window.innerWidth - width - 12)
+      );
       setMenuPos({ top: rect.bottom + 8, left });
     };
     place();
@@ -541,6 +461,41 @@ export const VillageHUD = memo(function VillageHUD({
       window.removeEventListener("pointerdown", onPointer);
     };
   }, [islandsOpen]);
+
+  useEffect(() => {
+    if (!forecastOpen) return;
+    const place = () => {
+      const rect = forecastButtonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = 320;
+      const left = Math.max(
+        12,
+        Math.min(rect.left, window.innerWidth - width - 12)
+      );
+      setForecastPos({ top: rect.bottom + 8, left });
+    };
+    place();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onForecastOpenChange(false);
+    };
+    const onPointer = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (forecastButtonRef.current?.contains(target)) return;
+      if (forecastRef.current?.contains(target)) return;
+      onForecastOpenChange(false);
+    };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [forecastOpen, onForecastOpenChange]);
 
   const share = async () => {
     const id = inRoom && roomId ? roomId : createRoomId();
@@ -569,6 +524,33 @@ export const VillageHUD = memo(function VillageHUD({
             style={{ top: menuPos.top, left: menuPos.left }}
             className="fixed z-50 w-52 rounded-2xl border border-white/70 bg-[rgba(255,248,238,0.96)] p-1 shadow-[0_16px_40px_rgba(72,52,32,0.16)] backdrop-blur-xl"
           >
+            <button
+              type="button"
+              role="menuitem"
+              className={cn(
+                "flex h-11 w-full items-center rounded-xl px-3 text-sm font-semibold text-[#495f4d] hover:bg-white/80",
+                FOCUS
+              )}
+              onClick={() => {
+                setIslandsOpen(false);
+                onTogglePaint();
+              }}
+            >
+              {painted ? "Switch to 3D models" : "Switch to watercolor"}
+            </button>
+            <Link
+              href="/village/stories/first-crossing"
+              role="menuitem"
+              target="_blank"
+              rel="noopener"
+              className={cn(
+                "flex h-11 items-center rounded-xl px-3 text-sm font-semibold text-[#495f4d] hover:bg-white/80",
+                FOCUS
+              )}
+            >
+              The First Crossing{" "}
+              <span className="sr-only">(opens in a new tab)</span>
+            </Link>
             {ISLANDS.map((island) => (
               <button
                 key={island.preset}
@@ -588,9 +570,45 @@ export const VillageHUD = memo(function VillageHUD({
         )
       : null;
 
+  const forecastPortal =
+    forecastOpen && typeof document !== "undefined"
+      ? createPortal(
+          <VillageForecastPopover
+            popoverRef={forecastRef}
+            position={forecastPos}
+            world={world}
+            simState={simState}
+            isDusk={timeOfDay === "dusk" || deckState.duskRemaining > 0}
+            onLocateShore={onLocateBreach}
+            onRingDuskBell={onRingDuskBell}
+            onClose={() => onForecastOpenChange(false)}
+          />,
+          document.body
+        )
+      : null;
+
+  const breachLabel = breachBanner
+    ? getBuildingSpec(breachBanner.buildingKind).label
+    : "";
+  const unlockedText =
+    dawnBanner?.unlockedKinds && dawnBanner.unlockedKinds.length > 0
+      ? ` · Unlocked: ${dawnBanner.unlockedKinds
+          .map((kind) => VILLAGE_CARD_DEFS[kind].label)
+          .join(", ")}`
+      : "";
+  const dawnMessage = dawnBanner
+    ? `Dawn ${dawnBanner.cycle}${
+        typeof dawnBanner.coinsEarned === "number" && dawnBanner.coinsEarned > 0
+          ? ` · +${dawnBanner.coinsEarned} coins`
+          : ""
+      }${unlockedText}${
+        dawnBanner.fortBonus > 0 ? ` · +${dawnBanner.fortBonus} fortress` : ""
+      }`
+    : "";
+
   return (
     <div className="pointer-events-none absolute inset-0 z-20 flex flex-col">
-      <div className="flex flex-col gap-2 pt-[max(0.75rem,env(safe-area-inset-top))] pr-[max(0.75rem,env(safe-area-inset-right))] pl-[max(0.75rem,env(safe-area-inset-left))]">
+      <div className="flex flex-col gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))]">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="pointer-events-auto flex min-w-0 flex-wrap items-center gap-2">
             <Link
@@ -605,8 +623,14 @@ export const VillageHUD = memo(function VillageHUD({
               <span aria-hidden className="h-2 w-2 rounded-full bg-[#c65d42]" />
               Village
             </Link>
-            <div className={cn(GLASS, "flex items-center gap-1 rounded-full p-1")}>
-              <div role="radiogroup" aria-label="Mode" className="flex items-center">
+            <div
+              className={cn(GLASS, "flex items-center gap-1 rounded-full p-1")}
+            >
+              <div
+                role="radiogroup"
+                aria-label="Mode"
+                className="flex items-center"
+              >
                 {(["flow", "sandbox"] as const).map((next) => (
                   <button
                     key={next}
@@ -614,7 +638,8 @@ export const VillageHUD = memo(function VillageHUD({
                     role="radio"
                     aria-checked={mode === next}
                     onClick={() => {
-                      if (mode !== next) onDispatch({ type: "set_mode", mode: next });
+                      if (mode !== next)
+                        onDispatch({ type: "set_mode", mode: next });
                     }}
                     className={segmentClass(mode === next)}
                   >
@@ -622,19 +647,6 @@ export const VillageHUD = memo(function VillageHUD({
                   </button>
                 ))}
               </div>
-              {mode === "flow" ? (
-                <span className="inline-flex h-11 items-center gap-1.5 rounded-full bg-[#f4e4c4] px-3 text-xs font-semibold text-[#8a5a22]">
-                  {crowded ? (
-                    <span
-                      role="img"
-                      aria-label="Bottleneck"
-                      className="h-2 w-2 rounded-full bg-amber-500"
-                    />
-                  ) : null}
-                  <span className="tabular-nums">{diagnostics.servedCount}</span>
-                  served
-                </span>
-              ) : null}
             </div>
           </div>
 
@@ -644,7 +656,11 @@ export const VillageHUD = memo(function VillageHUD({
               "pointer-events-auto ml-auto flex shrink-0 items-center rounded-full p-1"
             )}
           >
-            <div role="radiogroup" aria-label="Simulation speed" className="flex items-center">
+            <div
+              role="radiogroup"
+              aria-label="Simulation speed"
+              className="flex items-center"
+            >
               {SPEEDS.map((item) => (
                 <button
                   key={item.speed}
@@ -655,31 +671,51 @@ export const VillageHUD = memo(function VillageHUD({
                   className={segmentClass(speed === item.speed)}
                 >
                   {item.speed === 0 ? (
-                    <Pause aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
+                    <Pause
+                      aria-hidden
+                      className="h-[18px] w-[18px]"
+                      strokeWidth={1.75}
+                    />
                   ) : null}
                   {item.label}
                 </button>
               ))}
             </div>
+            {mode === "sandbox" ? (
+              <>
+                <span aria-hidden className="mx-1 h-6 w-px bg-[#e4d6c4]" />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onDispatch({
+                      type: "set_time_of_day",
+                      timeOfDay: timeOfDay === "day" ? "dusk" : "day",
+                    })
+                  }
+                  aria-label={
+                    timeOfDay === "day" ? "Switch to dusk" : "Switch to day"
+                  }
+                  className={cn(segmentClass(false), "px-3")}
+                >
+                  {timeOfDay === "day" ? (
+                    <Sun
+                      aria-hidden
+                      className="h-[18px] w-[18px]"
+                      strokeWidth={1.75}
+                    />
+                  ) : (
+                    <Moon
+                      aria-hidden
+                      className="h-[18px] w-[18px]"
+                      strokeWidth={1.75}
+                    />
+                  )}
+                  {timeOfDay === "day" ? "Day" : "Dusk"}
+                </button>
+              </>
+            ) : null}
             <span aria-hidden className="mx-1 h-6 w-px bg-[#e4d6c4]" />
-            <button
-              type="button"
-              onClick={() =>
-                onDispatch({
-                  type: "set_time_of_day",
-                  timeOfDay: timeOfDay === "day" ? "dusk" : "day",
-                })
-              }
-              aria-label={timeOfDay === "day" ? "Switch to dusk" : "Switch to day"}
-              className={cn(segmentClass(false), "px-3")}
-            >
-              {timeOfDay === "day" ? (
-                <Sun aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-              ) : (
-                <Moon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-              )}
-              {timeOfDay === "day" ? "Day" : "Dusk"}
-            </button>
+            <VillageRulesPopover />
           </div>
         </div>
 
@@ -705,13 +741,20 @@ export const VillageHUD = memo(function VillageHUD({
               }
               setIslandsOpen(true);
             }}
-            className={cn(GLASS, segmentClass(islandsOpen), "h-11 rounded-full px-3")}
+            className={cn(
+              GLASS,
+              segmentClass(islandsOpen),
+              "h-11 rounded-full px-3"
+            )}
           >
             <Map aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
             Islands
             <ChevronDown
               aria-hidden
-              className={cn("h-4 w-4 transition-transform", islandsOpen && "rotate-180")}
+              className={cn(
+                "h-4 w-4 transition-transform",
+                islandsOpen && "rotate-180"
+              )}
               strokeWidth={1.75}
             />
           </button>
@@ -722,15 +765,27 @@ export const VillageHUD = memo(function VillageHUD({
               copied
                 ? "Link copied"
                 : inRoom
-                  ? `Copy co-op link, ${connectionLabel}`
-                  : "Start a co-op room and copy the link"
+                ? `Copy co-op link, ${connectionLabel}`
+                : "Start a co-op room and copy the link"
             }
-            className={cn(GLASS, "inline-flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold", FOCUS)}
+            className={cn(
+              GLASS,
+              "inline-flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold",
+              FOCUS
+            )}
           >
             {copied ? (
-              <Check aria-hidden className="h-[18px] w-[18px] text-[#2f7d4a]" strokeWidth={1.75} />
+              <Check
+                aria-hidden
+                className="h-[18px] w-[18px] text-[#2f7d4a]"
+                strokeWidth={1.75}
+              />
             ) : (
-              <Users aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
+              <Users
+                aria-hidden
+                className="h-[18px] w-[18px]"
+                strokeWidth={1.75}
+              />
             )}
             Co-op
             {inRoom ? (
@@ -751,154 +806,180 @@ export const VillageHUD = memo(function VillageHUD({
           </span>
         </div>
 
+        {mode === "flow" ? (
+          <PlayStatusStrip
+            world={world}
+            deckState={deckState}
+            simState={simState}
+            diagnostics={diagnostics}
+            heartsPulse={breachBanner !== null}
+            timeOfDay={timeOfDay}
+            onRingDuskBell={onRingDuskBell}
+            onFocusJam={onFocusJam}
+            forecastOpen={forecastOpen}
+            forecastButtonRef={forecastButtonRef}
+            onToggleForecast={() => {
+              setIslandsOpen(false);
+              onForecastOpenChange(!forecastOpen);
+            }}
+          />
+        ) : null}
+
         {children ? (
           <div className="pointer-events-auto self-start">{children}</div>
         ) : null}
+
+        {mode === "flow" && breachBanner ? (
+          <div
+            className="pointer-events-none flex justify-center px-3 pt-1"
+            role="status"
+            aria-live="assertive"
+          >
+            <button
+              type="button"
+              onClick={() => onLocateBreach(breachBanner.gx, breachBanner.gz)}
+              className={cn(
+                FOCUS,
+                "pointer-events-auto inline-flex max-w-lg items-center gap-2 rounded-2xl border border-[#e7b2a8] bg-[#fff1ee]/95 px-3.5 py-1.5 text-left text-xs font-semibold text-[#8d2f2a] shadow-[0_8px_24px_rgba(225,90,74,0.28)] backdrop-blur-md"
+              )}
+              aria-label={`Raider hit your ${breachLabel}. 1 heart lost, ${breachBanner.heartsLeft} left. Locate`}
+            >
+              <span className="min-w-0">
+                Raider hit your {breachLabel}! −1 ♥ — build a Watchtower or Wall
+                near the red buoy
+              </span>
+              <span className="bg-white/85 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#c65d42]">
+                Locate
+              </span>
+            </button>
+          </div>
+        ) : null}
+
+        {dawnBanner ? (
+          <div className="pointer-events-none flex justify-center px-3 pt-1">
+            <p
+              role="status"
+              className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[#f4d48a] bg-[#fff1cc] px-3.5 py-1.5 text-center text-xs font-semibold text-[#7a4b10] shadow-[0_8px_24px_rgba(244,176,74,0.45)]"
+            >
+              <span className="truncate">{dawnMessage}</span>
+            </p>
+          </div>
+        ) : null}
       </div>
 
-      <div className="pb-safe mt-auto flex w-full flex-col items-center gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]">
-        {mode === "flow" ? (
-          <FlowHandDock
-            deckState={deckState}
-            selectedCardId={selectedCardId}
-            servedCount={servedCount}
-            canUndo={canUndo}
-            canRedo={canRedo}
-            onUndo={onUndo}
-            onRedo={onRedo}
-            onSelectCard={onSelectCard}
-            onCycleCard={onCycleCard}
-          />
-        ) : null}
-        {mode === "sandbox" && tool === "build" ? (
-          <div
-            className={cn(
-              GLASS,
-              "pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            )}
+      <div className="pb-safe mt-auto flex w-full items-end gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]">
+        <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
+          {mode === "flow" && inspectedCell ? (
+            <div className="w-full max-w-md">
+              <VillageInspector
+                cell={inspectedCell}
+                world={world}
+                simState={simState}
+                coins={deckState.coins}
+                onClose={() => setInspectedCell(null)}
+                onUpgrade={() => upgradeBuildingAt(inspectedCell)}
+              />
+            </div>
+          ) : null}
+          {mode === "flow" ? (
+            <FlowHandDock
+              deckState={deckState}
+              playKitCards={playKitCards}
+              selectedCardId={selectedCardId}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={onUndo}
+              onRedo={onRedo}
+              onSelectCard={onSelectCard}
+              onCycleCard={onCycleCard}
+            />
+          ) : null}
+          {mode === "sandbox" ? (
+            <VillageSandboxDock
+              tool={tool}
+              setTool={setTool}
+              buildKind={buildKind}
+              setBuildKind={setBuildKind}
+              buildColor={buildColor}
+              setBuildColor={setBuildColor}
+              terraBrush={terraBrush}
+              setTerraBrush={setTerraBrush}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={onUndo}
+              onRedo={onRedo}
+            />
+          ) : null}
+        </div>
+        <div
+          className={cn(
+            GLASS,
+            "pointer-events-auto mb-0.5 flex shrink-0 items-center gap-0.5 rounded-full p-1"
+          )}
+          role="group"
+          aria-label="Camera"
+        >
+          {onStoryView && <StoryViewButton active={false} onClick={onStoryView} />}
+          <button
+            type="button"
+            aria-label="Rotate camera left"
+            onClick={() => onRotateCamera(-Math.PI / 4)}
+            className={CAMERA_NUDGE}
           >
-            {BUILD_KINDS.map((item) => {
-              const Icon = item.icon;
-              const selected = buildKind === item.kind;
-              return (
-                <button
-                  key={item.kind}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setBuildKind(item.kind)}
-                  className={segmentClass(selected)}
-                >
-                  <Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-                  {item.label}
-                </button>
-              );
-            })}
-            <span aria-hidden className="mx-0.5 h-6 w-px shrink-0 bg-[#e4d6c4]" />
-            {VILLAGE_COLORS.map((color) => {
-              const spec = VILLAGE_COLOR_SPECS[color];
-              const selected = buildColor === color;
-              return (
-                <button
-                  key={color}
-                  type="button"
-                  aria-label={spec.label}
-                  aria-pressed={selected}
-                  onClick={() => setBuildColor(color)}
-                  className={cn(
-                    "h-11 w-11 shrink-0 rounded-full shadow-[inset_0_0_0_1px_rgba(60,52,44,0.18)]",
-                    FOCUS,
-                    selected && "ring-2 ring-[#3c342c] ring-offset-2 ring-offset-[#f6efe4]"
-                  )}
-                  style={{ backgroundColor: spec.roofHex }}
-                />
-              );
-            })}
-          </div>
-        ) : null}
-
-        {mode === "sandbox" && tool === "terra" ? (
-          <div
-            className={cn(
-              GLASS,
-              "pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            )}
+            <RotateCcw aria-hidden className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            aria-label="Rotate camera right"
+            onClick={() => onRotateCamera(Math.PI / 4)}
+            className={CAMERA_NUDGE}
           >
-            {TERRA_BRUSHES.map((item) => {
-              const Icon = item.icon;
-              const selected = terraBrush === item.brush;
-              return (
-                <button
-                  key={item.brush}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setTerraBrush(item.brush)}
-                  className={segmentClass(selected)}
-                >
-                  <Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-                  {item.label}
-                </button>
-              );
-            })}
-          </div>
-        ) : null}
-
-        {mode === "sandbox" ? (
-          <p
-            className="pointer-events-none w-max max-w-[calc(100vw-1.5rem)] truncate rounded-full bg-[rgba(255,248,238,0.72)] px-3 py-1.5 text-center text-[11px] font-medium text-[#7a6e62] shadow-[0_4px_16px_rgba(72,52,32,0.08)] backdrop-blur-md sm:text-xs"
-            title={hint}
+            <RotateCw aria-hidden className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            aria-label="Recenter camera"
+            onClick={onResetCamera}
+            className={CAMERA_NUDGE}
           >
-            {hint}
-          </p>
-        ) : null}
-
-        {mode === "sandbox" ? (
-          <div
-            role="toolbar"
-            aria-label="Village tools"
-            className={cn(
-              GLASS,
-              "pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            )}
-          >
-            {TOOLS.map((item) => {
-              const Icon = item.icon;
-              const selected = tool === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setTool(item.id)}
-                  className={segmentClass(selected)}
-                >
-                  <Icon aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-                  {item.label}
-                </button>
-              );
-            })}
-            <span aria-hidden className="mx-0.5 h-6 w-px shrink-0 bg-[#e4d6c4]" />
-            <button
-              type="button"
-              aria-label="Undo"
-              onClick={onUndo}
-              disabled={!canUndo}
-              className={cn(segmentClass(false), "w-11 px-0 disabled:opacity-40")}
-            >
-              <Undo2 aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              aria-label="Redo"
-              onClick={onRedo}
-              disabled={!canRedo}
-              className={cn(segmentClass(false), "w-11 px-0 disabled:opacity-40")}
-            >
-              <Redo2 aria-hidden className="h-[18px] w-[18px]" strokeWidth={1.75} />
-            </button>
-          </div>
-        ) : null}
+            <Compass aria-hidden className="h-4 w-4" strokeWidth={1.75} />
+          </button>
+        </div>
       </div>
       {islandsMenu}
+      {forecastPortal}
+      {mode === "flow" && simState.combat.gameOver ? (
+        <VillageRunOverModal
+          dawnsSurvived={deckState.cycleCount}
+          raidersRepelled={simState.combat.raidersDefeated}
+          peakVillagers={diagnostics.cottageCapacity}
+          onRestartRun={onRestartRun}
+          onSwitchToSandbox={onSwitchToSandbox}
+        />
+      ) : mode === "flow" && victoryReached ? (
+        <VillageRunOverModal
+          victory
+          dawnsSurvived={deckState.cycleCount}
+          raidersRepelled={simState.combat.raidersDefeated}
+          peakVillagers={diagnostics.cottageCapacity}
+          dawnIncome={
+            dawnBanner?.coinsEarned ??
+            getDawnCoinBreakdown(
+              world,
+              simState.combat.breachesThisWave,
+              simState.combat.ruinedBuildingIds
+            ).total
+          }
+          onRestartRun={onRestartRun}
+          onContinueEndless={onContinueEndless}
+        />
+      ) : mode === "flow" && dawnBoonChoices ? (
+        <VillageDawnBoonModal
+          choices={dawnBoonChoices}
+          cycleCount={deckState.cycleCount}
+          onPickBoon={onPickDawnBoon}
+        />
+      ) : null}
     </div>
   );
 });

@@ -923,6 +923,7 @@ const buildFallback = (world: VillageWorld): VillageArchitectResult => {
 };
 
 const presetFromPrompt = (text: string): VillagePresetId | null => {
+  if (/\bwillow[\s_-]*bend\b/.test(text)) return "willow_bend";
   if (/\btwin[\s_-]*rivers?\b/.test(text)) return "twin_rivers";
   if (/\b(keep|castle)\b/.test(text)) return "hilltop_keep";
   if (/\bharbou?r\b/.test(text)) return "harbor_cove";

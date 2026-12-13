@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   CARDS_PER_DUSK,
+  CLEAN_DEFENSE_COIN_BONUS,
+  CYCLES_PER_DAWN,
+  DAWN_COIN_BONUS,
+  DAY_DURATION_SEC,
   DELIVERIES_PER_CARD,
   DUSK_DURATION_SEC,
   EMPTY_HAND_REFILL_SEC,
+  MAX_STORED_CYCLES,
+  PAID_CYCLE_COST,
+  RUN_VICTORY_DAWN,
+  STARTING_COINS,
   VILLAGE_CARD_DEFS,
   VILLAGE_CARD_KINDS,
   VILLAGE_COLORS,
@@ -14,15 +22,25 @@ import {
   advanceDeckState,
   applyVillageCommand,
   buildCommandsForCardPlacement,
+  canAffordCard,
   consumeCardCharge,
+  createFoundingVillage,
   createInitialDeckState,
   cycleCardInHand,
   deriveVillageFeatures,
   drawNextVillageCard,
   getBuildingAt,
+  getDawnChapter,
+  getDawnCoinBreakdown,
+  getDawnTarget,
+  getFortificationBonus,
+  getNewlyUnlockedAtDawn,
+  getPlayKitCost,
   getTileAt,
+  getUnlockedPlayKit,
   getValidCellsForCard,
   isValidCardPlacement,
+  spendCoins,
   tileKey,
   type GridCoord,
   type VillageCard,
@@ -146,50 +164,53 @@ describe("village card catalog", () => {
       "terrace_hill",
     ]);
     expect(VILLAGE_HAND_SIZE).toBe(3);
-    expect(DELIVERIES_PER_CARD).toBe(3);
+    expect(DELIVERIES_PER_CARD).toBe(4);
     expect(EMPTY_HAND_REFILL_SEC).toBe(4);
     expect(CARDS_PER_DUSK).toBe(6);
-    expect(DUSK_DURATION_SEC).toBe(18);
+    expect(DAY_DURATION_SEC).toBe(45);
+    expect(DUSK_DURATION_SEC).toBe(15);
+    expect(CYCLES_PER_DAWN).toBe(1);
+    expect(MAX_STORED_CYCLES).toBe(3);
 
     expect(VILLAGE_CARD_DEFS.cobble_road).toMatchObject({
       label: "Cobble Path",
       maxCharges: 3,
-      subtitle: "Draw 3 road tiles",
+      subtitle: "Draw 3 road tiles · 3-way = Plaza",
     });
     expect(VILLAGE_CARD_DEFS.stone_bridge).toMatchObject({
       label: "Stone Bridge",
       maxCharges: 1,
-      subtitle: "Span water with a bridge",
+      subtitle: "Span water · 2nd bridge clears jams",
     });
     expect(VILLAGE_CARD_DEFS.cottage).toMatchObject({
       label: "Cottage",
       maxCharges: 1,
-      subtitle: "Homes & villagers",
+      subtitle: "2 villagers (+1 next to Pines)",
     });
     expect(VILLAGE_CARD_DEFS.market).toMatchObject({
       label: "Market",
       maxCharges: 1,
-      subtitle: "Trade hub & deliveries",
+      subtitle: "Trade hub (+1 Plaza, +1 color match)",
     });
     expect(VILLAGE_CARD_DEFS.windmill).toMatchObject({
       label: "Windmill",
       maxCharges: 1,
-      subtitle: "Crafts goods & lanterns",
+      subtitle: "Hub · speeds nearby villagers +35%",
     });
     expect(VILLAGE_CARD_DEFS.stone_wall).toMatchObject({
       label: "Stone Wall",
       maxCharges: 3,
-      subtitle: "Fortify · Cross path for gate",
+      subtitle: "Fortify · Cross path for Gate (+1 Dawn)",
     });
     expect(VILLAGE_CARD_DEFS.watchtower).toMatchObject({
       label: "Watchtower",
       maxCharges: 1,
-      subtitle: "Guards the island at dusk",
+      subtitle: "Dusk beacon (+2 Dawn prosperity)",
     });
     expect(VILLAGE_CARD_DEFS.pine_grove).toMatchObject({
       label: "Pine Grove",
       maxCharges: 2,
-      subtitle: "Plant swaying pines",
+      subtitle: "Boosts adjacent Cottages (+1 villager)",
     });
     expect(VILLAGE_CARD_DEFS.terrace_hill).toMatchObject({
       label: "Raise Land",
@@ -200,6 +221,27 @@ describe("village card catalog", () => {
     for (const kind of VILLAGE_CARD_KINDS) {
       expect(VILLAGE_CARD_DEFS[kind].kind).toBe(kind);
     }
+  });
+
+  it("prices every card and the coin economy", () => {
+    expect(STARTING_COINS).toBe(10);
+    expect(PAID_CYCLE_COST).toBe(2);
+    expect(DAWN_COIN_BONUS).toBe(3);
+    expect(
+      Object.fromEntries(
+        VILLAGE_CARD_KINDS.map((kind) => [kind, VILLAGE_CARD_DEFS[kind].cost])
+      )
+    ).toEqual({
+      cobble_road: 1,
+      pine_grove: 2,
+      terrace_hill: 2,
+      cottage: 3,
+      stone_wall: 3,
+      stone_bridge: 4,
+      market: 5,
+      windmill: 5,
+      watchtower: 6,
+    });
   });
 });
 
@@ -291,8 +333,11 @@ describe("createInitialDeckState", () => {
       lastDeliveryMilestone: 0,
       drawProgress: 0,
       emptyRefillTimer: 0,
+      dayElapsed: 0,
       duskRemaining: 0,
       cycleCount: 0,
+      cyclesRemaining: CYCLES_PER_DAWN,
+      coins: STARTING_COINS,
     });
     expect(deck.hand.map((card) => card.kind)).toEqual([
       "cobble_road",
@@ -678,7 +723,7 @@ describe("buildCommandsForCardPlacement", () => {
 });
 
 describe("consumeCardCharge", () => {
-  it("spends charges, completes the card once, and opens Dusk every sixth card", () => {
+  it("spends charges and completes the card once without starting Dusk", () => {
     const deck = createInitialDeckState(3);
     const road = deck.hand[0];
     expect(road?.kind).toBe("cobble_road");
@@ -688,23 +733,29 @@ describe("consumeCardCharge", () => {
     expect(once.cardCompleted).toBe(false);
     expect(once.triggeredDusk).toBe(false);
     expect(once.deck.hand[0]?.charges).toBe(2);
+    expect(once.deck.coins).toBe(STARTING_COINS - 1);
     expect(once.deck.cardsPlayed).toBe(0);
     expect(road.charges).toBe(3);
     expect(deck.hand[0]).toBe(road);
+    expect(deck.coins).toBe(STARTING_COINS);
 
     const twice = consumeCardCharge(once.deck, road.id);
     expect(twice.deck.hand[0]?.charges).toBe(1);
+    expect(twice.deck.coins).toBe(STARTING_COINS - 1);
     expect(twice.cardCompleted).toBe(false);
 
-    const done = consumeCardCharge(twice.deck, road.id);
-    expect(done.cardCompleted).toBe(true);
-    expect(done.triggeredDusk).toBe(false);
-    expect(done.deck.cardsPlayed).toBe(1);
-    expect(done.deck.duskRemaining).toBe(0);
-    expect(done.deck.hand.map((card) => card.id)).toEqual([
-      deck.hand[1]?.id,
-      deck.hand[2]?.id,
-    ]);
+    const stillFree = consumeCardCharge({ ...twice.deck, coins: 0 }, road.id);
+    expect(stillFree.cardCompleted).toBe(true);
+    expect(stillFree.deck.coins).toBe(0);
+    expect(stillFree.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
+    expect(stillFree.deck.hand[0]).toBe(deck.hand[1]);
+    expect(stillFree.deck.hand[1]).toBe(deck.hand[2]);
+    expect(stillFree.deck.hand[2]).toEqual(drawNextVillageCard(3, 3));
+    expect(stillFree.deck.drawCursor).toBe(4);
+    expect(stillFree.deck.cardsPlayed).toBe(1);
+    expect(stillFree.triggeredDusk).toBe(false);
+
+    const done = stillFree;
 
     const missing = consumeCardCharge(done.deck, "missing");
     expect(missing.deck).toBe(done.deck);
@@ -712,38 +763,48 @@ describe("consumeCardCharge", () => {
     expect(missing.triggeredDusk).toBe(false);
   });
 
-  it("triggers Dusk only when the completed card lands on a quiet multiple of six", () => {
-    const bridge = drawNextVillageCard(1, 1);
-    const armed: VillageDeckState = {
-      ...createInitialDeckState(1),
-      cardsPlayed: CARDS_PER_DUSK - 1,
-      hand: [bridge],
+  it("does not start Dusk when six cards are completed", () => {
+    const singles = Array.from({ length: CARDS_PER_DUSK }, (_, index) => {
+      const card = drawNextVillageCard(11, 40 + index);
+      return { ...card, charges: 1 };
+    });
+    let deck: VillageDeckState = {
+      ...createInitialDeckState(11),
+      hand: singles,
+      cardsPlayed: 0,
       duskRemaining: 0,
+      dayElapsed: 12,
+      coins: 100,
     };
-    const dusk = consumeCardCharge(armed, bridge.id);
-    expect(dusk.cardCompleted).toBe(true);
-    expect(dusk.triggeredDusk).toBe(true);
-    expect(dusk.deck.cardsPlayed).toBe(CARDS_PER_DUSK);
-    expect(dusk.deck.duskRemaining).toBe(DUSK_DURATION_SEC);
-    expect(dusk.deck.hand).toEqual([]);
-    expect(armed.hand).toEqual([bridge]);
-    expect(armed.cardsPlayed).toBe(5);
+
+    for (let played = 0; played < CARDS_PER_DUSK; played += 1) {
+      const card = deck.hand[0];
+      expect(card).toBeTruthy();
+      if (!card) return;
+      const result = consumeCardCharge(deck, card.id);
+      expect(result.cardCompleted).toBe(true);
+      expect(result.triggeredDusk).toBe(false);
+      expect(result.deck.duskRemaining).toBe(0);
+      expect(result.deck.dayElapsed).toBe(12);
+      expect(result.deck.cardsPlayed).toBe(played + 1);
+      deck = result.deck;
+    }
+
+    expect(deck.hand).toHaveLength(CARDS_PER_DUSK);
+    expect(deck.cardsPlayed).toBe(CARDS_PER_DUSK);
+    expect(deck.duskRemaining).toBe(0);
 
     const during: VillageDeckState = {
-      ...dusk.deck,
-      cardsPlayed: CARDS_PER_DUSK * 2 - 1,
-      hand: [drawNextVillageCard(1, 4)],
+      ...createInitialDeckState(1),
+      cardsPlayed: 3,
+      hand: [{ ...drawNextVillageCard(1, 4), charges: 1 }],
       duskRemaining: 5,
     };
     const skipped = consumeCardCharge(during, during.hand[0]?.id ?? "");
     expect(skipped.triggeredDusk).toBe(false);
     expect(skipped.deck.duskRemaining).toBe(5);
-    expect(skipped.deck.cardsPlayed).toBe(CARDS_PER_DUSK * 2);
-
-    const after: VillageDeckState = { ...during, duskRemaining: 0 };
-    const again = consumeCardCharge(after, after.hand[0]?.id ?? "");
-    expect(again.triggeredDusk).toBe(true);
-    expect(again.deck.duskRemaining).toBe(DUSK_DURATION_SEC);
+    expect(skipped.deck.cardsPlayed).toBe(4);
+    expect(during.duskRemaining).toBe(5);
   });
 });
 
@@ -756,65 +817,199 @@ describe("cycleCardInHand", () => {
     expect(cycled.hand[0]).toBe(deck.hand[0]);
     expect(cycled.hand[2]).toBe(deck.hand[2]);
     expect(cycled.drawCursor).toBe(4);
+    expect(cycled.cyclesRemaining).toBe(0);
+    expect(cycled.coins).toBe(STARTING_COINS);
     expect(cycled.cardsPlayed).toBe(0);
     expect(deck.drawCursor).toBe(3);
+    expect(deck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
     expect(deck.hand[1]?.kind).toBe("stone_bridge");
     expect(cycleCardInHand(deck, "missing")).toBe(deck);
+
+    const paid = cycleCardInHand(cycled, cycled.hand[0]?.id ?? "");
+    expect(paid.cyclesRemaining).toBe(0);
+    expect(paid.coins).toBe(STARTING_COINS - PAID_CYCLE_COST);
+    expect(paid.drawCursor).toBe(5);
+    expect(paid.hand[0]).toEqual(drawNextVillageCard(9, 4));
+    expect(paid.hand[1]).toBe(cycled.hand[1]);
+    expect(paid.hand[2]).toBe(cycled.hand[2]);
+
+    const broke: VillageDeckState = { ...paid, coins: PAID_CYCLE_COST - 1 };
+    expect(cycleCardInHand(broke, broke.hand[2]?.id ?? "")).toBe(broke);
+  });
+});
+
+describe("coin payments", () => {
+  it("blocks a fresh card the village cannot afford and spends only on the first charge", () => {
+    const deck = createInitialDeckState(3);
+    const road = deck.hand[0];
+    expect(road?.kind).toBe("cobble_road");
+    if (!road) return;
+    const broke: VillageDeckState = { ...deck, coins: 0 };
+    expect(canAffordCard(broke, road)).toBe(false);
+    const blocked = consumeCardCharge(broke, road.id);
+    expect(blocked.deck).toBe(broke);
+    expect(blocked.cardCompleted).toBe(false);
+    expect(blocked.deck.hand[0]?.charges).toBe(road.maxCharges);
+
+    expect(canAffordCard(deck, road)).toBe(true);
+    const paid = consumeCardCharge(deck, road.id);
+    const partial = paid.deck.hand[0];
+    expect(partial?.charges).toBe(road.maxCharges - 1);
+    if (!partial) return;
+    const empty: VillageDeckState = { ...paid.deck, coins: 0 };
+    expect(canAffordCard(empty, partial)).toBe(true);
+    const again = consumeCardCharge(empty, partial.id);
+    expect(again.deck.hand[0]?.charges).toBe(road.maxCharges - 2);
+    expect(again.deck.coins).toBe(0);
+
+    expect(spendCoins(deck, 4)?.coins).toBe(STARTING_COINS - 4);
+    expect(spendCoins(deck, 0)?.coins).toBe(STARTING_COINS);
+    expect(spendCoins(deck, STARTING_COINS + 1)).toBeNull();
+    expect(spendCoins(deck, -1)).toBeNull();
+    expect(spendCoins(deck, Number.NaN)).toBeNull();
+    expect(deck.coins).toBe(STARTING_COINS);
   });
 });
 
 describe("advanceDeckState", () => {
-  it("draws from deliveries until the hand is full and remembers the remainder", () => {
-    const deck: VillageDeckState = {
-      ...createInitialDeckState(8),
-      hand: [createInitialDeckState(8).hand[2] as VillageCard],
-    };
-    const stepped = advanceDeckState(deck, 4, 0.1);
+  it("tracks deliveries without passive daytime coin drip and keeps the hand full", () => {
+    const deck = createInitialDeckState(8);
+    const stepped = advanceDeckState(deck, DELIVERIES_PER_CARD + 1, 0.1);
     expect(stepped.duskEnded).toBe(false);
-    expect(stepped.deck.hand).toHaveLength(2);
-    expect(stepped.deck.hand[1]).toEqual(drawNextVillageCard(8, 3));
-    expect(stepped.deck.lastDeliveryMilestone).toBe(DELIVERIES_PER_CARD);
-    expect(stepped.deck.drawProgress).toBeCloseTo(1 / 3);
-    expect(stepped.deck.drawCursor).toBe(4);
-    expect(stepped.deck.emptyRefillTimer).toBe(0);
-    expect(deck.hand).toHaveLength(1);
+    expect(stepped.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
+    // Untimed Day does not drip infinite coins from passive deliveries.
+    expect(stepped.deck.coins).toBe(STARTING_COINS);
+    expect(stepped.deck.lastDeliveryMilestone).toBe(DELIVERIES_PER_CARD + 1);
+    expect(stepped.deck.drawProgress).toBe(1);
+    expect(stepped.deck.drawCursor).toBe(VILLAGE_HAND_SIZE);
+    expect(deck.coins).toBe(STARTING_COINS);
+    expect(deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
 
-    const full = advanceDeckState(createInitialDeckState(8), 9, 0);
-    expect(full.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
-    expect(full.deck.lastDeliveryMilestone).toBe(0);
-    expect(full.deck.drawProgress).toBe(1);
-    expect(full.deck.drawCursor).toBe(VILLAGE_HAND_SIZE);
-
-    const opened: VillageDeckState = {
-      ...full.deck,
-      hand: full.deck.hand.slice(0, 1),
+    const short: VillageDeckState = {
+      ...deck,
+      hand: [deck.hand[2] as VillageCard],
     };
-    const caught = advanceDeckState(opened, 9, 0);
-    expect(caught.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
-    expect(caught.deck.lastDeliveryMilestone).toBe(DELIVERIES_PER_CARD * 2);
-    expect(caught.deck.drawCursor).toBe(VILLAGE_HAND_SIZE + 2);
-    expect(caught.deck.drawProgress).toBe(1);
-    expect(caught.deck.hand[1]).toEqual(drawNextVillageCard(8, 3));
-    expect(caught.deck.hand[2]).toEqual(drawNextVillageCard(8, 4));
+    const topped = advanceDeckState(short, 4, 0);
+    expect(topped.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
+    expect(topped.deck.hand[0]).toBe(deck.hand[2]);
+    expect(topped.deck.hand[1]).toEqual(drawNextVillageCard(8, 3));
+    expect(topped.deck.hand[2]).toEqual(drawNextVillageCard(8, 4));
+    expect(topped.deck.drawCursor).toBe(VILLAGE_HAND_SIZE + 2);
+    expect(topped.deck.coins).toBe(STARTING_COINS);
+    expect(topped.deck.lastDeliveryMilestone).toBe(4);
+    expect(topped.deck.drawProgress).toBe(1);
+    expect(short.hand).toHaveLength(1);
+
+    const held = advanceDeckState(topped.deck, 4, 0);
+    expect(held.deck.coins).toBe(topped.deck.coins);
+    expect(held.deck.lastDeliveryMilestone).toBe(4);
+    expect(held.deck.drawCursor).toBe(topped.deck.drawCursor);
+
+    const nan = advanceDeckState(deck, Number.NaN, 0);
+    expect(nan.deck.coins).toBe(STARTING_COINS);
+    expect(nan.deck.lastDeliveryMilestone).toBe(0);
   });
 
-  it("refills an empty hand after four seconds without spending a delivery", () => {
+  it("pays the Thronefall-style Dawn breakdown only for road-connected buildings + synergies + clean defense", () => {
+    const world = makeIsland();
+    // Add a hilltop mill (elevation 2 at 13,6) initially unconnected from cottage_a (11,6).
+    world.tiles[tileKey(13, 6)] = tile("hill");
+    world.buildings.mill_hill = {
+      id: "mill_hill",
+      gx: 13,
+      gz: 6,
+      kind: "mill",
+      color: "sage",
+      floors: 1,
+      roofStyle: "gable",
+      rotation: 0,
+    };
+
+    const unconnected = getDawnCoinBreakdown(world, 0);
+    // Only the Hearth anchor (cottage_a) pays until mill_hill is connected by road.
+    expect(unconnected.connectedBuildingCount).toBe(1);
+    expect(unconnected.unconnectedBuildingCount).toBe(1);
+    expect(unconnected.buildingCoins).toBe(1);
+
+    // Connect cottage_a (11,6) to mill_hill (13,6) along row 5.
+    for (let gx = 11; gx <= 13; gx += 1) {
+      world.tiles[tileKey(gx, 5)] = tile("meadow", { hasPath: true });
+    }
+
+    const clean = getDawnCoinBreakdown(world, 0);
+    expect(clean.baseCoins).toBe(DAWN_COIN_BONUS);
+    expect(clean.connectedBuildingCount).toBe(2);
+    expect(clean.unconnectedBuildingCount).toBe(0);
+    // cottage_a (+1) + mill_hill (+1) = 2
+    expect(clean.buildingCoins).toBe(2);
+    // hilltop_breeze on mill_hill (+1 coin)
+    expect(clean.synergyCoins).toBeGreaterThanOrEqual(1);
+    expect(clean.cleanDefenseBonus).toBe(CLEAN_DEFENSE_COIN_BONUS);
+    expect(clean.total).toBe(
+      clean.baseCoins +
+        clean.buildingCoins +
+        clean.synergyCoins +
+        clean.cleanDefenseBonus
+    );
+
+    const breached = getDawnCoinBreakdown(world, 1);
+    expect(breached.cleanDefenseBonus).toBe(0);
+    expect(breached.total).toBe(clean.total - CLEAN_DEFENSE_COIN_BONUS);
+
+    world.buildings.market_lv2 = {
+      id: "market_lv2",
+      gx: 12,
+      gz: 6,
+      kind: "market",
+      color: "ochre",
+      floors: 2,
+      roofStyle: "gable",
+      rotation: 0,
+    };
+    world.buildings.cottage_lv2 = {
+      id: "cottage_lv2",
+      gx: 10,
+      gz: 6,
+      kind: "cottage",
+      color: "terracotta",
+      floors: 2,
+      roofStyle: "gable",
+      rotation: 0,
+    };
+    const raised = getDawnCoinBreakdown(world, 1);
+    // cottage_a +1, mill_hill +1, market_lv2 +4 (2 base + 2 floors), cottage_lv2 +2
+    expect(raised.buildingCoins).toBe(breached.buildingCoins + 6);
+    world.buildings.market_lv2 = {
+      ...world.buildings.market_lv2,
+      floors: 1,
+    };
+    const flatMarket = getDawnCoinBreakdown(world, 1);
+    expect(flatMarket.buildingCoins).toBe(raised.buildingCoins - 2);
+
+    const deck = { ...createInitialDeckState(5), duskRemaining: 0.5 };
+    const dawn = advanceDeckState(deck, 0, 1, clean.total);
+    expect(dawn.duskEnded).toBe(true);
+    expect(dawn.deck.coins).toBe(STARTING_COINS + clean.total);
+  });
+
+  it("tops an empty hand up to three cards immediately", () => {
     const empty: VillageDeckState = {
       ...createInitialDeckState(2),
       hand: [],
-      emptyRefillTimer: 0,
+      emptyRefillTimer: 3.9,
     };
-    const partial = advanceDeckState(empty, 0, 1.5);
-    expect(partial.deck.hand).toHaveLength(0);
-    expect(partial.deck.emptyRefillTimer).toBe(1.5);
-    expect(partial.deck.drawCursor).toBe(VILLAGE_HAND_SIZE);
-    expect(partial.duskEnded).toBe(false);
-
-    const refilled = advanceDeckState(partial.deck, 0, 2.5);
-    expect(refilled.deck.hand).toEqual([drawNextVillageCard(2, 3)]);
-    expect(refilled.deck.emptyRefillTimer).toBe(0);
-    expect(refilled.deck.lastDeliveryMilestone).toBe(0);
-    expect(refilled.deck.drawCursor).toBe(4);
+    const filled = advanceDeckState(empty, 0, 0);
+    expect(filled.duskEnded).toBe(false);
+    expect(filled.deck.hand).toEqual([
+      drawNextVillageCard(2, 3),
+      drawNextVillageCard(2, 4),
+      drawNextVillageCard(2, 5),
+    ]);
+    expect(filled.deck.drawCursor).toBe(6);
+    expect(filled.deck.emptyRefillTimer).toBe(0);
+    expect(filled.deck.lastDeliveryMilestone).toBe(0);
+    expect(filled.deck.coins).toBe(STARTING_COINS);
+    expect(empty.hand).toEqual([]);
 
     const holding: VillageDeckState = {
       ...createInitialDeckState(2),
@@ -823,16 +1018,7 @@ describe("advanceDeckState", () => {
     const reset = advanceDeckState(holding, 0, 1);
     expect(reset.deck.emptyRefillTimer).toBe(0);
     expect(reset.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
-
-    const raced: VillageDeckState = {
-      ...createInitialDeckState(2),
-      hand: [],
-      emptyRefillTimer: 3.9,
-    };
-    const delivered = advanceDeckState(raced, DELIVERIES_PER_CARD, 1);
-    expect(delivered.deck.hand).toEqual([drawNextVillageCard(2, 3)]);
-    expect(delivered.deck.emptyRefillTimer).toBe(0);
-    expect(delivered.deck.lastDeliveryMilestone).toBe(DELIVERIES_PER_CARD);
+    expect(reset.deck.drawCursor).toBe(VILLAGE_HAND_SIZE);
   });
 
   it("ends Dusk into Dawn, deals a bonus card when there is room, and can stack with a refill", () => {
@@ -845,6 +1031,7 @@ describe("advanceDeckState", () => {
     expect(ticking.duskEnded).toBe(false);
     expect(ticking.deck.duskRemaining).toBe(9.75);
     expect(ticking.deck.cycleCount).toBe(2);
+    expect(ticking.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
     expect(ticking.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
 
     const ending = advanceDeckState(
@@ -860,17 +1047,21 @@ describe("advanceDeckState", () => {
     expect(ending.duskEnded).toBe(true);
     expect(ending.deck.duskRemaining).toBe(0);
     expect(ending.deck.cycleCount).toBe(2);
+    expect(ending.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN + 1);
     expect(ending.deck.hand).toHaveLength(3);
     expect(ending.deck.hand[2]).toEqual(drawNextVillageCard(4, 3));
     expect(ending.deck.drawCursor).toBe(4);
-    expect(ending.deck.drawProgress).toBe(0);
+    expect(ending.deck.drawProgress).toBe(1);
+    expect(ending.deck.coins).toBe(STARTING_COINS + DAWN_COIN_BONUS);
 
     const full = advanceDeckState({ ...base, duskRemaining: 0.2 }, 0, 1);
     expect(full.duskEnded).toBe(true);
     expect(full.deck.cycleCount).toBe(1);
+    expect(full.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN + 1);
     expect(full.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
     expect(full.deck.drawCursor).toBe(VILLAGE_HAND_SIZE);
     expect(full.deck.cardsPlayed).toBe(0);
+    expect(full.deck.coins).toBe(STARTING_COINS + DAWN_COIN_BONUS);
 
     const both: VillageDeckState = {
       ...base,
@@ -882,14 +1073,316 @@ describe("advanceDeckState", () => {
     const stacked = advanceDeckState(both, 0, 0.6);
     expect(stacked.duskEnded).toBe(true);
     expect(stacked.deck.cycleCount).toBe(1);
+    expect(stacked.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN + 1);
     expect(stacked.deck.duskRemaining).toBe(0);
     expect(stacked.deck.emptyRefillTimer).toBe(0);
     expect(stacked.deck.hand).toEqual([
       drawNextVillageCard(4, 3),
       drawNextVillageCard(4, 4),
+      drawNextVillageCard(4, 5),
     ]);
-    expect(stacked.deck.drawCursor).toBe(5);
+    expect(stacked.deck.drawCursor).toBe(6);
+    expect(stacked.deck.coins).toBe(STARTING_COINS + DAWN_COIN_BONUS);
     expect(both.hand).toEqual([]);
     expect(both.cycleCount).toBe(0);
+    expect(both.cyclesRemaining).toBe(CYCLES_PER_DAWN);
+  });
+
+  it("refills a spent cycle bank at Dawn and never stores more than three", () => {
+    const base = createInitialDeckState(4);
+    const emptied: VillageDeckState = {
+      ...base,
+      cyclesRemaining: 0,
+      duskRemaining: 0.2,
+    };
+    const restored = advanceDeckState(emptied, 0, 1);
+    expect(restored.duskEnded).toBe(true);
+    expect(restored.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
+
+    const banked: VillageDeckState = {
+      ...base,
+      cyclesRemaining: 2,
+      duskRemaining: 0.2,
+    };
+    const filled = advanceDeckState(banked, 0, 1);
+    expect(filled.deck.cyclesRemaining).toBe(MAX_STORED_CYCLES);
+
+    const capped: VillageDeckState = {
+      ...base,
+      cyclesRemaining: MAX_STORED_CYCLES,
+      duskRemaining: 0.2,
+    };
+    const held = advanceDeckState(capped, 0, 1);
+    expect(held.duskEnded).toBe(true);
+    expect(held.deck.cycleCount).toBe(1);
+    expect(held.deck.cyclesRemaining).toBe(MAX_STORED_CYCLES);
+    expect(capped.cyclesRemaining).toBe(MAX_STORED_CYCLES);
+  });
+
+  it("keeps Day untimed until the Dusk Bell is rung, then ends Dusk after 15s into Dawn", () => {
+    const base = createInitialDeckState(4);
+    const waiting = advanceDeckState(base, 0, DAY_DURATION_SEC + 30);
+    expect(waiting.duskStarted).toBe(false);
+    expect(waiting.duskEnded).toBe(false);
+    expect(waiting.deck.dayElapsed).toBeCloseTo(DAY_DURATION_SEC + 30);
+    expect(waiting.deck.duskRemaining).toBe(0);
+    expect(waiting.deck.cycleCount).toBe(0);
+
+    const frozen = advanceDeckState(waiting.deck, 0, Number.NaN);
+    expect(frozen.duskStarted).toBe(false);
+    expect(frozen.deck.dayElapsed).toBe(waiting.deck.dayElapsed);
+    expect(advanceDeckState(waiting.deck, 0, -3).deck.dayElapsed).toBe(
+      waiting.deck.dayElapsed
+    );
+
+    const startedDeck: VillageDeckState = {
+      ...waiting.deck,
+      dayElapsed: 0,
+      duskRemaining: DUSK_DURATION_SEC,
+    };
+    expect(startedDeck.dayElapsed).toBe(0);
+    expect(startedDeck.duskRemaining).toBe(DUSK_DURATION_SEC);
+    expect(startedDeck.cycleCount).toBe(0);
+    expect(startedDeck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
+    expect(startedDeck.coins).toBe(STARTING_COINS);
+    expect(startedDeck.hand).toHaveLength(VILLAGE_HAND_SIZE);
+    expect(base.dayElapsed).toBe(0);
+    expect(base.duskRemaining).toBe(0);
+
+    const midDusk = advanceDeckState(
+      { ...startedDeck, dayElapsed: 10 },
+      0,
+      1
+    );
+    expect(midDusk.duskStarted).toBe(false);
+    expect(midDusk.duskEnded).toBe(false);
+    expect(midDusk.deck.dayElapsed).toBe(10);
+    expect(midDusk.deck.duskRemaining).toBe(DUSK_DURATION_SEC - 1);
+
+    const short: VillageDeckState = {
+      ...startedDeck,
+      hand: startedDeck.hand.slice(0, 2),
+      cyclesRemaining: MAX_STORED_CYCLES - CYCLES_PER_DAWN,
+      cycleCount: 2,
+    };
+    const ended = advanceDeckState(short, 0, DUSK_DURATION_SEC);
+    expect(ended.duskStarted).toBe(false);
+    expect(ended.duskEnded).toBe(true);
+    expect(ended.deck.duskRemaining).toBe(0);
+    expect(ended.deck.dayElapsed).toBe(0);
+    expect(ended.deck.cycleCount).toBe(3);
+    expect(ended.deck.cyclesRemaining).toBe(MAX_STORED_CYCLES);
+    expect(ended.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
+    expect(ended.deck.coins).toBe(STARTING_COINS + DAWN_COIN_BONUS);
+    expect(ended.deck.hand[2]).toEqual(drawNextVillageCard(4, VILLAGE_HAND_SIZE));
+    expect(ended.deck.drawCursor).toBe(VILLAGE_HAND_SIZE + 1);
+    expect(short.hand).toHaveLength(2);
+    expect(short.cycleCount).toBe(2);
+
+    const capped = advanceDeckState(
+      {
+        ...startedDeck,
+        cyclesRemaining: MAX_STORED_CYCLES,
+        cycleCount: 4,
+      },
+      0,
+      DUSK_DURATION_SEC
+    );
+    expect(capped.duskEnded).toBe(true);
+    expect(capped.duskStarted).toBe(false);
+    expect(capped.deck.cycleCount).toBe(5);
+    expect(capped.deck.cyclesRemaining).toBe(MAX_STORED_CYCLES);
+    expect(capped.deck.dayElapsed).toBe(0);
+    expect(capped.deck.duskRemaining).toBe(0);
+    expect(capped.deck.hand).toHaveLength(VILLAGE_HAND_SIZE);
+    expect(capped.deck.drawCursor).toBe(startedDeck.drawCursor);
+  });
+});
+
+describe("dawn milestones", () => {
+  it("names each of the five founding dawns, then an endless meadow", () => {
+    expect(RUN_VICTORY_DAWN).toBe(5);
+    expect(getDawnChapter(0)).toEqual({
+      day: 1,
+      title: "Founding",
+      subtitle: "Raise the first lane and lantern",
+    });
+    expect(getDawnChapter(1)).toEqual({
+      day: 2,
+      title: "The Crossing",
+      subtitle: "Span the brook and open the market",
+    });
+    expect(getDawnChapter(2)).toEqual({
+      day: 3,
+      title: "Harvest Mill",
+      subtitle: "Harness the hillside breeze",
+    });
+    expect(getDawnChapter(3)).toEqual({
+      day: 4,
+      title: "Crow Gale",
+      subtitle: "Guard the roofs against the skies",
+    });
+    expect(getDawnChapter(4)).toEqual({
+      day: 5,
+      title: "Solstice Siege",
+      subtitle: "Hold the meadow through the grand dusk",
+    });
+    expect(getDawnChapter(5)).toEqual({
+      day: 6,
+      title: "Endless Meadow",
+      subtitle: "Grow your storybook village freely",
+    });
+    expect(getDawnChapter(8)).toEqual({
+      day: 9,
+      title: "Endless Meadow",
+      subtitle: "Grow your storybook village freely",
+    });
+  });
+
+  it("raises the dawn target with each survived cycle", () => {
+    expect(getDawnTarget(0)).toBe(12);
+    expect(getDawnTarget(1)).toBe(31);
+    expect(getDawnTarget(2)).toBe(56);
+    expect(getDawnTarget(3)).toBe(87);
+    expect(getDawnTarget(-4)).toBe(12);
+  });
+
+  it("scores one prosperity per gate and two per watchtower", () => {
+    const world = makeIsland();
+    expect(getFortificationBonus(world)).toBe(0);
+
+    const gated = applyAll(
+      world,
+      buildCommandsForCardPlacement(world, testCard("stone_wall"), {
+        gx: 6,
+        gz: 6,
+      })
+    );
+    expect(getFortificationBonus(gated)).toBe(1);
+
+    const fortified = applyAll(
+      gated,
+      buildCommandsForCardPlacement(gated, testCard("watchtower", "ochre"), {
+        gx: 8,
+        gz: 12,
+      })
+    );
+    expect(getFortificationBonus(fortified)).toBe(3);
+
+    const walledOnly: VillageWorld = {
+      ...world,
+      tiles: {
+        ...world.tiles,
+        [tileKey(8, 8)]: tile("meadow", { hasWall: true, hasPath: false }),
+      },
+      buildings: {
+        tower_a: {
+          id: "tower_a",
+          gx: 8,
+          gz: 8,
+          kind: "tower",
+          color: "harbor",
+          floors: 2,
+          roofStyle: "gable",
+          rotation: 0,
+        },
+        tower_b: {
+          id: "tower_b",
+          gx: 9,
+          gz: 9,
+          kind: "tower",
+          color: "ochre",
+          floors: 2,
+          roofStyle: "gable",
+          rotation: 0,
+        },
+      },
+    };
+    expect(getFortificationBonus(walledOnly)).toBe(4);
+  });
+});
+
+describe("founding village and progressive play kit", () => {
+  it("starts a Play run with 1 pre-placed Town Hall, no bridges, and natural coastal bluffs", () => {
+    const world = createFoundingVillage();
+    expect(world.mode).toBe("flow");
+    const buildings = Object.values(world.buildings);
+    expect(buildings).toHaveLength(1);
+    expect(buildings[0]?.kind).toBe("town_center");
+    const features = deriveVillageFeatures(world);
+    expect(features.bridges).toHaveLength(0);
+    expect(Object.keys(features.wallMasks)).toHaveLength(0);
+  });
+
+  it("unlocks the streamlined Play build kit progressively across Dawns without terraforming", () => {
+    expect(getUnlockedPlayKit(0)).toEqual([
+      "cottage",
+      "stone_wall",
+      "watchtower",
+    ]);
+    expect(getNewlyUnlockedAtDawn(0)).toEqual([]);
+
+    expect(getUnlockedPlayKit(1)).toEqual([
+      "cottage",
+      "stone_wall",
+      "watchtower",
+      "stone_bridge",
+      "market",
+    ]);
+    expect(getNewlyUnlockedAtDawn(1)).toEqual(["stone_bridge", "market"]);
+
+    expect(getUnlockedPlayKit(2)).toEqual([
+      "cottage",
+      "stone_wall",
+      "watchtower",
+      "stone_bridge",
+      "market",
+      "windmill",
+    ]);
+    expect(getNewlyUnlockedAtDawn(2)).toEqual(["windmill"]);
+    expect(getNewlyUnlockedAtDawn(3)).toEqual([]);
+  });
+
+  it("automatically weaves a desire-path cobble lane when placing a building in Play mode", () => {
+    const world = createFoundingVillage();
+    const card: VillageCard = {
+      id: "auto_road_cottage",
+      kind: "cottage",
+      color: "sage",
+      charges: 1,
+      maxCharges: 1,
+    };
+    const cmds = buildCommandsForCardPlacement(world, card, { gx: 4, gz: 10 });
+    expect(cmds.some((c) => c.type === "place_building")).toBe(true);
+    expect(cmds.some((c) => c.type === "draw_path")).toBe(true);
+  });
+
+  it("docks Dawn coin payout for buildings ruined during Dusk", () => {
+    const world = createFoundingVillage();
+    const withCottage = applyVillageCommand(world, {
+      type: "place_building",
+      id: "c_west",
+      gx: 5,
+      gz: 9,
+      kind: "cottage",
+      color: "sage",
+    });
+    const full = getDawnCoinBreakdown(withCottage, 0);
+    const ruined = getDawnCoinBreakdown(withCottage, 1, ["c_west"]);
+    expect(ruined.ruinedBuildingCount).toBe(1);
+    expect(ruined.buildingCoins).toBeLessThan(full.buildingCoins);
+  });
+
+  it("prices walls at 1 coin per tile with balanced Day-1 structures", () => {
+    expect(getPlayKitCost("cobble_road")).toBe(1);
+    expect(getPlayKitCost("stone_wall")).toBe(1);
+    expect(getPlayKitCost("pine_grove")).toBe(1);
+    expect(getPlayKitCost("terrace_hill")).toBe(1);
+    // Starting coins (10) can buy a Cottage (3) + Watchtower (5) + 2 wall tiles (2)
+    expect(
+      getPlayKitCost("cottage") +
+        getPlayKitCost("watchtower") +
+        getPlayKitCost("stone_wall") * 2
+    ).toBeLessThanOrEqual(STARTING_COINS);
   });
 });

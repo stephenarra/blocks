@@ -19,6 +19,7 @@ import {
 import type { VillagePeerCursor, VillageTerraBrush, VillageTool } from "./useVillageStore";
 
 export interface VillageInteractionProps {
+  painted?: boolean;
   world: VillageWorld;
   tool: VillageTool;
   buildKind: VillageBuildingKind;
@@ -32,6 +33,8 @@ export interface VillageInteractionProps {
   selectedCard?: VillageCard | null;
   validCardCells?: Set<string>;
   onPlayCardAt?: (cell: GridCoord) => boolean;
+  onInspectCell?: (cell: GridCoord | null) => void;
+  onClearCardSelection?: () => void;
 }
 
 const ISLAND_PLANE = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.28);
@@ -84,6 +87,21 @@ const BRUSH_CARD_KINDS: ReadonlySet<VillageCard["kind"]> = new Set([
   "pine_grove",
   "terrace_hill",
 ]);
+
+const INSPECT_TAP_PX = 7;
+const PLAY_TAP_PX = 8;
+const DESELECT_TAP_PX = 6;
+
+type TapKind = "inspect" | "play" | "deselect";
+
+type TapCandidate = {
+  pointerId: number;
+  clientX: number;
+  clientY: number;
+  cell: GridCoord | null;
+  kind: TapKind;
+  moved: number;
+};
 
 const ignoreRaycast = () => undefined;
 
@@ -202,6 +220,32 @@ function raycastVillagePlane(
   });
 }
 
+// The illustrated facades face the camera. Use the projected facade on
+// taps so the door and windows select the same cell as the foundation.
+// Drawing strokes continue to target the ground behind the illustration.
+function facadeCell(world:VillageWorld,camera:THREE.Camera,hit:THREE.Vector3):GridCoord|null{
+ const projection=hit.clone().project(camera);
+ const base=new THREE.Vector3();
+ const right=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);
+ let closest=Infinity;
+ let cell:GridCoord|null=null;
+ for(const b of Object.values(world.buildings)){
+ const [x,z]=gridToWorldXZ(b.gx,b.gz,world.width,world.height);
+ base.set(x,elevationToWorldY(getTileAt(world,b.gx,b.gz).elevation),z);
+ const distance=base.distanceTo(camera.position);
+ if(distance>=closest)continue;
+ const screen=base.clone().project(camera);
+ const unit=base.add(right).project(camera).x-screen.x;
+ const dx=(projection.x-screen.x)/unit;
+ const dy=(projection.y-screen.y)/unit*camera.projectionMatrix.elements[0]!/camera.projectionMatrix.elements[5]!;
+ const halfWidth=b.kind==="mill"||b.kind==="tower"?.52:.83;
+ if(Math.abs(dx)>halfWidth||dy<-.12||dy>1.37+.1*(b.floors-1))continue;
+ closest=distance;
+ cell={gx:b.gx,gz:b.gz};
+ }
+ return cell;
+}
+
 const projectCell = (
   event: { clientX: number; clientY: number },
   camera: THREE.Camera,
@@ -282,6 +326,7 @@ function PeerCursorMark({
 }
 
 export function VillageInteraction({
+  painted=false,
   world,
   tool,
   buildKind,
@@ -294,6 +339,8 @@ export function VillageInteraction({
   selectedCard = null,
   validCardCells,
   onPlayCardAt,
+  onInspectCell,
+  onClearCardSelection,
 }: VillageInteractionProps) {
   const camera = useThree((state) => state.camera);
   const gl = useThree((state) => state.gl);
@@ -309,6 +356,8 @@ export function VillageInteraction({
     selectedCard,
     validCardCells,
     onPlayCardAt,
+    onInspectCell,
+    onClearCardSelection,
   });
   propsRef.current = {
     world,
@@ -322,12 +371,15 @@ export function VillageInteraction({
     selectedCard,
     validCardCells,
     onPlayCardAt,
+    onInspectCell,
+    onClearCardSelection,
   };
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
   const glRef = useRef(gl);
   glRef.current = gl;
   const strokeRef = useRef<Stroke | null>(null);
+  const tapCandidateRef = useRef<TapCandidate | null>(null);
   const pointersRef = useRef(new Set<number>());
 
   const hover = useCallback((cell: GridCoord | null) => {
@@ -402,6 +454,45 @@ export function VillageInteraction({
     },
     [releasePointer]
   );
+
+  const discardTap = useCallback((pointerId: number | null) => {
+    const tap = tapCandidateRef.current;
+    if (!tap) return;
+    if (pointerId !== null && tap.pointerId !== pointerId) return;
+    tapCandidateRef.current = null;
+  }, []);
+
+  const finishTap = useCallback((event: { pointerId: number; clientX: number; clientY: number }) => {
+    const tap = tapCandidateRef.current;
+    if (!tap || tap.pointerId !== event.pointerId) return;
+    tapCandidateRef.current = null;
+    const dist = Math.max(
+      tap.moved,
+      Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY)
+    );
+    const props = propsRef.current;
+    if (tap.kind === "deselect") {
+      if (dist >= DESELECT_TAP_PX) return;
+      if (props.world.mode !== "flow" || !props.selectedCard) return;
+      props.onClearCardSelection?.();
+      return;
+    }
+    if (tap.kind === "inspect") {
+      if (dist >= INSPECT_TAP_PX || !tap.cell) return;
+      const cell = tap.cell;
+      const building = getBuildingAt(props.world, cell.gx, cell.gz);
+      const tile = getTileAt(props.world, cell.gx, cell.gz);
+      const bridge = tile.terrain === "water" && tile.hasPath;
+      props.onInspectCell?.(building || bridge || tile.hasPath ? cell : null);
+      return;
+    }
+    if (dist >= PLAY_TAP_PX || !tap.cell) return;
+    if (props.world.mode !== "flow" || !props.selectedCard) return;
+    if (BRUSH_CARD_KINDS.has(props.selectedCard.kind)) return;
+    const key = tileKey(tap.cell.gx, tap.cell.gz);
+    if (!props.validCardCells?.has(key)) return;
+    props.onPlayCardAt?.(tap.cell);
+  }, []);
 
   const moveStroke = useCallback(
     (cell: GridCoord, clientY: number) => {
@@ -483,6 +574,9 @@ export function VillageInteraction({
     (cell: GridCoord, event: ThreeEvent<PointerEvent>) => {
       const props = propsRef.current;
       if (props.world.mode === "flow") {
+        const card = props.selectedCard ?? null;
+        const brush = card !== null && BRUSH_CARD_KINDS.has(card.kind);
+        if (!card || !brush) return;
         props.isDrawingRef.current = true;
         hover(cell);
         try {
@@ -490,9 +584,7 @@ export function VillageInteraction({
         } catch {
           // Capture can fail if the pointer was already released.
         }
-        const card = props.selectedCard ?? null;
         const play = props.onPlayCardAt;
-        const brush = card !== null && BRUSH_CARD_KINDS.has(card.kind);
         const key = tileKey(cell.gx, cell.gz);
         const visited = new Set<string>([key]);
         let remaining = brush && card ? card.charges : 0;
@@ -615,7 +707,10 @@ export function VillageInteraction({
     const onCanvasDown = (event: PointerEvent) => {
       if (event.pointerType !== "touch") return;
       pointersRef.current.add(event.pointerId);
-      if (pointersRef.current.size > 1) cancelStroke(null);
+      if (pointersRef.current.size > 1) {
+        tapCandidateRef.current = null;
+        cancelStroke(null);
+      }
     };
     const onCanvasUp = (event: PointerEvent) => {
       if (event.pointerType !== "touch") return;
@@ -626,6 +721,11 @@ export function VillageInteraction({
     element.addEventListener("pointercancel", onCanvasUp, true);
 
     const onMove = (event: PointerEvent) => {
+      const tap = tapCandidateRef.current;
+      if (tap && event.pointerId === tap.pointerId) {
+        const travel = Math.hypot(event.clientX - tap.clientX, event.clientY - tap.clientY);
+        if (travel > tap.moved) tap.moved = travel;
+      }
       const stroke = strokeRef.current;
       if (!stroke || event.pointerId !== stroke.pointerId) return;
       const cell = projectCell(event, cameraRef.current, glRef.current.domElement);
@@ -638,14 +738,17 @@ export function VillageInteraction({
     };
     const onUp = (event: PointerEvent) => {
       pointersRef.current.delete(event.pointerId);
+      finishTap(event);
       endStroke(event.pointerId, event.clientY, true);
     };
     const onCancel = (event: PointerEvent) => {
       pointersRef.current.delete(event.pointerId);
+      discardTap(event.pointerId);
       cancelStroke(event.pointerId);
     };
     const onBlur = () => {
       pointersRef.current.clear();
+      tapCandidateRef.current = null;
       const stroke = strokeRef.current;
       if (!stroke) return;
       cancelStroke(stroke.pointerId);
@@ -663,22 +766,80 @@ export function VillageInteraction({
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("blur", onBlur);
     };
-  }, [cancelStroke, endStroke, hover, moveStroke]);
+  }, [cancelStroke, discardTap, endStroke, finishTap, hover, moveStroke]);
 
   const onPointerDown = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
       pointersRef.current.add(event.pointerId);
       if (pointersRef.current.size !== 1) {
+        tapCandidateRef.current = null;
         cancelStroke(null);
         return;
       }
+      const props = propsRef.current;
+      const playMode = props.world.mode === "flow";
+      const pickFacade=painted&&(playMode?!props.selectedCard:props.tool==="build"||props.tool==="erase");
+      const cell = (pickFacade?facadeCell(props.world,cameraRef.current,event.point):null)??worldXZToGrid(event.point.x, event.point.z);
+      if (
+        event.button === 2 &&
+        event.pointerType !== "touch" &&
+        playMode &&
+        props.selectedCard
+      ) {
+        tapCandidateRef.current = {
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          cell,
+          kind: "deselect",
+          moved: 0,
+        };
+        return;
+      }
       if (event.pointerType !== "touch" && event.button !== 0) return;
-      const cell = worldXZToGrid(event.point.x, event.point.z);
+      if (playMode) {
+        const card = props.selectedCard ?? null;
+        if (!card) {
+          tapCandidateRef.current = {
+            pointerId: event.pointerId,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            cell,
+            kind: "inspect",
+            moved: 0,
+          };
+          if (cell) hover(cell);
+          return;
+        }
+        const brush = BRUSH_CARD_KINDS.has(card.kind);
+        const key = cell ? tileKey(cell.gx, cell.gz) : null;
+        const valid = key !== null && (props.validCardCells?.has(key) ?? false);
+        if (brush) {
+          if (!cell || !valid) {
+            if (cell) hover(cell);
+            return;
+          }
+          tapCandidateRef.current = null;
+          event.stopPropagation();
+          startStroke(cell, event);
+          return;
+        }
+        tapCandidateRef.current = {
+          pointerId: event.pointerId,
+          clientX: event.clientX,
+          clientY: event.clientY,
+          cell,
+          kind: "play",
+          moved: 0,
+        };
+        if (cell) hover(cell);
+        return;
+      }
       if (!cell) return;
       event.stopPropagation();
       startStroke(cell, event);
     },
-    [cancelStroke, startStroke]
+    [cancelStroke, hover, startStroke,painted]
   );
 
   const onPointerMove = useCallback(
@@ -693,9 +854,10 @@ export function VillageInteraction({
   const onPointerUp = useCallback(
     (event: ThreeEvent<PointerEvent>) => {
       pointersRef.current.delete(event.pointerId);
+      finishTap(event);
       endStroke(event.pointerId, event.clientY, true);
     },
-    [endStroke]
+    [endStroke, finishTap]
   );
 
   const onPointerLeave = useCallback(() => {

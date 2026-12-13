@@ -11,6 +11,7 @@ export const VILLAGE_FOLIAGE_KINDS = ["none", "trees", "flowers"] as const;
 export type VillageFoliage = (typeof VILLAGE_FOLIAGE_KINDS)[number];
 
 export const VILLAGE_BUILDING_KINDS = [
+  "town_center",
   "cottage",
   "market",
   "mill",
@@ -37,6 +38,7 @@ export type VillageMode = (typeof VILLAGE_MODES)[number];
 
 export const VILLAGE_PRESETS = [
   "meadow_island",
+  "willow_bend",
   "twin_rivers",
   "harbor_cove",
   "hilltop_keep",

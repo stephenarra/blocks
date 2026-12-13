@@ -44,12 +44,23 @@ All scene data and mutations flow through `packages/core`:
 - **Yjs Codec (`src/yjs.ts`)**: `createEmptyYDoc`, `createEmptyEncodedDocument`, `encodeYDoc`, `decodeYDoc`, `readSceneStateFromYDoc`, `decodeSceneState`, `encodeSceneState`.
   - Persisted models in Postgres (`Model.data`) are base64-encoded Yjs updates whose root map is `YJS_ROOT_MAP` (`"scene"`, schema `version: 2`).
 
+## Village Engine (`@blocks/core/village` & `apps/web/src/components/village/`)
+
+The playable watercolor village lives alongside the voxel editor:
+- **Core domain (`packages/core/src/village/`)**: Zero-UI simulation & rules (`schema.ts`, `catalog.ts`, `rules.ts`, `economy.ts`, `visits.ts`, `combat.ts`, `cards.ts`, `synergies.ts`, `pathfinding.ts`, `gardens.ts`). Play mode uses a pre-placed `town_center` (game over only when its HP reaches 0), landscape-dictated approach coves, auto-woven cobble roads, and cozy Dawn auto-repair for ruined buildings/bridges.
+- **3D Watercolor Renderer (`apps/web/src/components/village/`)**:
+  - **Art direction (non-negotiable)**: True 360° 3D **Beatrix Potter × Redwall** storybook watercolor craft using `Paint` (`crossing/paint.ts`) vertex-colored geometries + sepia inverted-hull ink outlines (`watercolor3D.ts`). **Never use 2.5D rotating standees or flat wallpapered boxes.**
+  - **Woodland Critters (`critters/`)**: Clothed woodland villagers (Rabbit, Badger, Hedgehog, Otter) with deterministic procedural traits (`critterTraits.ts`), cached 4-species × 3-outfit geometry kit (`critterKit.ts`), articulated rigs (`critterRig.ts`), and 3-layer procedural animation (`critterAnimator.ts`). Wild meadow animals in `LivingNature3D.tsx` remain unclothed for scale contrast.
+  - **Cached Kit Pattern**: Build procedural `Paint` geometries once per scene inside kit builders (`storybook3DKit.ts`, `critters/critterKit.ts`, `treeKit.ts`, `riverBridge.ts`, `townHallKit.ts`) and expose `dispose()`. Never allocate `new Paint()` per villager or per frame.
+  - Before editing 3D village kits or critters, read `.agents/skills/village-craft/SKILL.md`.
+
 ## Verification Commands
 
 Always run the hermetic check suite before finishing a change (requires no Docker, Postgres, or Redis):
 
 ```bash
-SKIP_ENV_VALIDATION=1 npm run check  # Runs typecheck + lint + test:unit across all workspaces via Turborepo
+npm run check          # Typecheck + lint + test:unit across all workspaces (env flags baked in)
+npm run check:village  # Fast targeted loop: @blocks/core build + village core tests + web typecheck + village web tests
 ```
 
 Individual commands:
@@ -63,6 +74,11 @@ npm run test:e2e     # Playwright e2e tests (requires Postgres and running web/w
 npm run test:smoke   # Playwright sync & save smoke test (apps/web/playwright/sync-save.spec.ts)
 npm run doctor       # One-command stack diagnostic (local by default; pass -- --prod [--model <id>])
 ```
+
+- **Local tooling notes**:
+  - Node `>=22.12.0` (`.nvmrc` pins `22.24.0`). `npm run check` and `npm run test:unit` automatically set `SKIP_ENV_VALIDATION=1` and `NODE_OPTIONS=--experimental-require-module` for shells that still default to older Node 22.x.
+  - After changing exports in `packages/core`, run `npm --workspace=@blocks/core run build` before running `web` typecheck or Vitest directly (`turbo` handles this automatically).
+  - `rg` (ripgrep) may not be installed; use `grep -rn` scoped to `apps/web/src packages/core/src` (avoid scanning `.next/` or `node_modules/`).
 
 ## Debugging & Diagnosis Playbook
 

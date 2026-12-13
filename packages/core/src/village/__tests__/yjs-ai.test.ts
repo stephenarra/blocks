@@ -284,6 +284,7 @@ describe("village yjs", () => {
       servedCount: 4,
       cardsPlayed: 2,
       duskRemaining: 9.5,
+      dayElapsed: 22.5,
       cycleCount: 1,
       drawCursor: 6,
     });
@@ -293,6 +294,7 @@ describe("village yjs", () => {
       servedCount: 4,
       cardsPlayed: 2,
       duskRemaining: 9.5,
+      dayElapsed: 22.5,
       cycleCount: 1,
     });
     syncDocs(docA, docB);
@@ -314,8 +316,19 @@ describe("village yjs", () => {
       servedCount: 5,
       cardsPlayed: 3,
       duskRemaining: 2,
+      dayElapsed: 22.5,
       cycleCount: 1,
     });
+
+    const rewound = updateVillageGameStateInYDoc(docA, { dayElapsed: 4 });
+    expect(rewound.dayElapsed).toBe(4);
+    expect(rewound.servedCount).toBe(5);
+    expect(rewound.duskRemaining).toBe(2);
+    updateVillageGameStateInYDoc(docA, { dayElapsed: Number.NaN });
+    updateVillageGameStateInYDoc(docA, { dayElapsed: -2 });
+    expect(readVillageGameStateFromYDoc(docA).dayElapsed).toBe(4);
+    syncDocs(docA, docB);
+    expect(readVillageGameStateFromYDoc(docB).dayElapsed).toBe(4);
 
     const first = claimNextDeckCursorInYDoc(docA);
     const second = claimNextDeckCursorInYDoc(docA);
@@ -349,6 +362,7 @@ describe("village yjs", () => {
     game.set("servedCount", -3);
     game.set("cardsPlayed", Number.NaN);
     game.set("duskRemaining", Number.POSITIVE_INFINITY);
+    game.set("dayElapsed", Number.NaN);
     game.set("drawCursor", 4);
     root.set("game", game);
     expect(readVillageGameStateFromYDoc(messy)).toEqual({
@@ -391,6 +405,7 @@ describe("village architect", () => {
     ]);
     expect(summary.presets).toEqual([
       "meadow_island",
+      "willow_bend",
       "twin_rivers",
       "harbor_cove",
       "hilltop_keep",

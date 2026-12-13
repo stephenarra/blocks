@@ -12,14 +12,15 @@
     "start": "turbo run start",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
-    "test:unit": "turbo run test:unit",
+    "test:unit": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module turbo run test:unit",
     "test:e2e": "turbo run test:e2e",
     "test:smoke": "npm --workspace=web run test:e2e -- playwright/sync-save.spec.ts",
     "doctor": "node scripts/doctor.mjs",
     "db:up": "docker compose up -d --wait && npm run db:migrate",
     "db:migrate": "turbo run db:migrate:deploy",
     "test": "npm run test:unit",
-    "check": "turbo run typecheck lint test:unit",
+    "check": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module turbo run typecheck lint test:unit",
+    "check:village": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module sh -c 'npm --workspace=@blocks/core run build && npm --workspace=@blocks/core run test:unit -- src/village && npm --workspace=web run typecheck && npm --workspace=web run test:frontend -- src/test/critters.test.ts src/test/villageBuildings.test.ts src/test/villageKits.test.ts src/test/waterfront.test.ts src/test/gardenKit.test.ts src/test/doorsteps.test.ts src/test/cottageWear.test.ts'",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
   },
   "devDependencies": {
@@ -29,7 +30,7 @@
     "typescript": "^5.7.3"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.12.0"
   },
   "packageManager": "npm@10.9.9"
 }

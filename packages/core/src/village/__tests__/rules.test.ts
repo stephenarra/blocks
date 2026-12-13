@@ -924,6 +924,38 @@ describe("deriveVillageFeatures", () => {
     ]);
   });
 
+  it("orients a bridge across a curving brook bend along its connected paths and banks", () => {
+    // Diagonal brook bend: water at (5,4), (5,5), (4,6); land on E (6,5), W (4,5), and S (5,6)
+    const world = applyAll(freshMeadow(), [
+      {
+        type: "paint_terrain",
+        cells: [
+          { gx: 5, gz: 4 },
+          { gx: 5, gz: 5 },
+          { gx: 4, gz: 6 },
+        ],
+        terrain: "water",
+      },
+      {
+        type: "draw_path",
+        cells: [
+          { gx: 4, gz: 5 },
+          { gx: 5, gz: 5 },
+          { gx: 6, gz: 5 },
+        ],
+      },
+    ]);
+
+    expect(deriveVillageFeatures(world).bridges).toEqual([
+      {
+        gx: 5,
+        gz: 5,
+        orientation: "ew",
+        deckY: elevationToWorldY(1),
+      },
+    ]);
+  });
+
   it("derives a gate from Path × Wall, perpendicular when the wall is a single post", () => {
     const walled = applyAll(freshMeadow(), [
       {

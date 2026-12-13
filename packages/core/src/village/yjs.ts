@@ -278,6 +278,7 @@ export interface VillageRoomGameState {
   servedCount: number;
   cardsPlayed: number;
   duskRemaining: number;
+  dayElapsed: number;
   cycleCount: number;
 }
 
@@ -287,6 +288,7 @@ export const DEFAULT_VILLAGE_GAME_STATE: VillageRoomGameState = {
   servedCount: 0,
   cardsPlayed: 0,
   duskRemaining: 0,
+  dayElapsed: 0,
   cycleCount: 0,
 };
 
@@ -296,6 +298,7 @@ const GAME_FIELDS = [
   "servedCount",
   "cardsPlayed",
   "duskRemaining",
+  "dayElapsed",
   "cycleCount",
 ] as const;
 
@@ -323,6 +326,7 @@ const readGameMap = (game: Y.Map<unknown>): VillageRoomGameState => ({
   servedCount: readGameField(game, "servedCount"),
   cardsPlayed: readGameField(game, "cardsPlayed"),
   duskRemaining: readGameField(game, "duskRemaining"),
+  dayElapsed: readGameField(game, "dayElapsed"),
   cycleCount: readGameField(game, "cycleCount"),
 });
 
@@ -375,6 +379,10 @@ const mergeGamePatch = (
     next.duskRemaining = patch.duskRemaining;
   }
 
+  if (isFiniteNonNegative(patch.dayElapsed)) {
+    next.dayElapsed = patch.dayElapsed;
+  }
+
   return next;
 };
 
@@ -382,7 +390,8 @@ const mergeGamePatch = (
  * Merges a game-state patch inside one transaction.
  * `servedCount`, `cardsPlayed`, `drawCursor`, and `cycleCount` only move
  * forward, unless `deckSeed` changes and resets the run. `duskRemaining`
- * accepts any finite value clamped to `>= 0`.
+ * and `dayElapsed` accept any finite value at or above `0`. A new
+ * `deckSeed` resets both to `0` before the rest of the patch is applied.
  */
 export const updateVillageGameStateInYDoc = (
   ydoc: Y.Doc,
