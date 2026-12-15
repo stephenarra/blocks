@@ -13,6 +13,19 @@ type Layout = {
 };
 
 const layouts: Partial<Record<VillageBuilding["kind"], Layout>> = {
+  town_center: {
+    entry: [0.425, 1.02],
+    beds: [
+      [-0.81, 0.67, 0.22],
+      [-0.49, 0.68, 0.15],
+      [-0.18, 0.68, 0.16],
+    ],
+    lights: [
+      [0.425, 1.08, 0.77, 1],
+      [-0.49, 0.72, 0.56, 0.66],
+      [0.37, -0.72, 0.48, 0.59],
+    ],
+  },
   cottage: {
     entry: [0.425, 1.02],
     beds: [

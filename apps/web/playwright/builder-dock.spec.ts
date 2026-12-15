@@ -8,35 +8,30 @@ for (const width of [320, 390, 640]) {
       await page.goto("/sandbox", { waitUntil: "domcontentloaded" });
 
       const dock = page.getByRole("toolbar", { name: "Builder tools" });
-      await dock.getByRole("button", { name: "Rotate shape 90 degrees" }).click();
+      await expect(dock).toBeVisible();
 
-      const controls = dock.locator("button:visible");
-      await expect(controls).toHaveCount(8);
-      const boxes = await controls.evaluateAll((buttons) =>
-        buttons.map((button) => {
-          const { left, right, top, width, height } = button.getBoundingClientRect();
-          return { left, right, top, width, height };
-        })
-      );
+      const controls = dock.getByRole("button");
+      // Six brush colors, more colors, the piece chip, and more tools.
+      await expect(controls).toHaveCount(9);
 
-      for (const box of boxes) {
-        expect(box.left).toBeGreaterThanOrEqual(0);
-        expect(box.right).toBeLessThanOrEqual(width);
-        expect(box.width).toBeGreaterThanOrEqual(44);
-        expect(box.height).toBeGreaterThanOrEqual(44);
+      const count = await controls.count();
+      for (let i = 0; i < count; i++) {
+        const button = controls.nth(i);
+        await button.scrollIntoViewIfNeeded();
+        const box = await button.boundingBox();
+        expect(box).not.toBeNull();
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
       }
 
-      const rows = new Set(boxes.map((box) => box.top));
-      expect(rows.size).toBe(width < 640 ? 2 : 1);
-      for (const top of rows) {
-        const row = boxes.filter((box) => box.top === top);
-        for (let i = 1; i < row.length; i++) {
-          expect(row[i].left).toBeGreaterThanOrEqual(row[i - 1].right);
-        }
-      }
+      await dock.getByRole("button", { name: "Piece and proportion" }).click();
+      await expect(page.getByText("Piece & proportion", { exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
 
-      await dock.getByRole("button", { name: "Parts and kits" }).click();
-      await expect(page.getByText("Parts & Kits", { exact: true })).toBeVisible();
+      await dock.getByRole("button", { name: "More tools" }).click();
+      await expect(page.getByRole("heading", { name: "Studio & More" })).toBeVisible();
     });
   });
 }

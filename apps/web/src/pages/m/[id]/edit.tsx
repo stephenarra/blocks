@@ -2,7 +2,6 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/router";
 
 import { api } from "@/utils/api";
-import { useEffect } from "react";
 
 const Editor = dynamic(() => import("@/components/editor"), { ssr: false });
 
@@ -10,16 +9,12 @@ export default function EditModel() {
   const router = useRouter();
   const id = router.query.id as string;
 
-  // force only fetch once
-  const { data: model, refetch } = api.model.get.useQuery(
+  // Stay enabled so a rename can refresh this cache. The editor store only
+  // rebuilds when the id changes, so a refetch does not reset the scene.
+  const { data: model } = api.model.get.useQuery(
     { id },
-    { enabled: false }
+    { enabled: Boolean(id), staleTime: Infinity }
   );
-  useEffect(() => {
-    if (id) {
-      refetch();
-    }
-  }, [id, refetch]);
 
   if (!model) return null;
 

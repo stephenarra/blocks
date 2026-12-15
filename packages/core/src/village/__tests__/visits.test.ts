@@ -84,6 +84,28 @@ describe("porch to market", () => {
       expect(sim.doorstepTrips).toEqual({});
     }
   );
+  it("swings the home door open as a courier steps out to the lane", () => {
+    const { world, house, sim } = trip(0);
+    let state = sim;
+    let peakWhileDeparting = 0;
+    let sawDeparture = false;
+    for (let tick = 0; tick < 340; tick += 1) {
+      state = stepVillageSim(state, world, 0.1);
+      if (
+        state.agents.some(
+          (agent) => agent.homeId === house.id && agent.visit?.stage === "depart"
+        )
+      ) {
+        sawDeparture = true;
+        peakWhileDeparting = Math.max(
+          peakWhileDeparting,
+          state.doors[house.id]?.open ?? 0
+        );
+      }
+    }
+    expect(sawDeparture).toBe(true);
+    expect(peakWhileDeparting).toBeGreaterThan(0.8);
+  });
   it("cancels an interrupted exchange without payment and releases the stall", () => {
     const { world, sim } = trip();
     let state = sim;

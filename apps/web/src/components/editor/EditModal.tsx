@@ -39,15 +39,28 @@ export const EditModal = ({
 
   const { data: model } = api.model.get.useQuery({ id });
   useEffect(() => {
-    setForm((value) => ({
-      name: model?.name || "",
-      published: model?.published || false,
-    }));
-  }, [model]);
+    if (!showModal || !model) return;
+    setForm({
+      name: model.name || "",
+      published: Boolean(model.published),
+    });
+    // Seed when the dialog opens. A later cache update must not wipe a name
+    // the user is still typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showModal]);
 
   const updateModel = api.model.update.useMutation({
-    onSuccess: () => {
-      utils.model.get.invalidate();
+    onSuccess: (updated) => {
+      utils.model.get.setData({ id }, (current) =>
+        current
+          ? {
+              ...current,
+              name: updated.name,
+              published: updated.published,
+            }
+          : current
+      );
+      void utils.model.get.invalidate({ id });
     },
     onError: (e) => {
       toast(e.message);

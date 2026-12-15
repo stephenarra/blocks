@@ -41,7 +41,7 @@ async function capture() {
         renderer.render = (scene, camera) => {
           render(scene, camera);
           const model = scene.getObjectByName(
-            market ? "village-market" : "hero-glb-cottage"
+            market ? "hero-glb-market" : "hero-glb-cottage"
           );
           if (!model || !("isPerspectiveCamera" in camera)) return;
           // Studio cameras bypass the game frame loop. Use the close mesh for
@@ -177,10 +177,8 @@ async function capture() {
       );
       return;
     }
-    if (market) {
-      await page.getByRole("button", { name: "Islands", exact: true }).click();
-      await page.getByRole("menuitem", { name: "Willow Bend" }).click();
-    }
+    await page.getByRole("button", { name: "Islands", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Willow Bend" }).click();
     for (const time of ["day", "dusk"]) {
       if (time === "dusk") {
         await page

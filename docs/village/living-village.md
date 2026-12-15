@@ -13,7 +13,8 @@ This close-up comes from a review camera aimed at the live exchange. It uses the
 | System | Current behaviour | Limits |
 | --- | --- | --- |
 | [Navigation](../../packages/core/src/village/pathfinding.ts) | The web store reuses the path graph for an unchanged world snapshot. Each graph caches local approaches by building and lane entry. Edits replace the snapshot. | Callers editing a world in place must rebuild the graph. Sparse legacy maps with no building ground retain lane service. |
-| [Physical layout](../../packages/core/src/village/visits.ts) | Web and core share the same building transform. Segment tests account for rotated footprints, posts, bench, crates, vendor and a pedestrian margin. A short local search connects the road to a threshold or stall. | The bounds approximate the art. The clearance describes a pedestrian, not a cart. Mill and tower bounds are coarse. |
+| [Physical layout](../../packages/core/src/village/visits.ts) | Web and core share the same building transform. Segment tests account for rotated footprints, posts, bench, crates, vendor and a pedestrian margin. A short local search connects the road to a threshold or stall. New buildings turn their front toward the nearest lane, the auto road leaves from that frontage cell, and the path graph tries the front door first. | The bounds approximate the art. The clearance describes a pedestrian, not a cart. Mill and tower bounds are coarse. |
+| [Doors](../../packages/core/src/village/simulation.ts) | Each home's hinged door is a spring in the simulation: it swings open while a resident is near the threshold and closes after they leave. It pauses with the sim and resets with it. | Only the hero cottage mesh has an animated leaf. Other building kinds keep their authored facade. |
 | [Trip](../../packages/core/src/village/economy.ts) | Depart, take the lane, approach, exchange for 1.15 seconds, leave, retrace the lane and climb home. One visitor uses the stall. Others wait along the final road segment. The existing delivery event scores once at the end of the exchange. New chats require a clear sight line. | No general crowd solver. When a route closes or an endpoint moves, the simulation can retire the courier and redispatch outstanding demand. An interrupted exchange earns nothing. |
 | [Acting](../../apps/web/src/components/village/critters/critterAnimator.ts) | Clothed woodland critters lean in and pass the basket halfway through the exchange. Painted walkers use the simulated position directly. | The vendor stays at the stall. The house has no simulated interior. |
 | [Environmental history](../../apps/web/src/components/village/cottageWear.ts) | Each completed coin delivery polishes the home tread up to 24 deliveries, independent of point bonuses. Each wall samples nearby water at placement or terrain change. Damp follows the bank when the building turns. | Wear is local to the simulation run. It resets with the simulation and is neither saved nor synchronized. The water effect represents exposure, not accumulated rainfall. |
@@ -34,7 +35,7 @@ The [garden tests](../../packages/core/src/village/__tests__/gardens.test.ts) co
 
 ## Design goals for the next places
 
-The [First Crossing review](../VILLAGE.md) includes historical observations and a separate playable scene. Verify each behaviour in the editable village before treating it as shared.
+Verify each behaviour in the [editable village](../VILLAGE.md) with the regular Play and Sandbox controls.
 
 ## Author a place once
 

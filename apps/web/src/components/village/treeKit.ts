@@ -633,6 +633,31 @@ function addWillowCrown(
   }
 }
 
+/** Connect the pollarded study trunk to the live crown with tapering branches. */
+export function buildWillowBoughs() {
+  const wood = new Paint();
+  const random = seeded(491);
+  for (let i = 0; i < 8; i++) {
+    const a = tau * i / 8 + .12 * random();
+    const dx = Math.cos(a), dz = Math.sin(a);
+    const top = 2.18 + random() * .34;
+    const fork: Point = [.43 * dx, 1.83, .43 * dz];
+    const curve = curveThrough([
+      [0, 1.08, 0], fork,
+      [.82 * dx + .22, top, .82 * dz],
+      [1.23 * dx + .18, 1.96 + .23 * random(), 1.23 * dz],
+    ]);
+    addSwept(wood, {
+      curve, steps: 9, sides: 6, twist: .34,
+      radius: t => .012 + .081 * (1-t) ** 1.5,
+      tint: boughBark,
+    });
+    const tip = curve.getPoint(.62);
+    wood.rod("#786345", tip.toArray(), [tip.x + .36 * dz, top+.22, tip.z-.35 * dx], .032, .009, 5);
+  }
+  return assemble(wood, "willow-boughs");
+}
+
 export function buildWeepingWillow(): { trunk: T.BufferGeometry; crown: T.BufferGeometry } {
   const random = seeded(919);
   const wood = new Paint();

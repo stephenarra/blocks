@@ -195,8 +195,6 @@ interface LifeKit {
   boatHull: THREE.BoxGeometry;
   boatBow: THREE.ConeGeometry;
   boatSeat: THREE.BoxGeometry;
-  birdBody: THREE.SphereGeometry;
-  birdWing: THREE.BoxGeometry;
   grassTuft: THREE.BufferGeometry;
   reed: THREE.BufferGeometry;
   lily: THREE.BufferGeometry;
@@ -399,8 +397,6 @@ const createLifeKit = (): LifeKit => {
     boatHull: translatedBox(0.1, 0.048, 0.22, 0, 0.008, -0.02),
     boatBow: boatBowGeometry(),
     boatSeat: translatedBox(0.072, 0.012, 0.03, 0, 0.042, -0.01),
-    birdBody: new THREE.SphereGeometry(1, 8, 6),
-    birdWing: new THREE.BoxGeometry(0.11, 0.012, 0.04),
     grassTuft: createGrassTuftGeometry(),
     reed: createReedGeometry(),
     lily: createLilyGeometry(),
@@ -1058,36 +1054,6 @@ const OAK_CLUSTERS: readonly CanopyCluster[] = [
   { position: [0.08, 0.74, 0.07], scale: [0.24, 0.16, 0.22], sun: 0.84 },
   { position: [-0.02, 0.88, -0.01], scale: [0.18, 0.14, 0.2], sun: 0.98 },
 ];
-
-const BIRD_LAYOUT = [
-  { radius: 5.4, height: 4.55, speed: 0.15, flap: 3.4, scale: 1 },
-  { radius: 6.35, height: 5.15, speed: 0.12, flap: 2.9, scale: 0.86 },
-  { radius: 7.15, height: 4.8, speed: 0.17, flap: 3.8, scale: 1.06 },
-  { radius: 5.75, height: 5.65, speed: 0.11, flap: 2.6, scale: 0.74 },
-  { radius: 6.85, height: 5.35, speed: 0.14, flap: 3.2, scale: 0.94 },
-  { radius: 4.85, height: 4.3, speed: 0.18, flap: 4.1, scale: 0.8 },
-] as const;
-
-interface BirdSpec {
-  radius: number;
-  height: number;
-  speed: number;
-  flap: number;
-  scale: number;
-  phase: number;
-}
-
-const flockFor = (seed: number): BirdSpec[] => {
-  const count = 4 + (hash32(`birds:${seed}`) % 3);
-  return BIRD_LAYOUT.slice(0, count).map((bird, index) => ({
-    radius: bird.radius,
-    height: bird.height,
-    speed: bird.speed,
-    flap: bird.flap,
-    scale: bird.scale,
-    phase: unit(hash32(`bird-phase:${seed}:${index}`)) * Math.PI * 2,
-  }));
-};
 
 interface BoatPlacement {
   id: string;
@@ -2050,103 +2016,6 @@ function StorybookBoats({
       <primitive object={hull} />
       <primitive object={bow} />
       <primitive object={seat} />
-    </group>
-  );
-}
-
-function StorybookBirds({
-  birds,
-  kit,
-  body,
-  wing,
-}: {
-  birds: BirdSpec[];
-  kit: LifeKit;
-  body: THREE.Material;
-  wing: THREE.Material;
-}) {
-  const bodies = useMemo(
-    () => createInstances(kit.birdBody, body, birds.length, false),
-    [birds.length, body, kit.birdBody]
-  );
-  const left = useMemo(
-    () => createInstances(kit.birdWing, wing, birds.length, false),
-    [birds.length, kit.birdWing, wing]
-  );
-  const right = useMemo(
-    () => createInstances(kit.birdWing, wing, birds.length, false),
-    [birds.length, kit.birdWing, wing]
-  );
-  useEffect(
-    () => () => {
-      bodies?.dispose();
-      left?.dispose();
-      right?.dispose();
-    },
-    [bodies, left, right]
-  );
-
-  const pose = useCallback(
-    (time: number) => {
-      if (!bodies || !left || !right) return;
-      for (let index = 0; index < birds.length; index += 1) {
-        const bird = birds[index];
-        if (!bird) continue;
-        const angle = time * bird.speed + bird.phase;
-        const x = Math.cos(angle) * bird.radius;
-        const z = Math.sin(angle) * bird.radius;
-        const y = bird.height + Math.sin(time * 0.33 + bird.phase) * 0.16;
-        const heading = Math.atan2(-Math.sin(angle), Math.cos(angle));
-        const flap = Math.sin(time * bird.flap + bird.phase);
-        scratch.position.set(x, y, z);
-        scratch.rotation.set(flap * 0.05, heading, Math.cos(angle) * 0.06);
-        scratch.scale.set(1, 1, 1);
-        scratch.updateMatrix();
-        scratchInner.position.set(0, 0, 0);
-        scratchInner.rotation.set(0, 0, 0);
-        scratchInner.scale.set(
-          bird.scale * 0.04,
-          bird.scale * 0.018,
-          bird.scale * 0.058
-        );
-        scratchInner.updateMatrix();
-        scratchMatrix.multiplyMatrices(scratch.matrix, scratchInner.matrix);
-        bodies.setMatrixAt(index, scratchMatrix);
-        const lift = 0.42 + flap * 0.5;
-        const half = 0.055 * bird.scale;
-        const poseWing = (side: 1 | -1, mesh: THREE.InstancedMesh) => {
-          const rz = side === 1 ? lift : Math.PI - lift;
-          scratchPart.position.set(Math.cos(rz) * half, Math.sin(rz) * half, 0);
-          scratchPart.rotation.set(0, 0, rz);
-          scratchPart.scale.set(bird.scale, bird.scale, bird.scale);
-          scratchPart.updateMatrix();
-          composed.multiplyMatrices(scratch.matrix, scratchPart.matrix);
-          mesh.setMatrixAt(index, composed);
-        };
-        poseWing(1, left);
-        poseWing(-1, right);
-      }
-      bodies.instanceMatrix.needsUpdate = true;
-      left.instanceMatrix.needsUpdate = true;
-      right.instanceMatrix.needsUpdate = true;
-    },
-    [birds, bodies, left, right]
-  );
-
-  useLayoutEffect(() => {
-    pose(0);
-  }, [pose]);
-
-  useFrame(({ clock }) => {
-    pose(clock.elapsedTime);
-  });
-
-  if (!bodies || !left || !right) return null;
-  return (
-    <group name="village-birds">
-      <primitive object={bodies} />
-      <primitive object={left} />
-      <primitive object={right} />
     </group>
   );
 }
@@ -3439,7 +3308,6 @@ export function VillageLife({
     () => collectBoats(world, features.shorelines, field),
     [features.shorelines, field, world]
   );
-  const birds = useMemo(() => flockFor(world.seed), [world.seed]);
 
   const wood = getSurfaceTexture("wood");
   const trunk = useStoryMaterial(
@@ -3776,33 +3644,6 @@ export function VillageLife({
       .sort((a, b) => a.id.localeCompare(b.id));
   }, [world]);
 
-  const birdBody = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: "#c4a574",
-        roughness: 0.72,
-        metalness: 0,
-      }),
-    []
-  );
-  const birdWing = useMemo(
-    () =>
-      new THREE.MeshStandardMaterial({
-        color: "#f6f0e4",
-        roughness: 0.64,
-        metalness: 0,
-        side: THREE.DoubleSide,
-      }),
-    []
-  );
-  useEffect(
-    () => () => {
-      birdBody.dispose();
-      birdWing.dispose();
-    },
-    [birdBody, birdWing]
-  );
-
   useFrame(() => {
     const agents = (simStateRef ?? heldSim).current.agents;
     for (const agent of agents) {
@@ -3867,7 +3708,6 @@ export function VillageLife({
         timeOfDay={timeOfDay}
       />
       <StorybookBoats boats={boats} kit={kit} wood={boatWood} />
-      <StorybookBirds birds={birds} kit={kit} body={birdBody} wing={birdWing} />
       {simState.agents.map((agent) => (
         <Villager
           key={agent.id}

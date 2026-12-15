@@ -7,6 +7,7 @@ import {
   getTileAt,
   isInVillageBounds,
   tileKey,
+  type GridCoord,
   type VillageBuilding,
   type VillageBuildingKind,
   type VillageColorId,
@@ -18,6 +19,7 @@ import {
   type VillageTile,
   type VillageWorld,
 } from "./schema";
+import { bestBuildingRotation } from "./visits";
 
 /**
  * Hand-authored Cozy Village rules.
@@ -922,12 +924,14 @@ export const createFoundingVillage = (seed = 42): VillageWorld => {
 /**
  * Computes a short, organic desire-path cobble lane connecting a newly placed
  * building (or bridgehead) to the nearest existing village road or Town Hall.
+ * When a frontage cell is supplied, the lane leaves from the door side only.
  * Never carves through open water, occupied buildings, or un-gated walls.
  */
 export const computeAutoRoadCells = (
   world: VillageWorld,
   origin: { gx: number; gz: number },
-  maxSteps = 10
+  maxSteps = 10,
+  frontage?: GridCoord
 ): Array<{ gx: number; gz: number }> => {
   if (!isInVillageBounds(origin.gx, origin.gz, world.width, world.height)) {
     return [];
@@ -945,33 +949,58 @@ export const computeAutoRoadCells = (
     }
   }
 
-  // Already touching an existing road or the Town Hall? No extra road needed.
-  for (const step of CARDINALS) {
-    const nx = origin.gx + step.dx;
-    const nz = origin.gz + step.dz;
-    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-    const neighbor = getTileAt(world, nx, nz);
-    if (neighbor.hasPath) return [];
-    if (anchor && nx === anchor.gx && nz === anchor.gz) return [];
-  }
-
   const originKey = tileKey(origin.gx, origin.gz);
+  const adjacentToAnchor = (cell: GridCoord): boolean =>
+    anchor !== null &&
+    Math.abs(cell.gx - anchor.gx) + Math.abs(cell.gz - anchor.gz) === 1;
+  const passable = (cell: GridCoord): boolean => {
+    if (!isInVillageBounds(cell.gx, cell.gz, world.width, world.height)) {
+      return false;
+    }
+    const key = tileKey(cell.gx, cell.gz);
+    if (key === originKey || buildingAtCell.has(key)) return false;
+    const tile = getTileAt(world, cell.gx, cell.gz);
+    if (tile.terrain === "water" && !tile.hasPath) return false;
+    if (tile.hasWall && !tile.hasPath) return false;
+    return true;
+  };
+
+  const seeds: GridCoord[] = [];
+  if (frontage) {
+    if (passable(frontage)) {
+      if (
+        getTileAt(world, frontage.gx, frontage.gz).hasPath ||
+        adjacentToAnchor(frontage)
+      ) {
+        return [];
+      }
+      seeds.push(frontage);
+    }
+  }
+  if (seeds.length === 0) {
+    // Without a usable frontage, fall back to the nearest open side.
+    for (const step of CARDINALS) {
+      const nx = origin.gx + step.dx;
+      const nz = origin.gz + step.dz;
+      if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
+      const neighbor = getTileAt(world, nx, nz);
+      if (neighbor.hasPath) return [];
+      if (adjacentToAnchor({ gx: nx, gz: nz })) return [];
+      const cell = { gx: nx, gz: nz };
+      if (passable(cell)) seeds.push(cell);
+    }
+  }
+  if (seeds.length === 0) return [];
+
   const visited = new Set<string>([originKey]);
   const parent = new Map<string, string>();
   const queue: Array<{ gx: number; gz: number; dist: number }> = [];
-
-  for (const step of CARDINALS) {
-    const nx = origin.gx + step.dx;
-    const nz = origin.gz + step.dz;
-    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-    const nKey = tileKey(nx, nz);
-    const tile = getTileAt(world, nx, nz);
-    if (tile.terrain === "water" && !tile.hasPath) continue;
-    if (buildingAtCell.has(nKey)) continue;
-    if (tile.hasWall && !tile.hasPath) continue;
-    visited.add(nKey);
-    parent.set(nKey, originKey);
-    queue.push({ gx: nx, gz: nz, dist: 1 });
+  for (const seed of seeds) {
+    const key = tileKey(seed.gx, seed.gz);
+    if (visited.has(key)) continue;
+    visited.add(key);
+    parent.set(key, originKey);
+    queue.push({ gx: seed.gx, gz: seed.gz, dist: 1 });
   }
 
   let goalKey: string | null = null;
@@ -982,17 +1011,9 @@ export const computeAutoRoadCells = (
     const currentKey = tileKey(current.gx, current.gz);
     const currentTile = getTileAt(world, current.gx, current.gz);
 
-    if (currentTile.hasPath) {
+    if (currentTile.hasPath || adjacentToAnchor(current)) {
       goalKey = currentKey;
       break;
-    }
-    if (anchor) {
-      const dAnchor =
-        Math.abs(current.gx - anchor.gx) + Math.abs(current.gz - anchor.gz);
-      if (dAnchor === 1) {
-        goalKey = currentKey;
-        break;
-      }
     }
     if (current.dist >= maxSteps) continue;
 
@@ -1002,10 +1023,8 @@ export const computeAutoRoadCells = (
       if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
       const nKey = tileKey(nx, nz);
       if (visited.has(nKey)) continue;
-      const tile = getTileAt(world, nx, nz);
-      if (tile.terrain === "water" && !tile.hasPath) continue;
-      if (buildingAtCell.has(nKey)) continue;
-      if (tile.hasWall && !tile.hasPath) continue;
+      const cell = { gx: nx, gz: nz };
+      if (!passable(cell)) continue;
       visited.add(nKey);
       parent.set(nKey, currentKey);
       queue.push({ gx: nx, gz: nz, dist: current.dist + 1 });
@@ -1016,9 +1035,9 @@ export const computeAutoRoadCells = (
   const cells: Array<{ gx: number; gz: number }> = [];
   let cursor: string | undefined = goalKey;
   while (cursor && cursor !== originKey) {
-    const [gxStr, gzStr] = cursor.split(",");
-    const gx = Number(gxStr);
-    const gz = Number(gzStr);
+    const parsed = cursor.split(",");
+    const gx = Number(parsed[0]);
+    const gz = Number(parsed[1]);
     if (Number.isInteger(gx) && Number.isInteger(gz)) {
       const tile = getTileAt(world, gx, gz);
       if (!tile.hasPath && !buildingAtCell.has(cursor)) {
@@ -1157,7 +1176,8 @@ const placeBuilding = (
     color: command.color,
     floors: command.floors ?? 1,
     roofStyle: command.roofStyle ?? defaultRoof(command.kind),
-    rotation: command.rotation ?? 0,
+    rotation:
+      command.rotation ?? bestBuildingRotation(next, command.kind, gx, gz),
   };
   const tile = cloneTile(getTileAt(next, gx, gz));
   tile.foliage = "none";

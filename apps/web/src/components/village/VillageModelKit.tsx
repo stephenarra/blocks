@@ -1,6 +1,7 @@
 import { cottageWear } from "./cottageWear";
 import { useEffect, useMemo, useState } from "react";
 import * as THREE from "three";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import {
   applyStorybookWatercolor,
@@ -26,18 +27,32 @@ export const VILLAGE_MODEL_URLS = {
   blossomCrown: "/models/village/blossom_crown.glb",
   fisherHero: "/models/village/fisher_hero.glb",
   cottageHero: "/models/village/cottage_hero.glb",
-  duckHero: "/models/village/duck_hero.glb",
-  rabbitHero: "/models/village/rabbit_hero.glb",
+  rabbitVillagerHero: "/models/village/rabbit_villager_hero.glb",
+  badgerHero: "/models/village/badger_hero.glb",
+  hedgehogHero: "/models/village/hedgehog_hero.glb",
+  otterHero: "/models/village/otter_hero.glb",
+  studyRockNear: "/models/village/studies/rock_near.glb",
+  studyRockFar: "/models/village/studies/rock_far.glb",
+  studyRockTiny: "/models/village/studies/rock_tiny.glb",
+  studyWillowNear: "/models/village/studies/willow_near.glb",
+  studyWillowFar: "/models/village/studies/willow_far.glb",
+  studyWillowTiny: "/models/village/studies/willow_tiny.glb",
 } as const;
 
 export type VillageModelKind = keyof typeof VILLAGE_MODEL_URLS;
 
+export interface AnimatedVillageModel {
+  scene: THREE.Group;
+  animations: THREE.AnimationClip[];
+}
+
 const loadedModels = new Map<VillageModelKind, THREE.Group>();
+const loadedAnimations = new Map<VillageModelKind, THREE.AnimationClip[]>();
 const pendingLoads = new Map<VillageModelKind, Promise<THREE.Group | null>>();
 let sharedLoader: GLTFLoader | null = null;
 
 const getLoader = (): GLTFLoader => {
-  if (!sharedLoader) sharedLoader = new GLTFLoader();
+  if (!sharedLoader) sharedLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   return sharedLoader;
 };
 
@@ -58,6 +73,7 @@ const loadVillageModel = (
           const root = gltf.scene;
           root.name = `village-glb-${kind}`;
           loadedModels.set(kind, root);
+          loadedAnimations.set(kind, gltf.animations ?? []);
           pendingLoads.delete(kind);
           resolve(root);
         },
@@ -103,6 +119,23 @@ export function useVillageModel(kind: VillageModelKind): THREE.Group | null {
   }, [kind]);
 
   return model;
+}
+
+/**
+ * Non-suspending GLB loader returning both the scene hierarchy and any baked
+ * skeletal animation clips (`gltf.animations`) for `THREE.AnimationMixer`.
+ */
+export function useVillageAnimatedModel(
+  kind: VillageModelKind
+): AnimatedVillageModel | null {
+  const scene = useVillageModel(kind);
+  return useMemo(
+    () =>
+      scene
+        ? { scene, animations: loadedAnimations.get(kind) ?? [] }
+        : null,
+    [scene, kind]
+  );
 }
 
 /**
@@ -160,10 +193,10 @@ export function useVillageRockGeometry(
  * and add `"<slot>"` to `apps/web/public/models/village/hero/manifest.json`.
  */
 export const HERO_GLB_SLOTS = {
+  hall: { url: "/models/village/hero/hall.glb", targetHeight: 2.794, yOffset: 0 },
   cottage: { url: "/models/village/hero/cottage.glb", targetHeight: 1.88, yOffset: -0.02 },
+  market: { url: "/models/village/hero/market.glb", targetHeight: 1.48, yOffset: 0 },
   fisher: { url: "/models/village/hero/fisher.glb", targetHeight: 0.92, yOffset: -0.02 },
-  duck: { url: "/models/village/hero/duck.glb", targetHeight: 0.24, yOffset: -0.03 },
-  rabbit: { url: "/models/village/hero/rabbit.glb", targetHeight: 0.34, yOffset: 0 },
   bridge: { url: "/models/village/hero/bridge.glb", targetHeight: 0.78, yOffset: 0 },
   boulder: { url: "/models/village/hero/boulder.glb", targetHeight: 0.42, yOffset: -0.02 },
 } as const;
@@ -276,9 +309,14 @@ export function useHeroGLB(
     const cloned = source.clone(true);
     wrapper.add(cloned);
 
-    // The porch kit uses game units and a footprint origin. Preserve its
-    // locators even when the chimney or projecting steps change size.
-    if (!cloned.getObjectByName("PorchCottage") || options.targetHeight !== undefined) {
+    // The authored buildings and structures use game units and a footprint origin.
+    // Preserve their locators even when chimneys, lamps, or approaches change size.
+    const authored =
+      cloned.getObjectByName("PorchCottage") ||
+      cloned.getObjectByName("BellHall") ||
+      cloned.getObjectByName("StoneBridge") ||
+      cloned.getObjectByName("MarketStall");
+    if (!authored || options.targetHeight !== undefined) {
       const box = new THREE.Box3().setFromObject(cloned);
       const height = box.max.y - box.min.y;
       const center = box.getCenter(new THREE.Vector3());
@@ -320,6 +358,7 @@ export function useHeroGLB(
             exposure: options.exposure,
             wear: mesh.geometry.hasAttribute("_patina") ? wear : undefined,
             vertexColors: mesh.geometry.hasAttribute("color"),
+            drawnInk: src.name === "HallInk" || src.name === "DrawnInk",
             litGlass: src.name === "LitGlass",
             thatch: src.name === "Thatch",
             lamp: lamp && mesh.worldToLocal(lamp.clone()),
@@ -342,7 +381,14 @@ export function useHeroGLB(
         mesh.material = wrapMat(mesh.material);
       }
 
-      if (options.inkMaterial && !distant) {
+      // Authored Blender hero models carry their own distance-fading pen layer.
+      if (
+        options.inkMaterial &&
+        !distant &&
+        slot !== "hall" &&
+        slot !== "bridge" &&
+        slot !== "market"
+      ) {
         const hull = new THREE.Mesh(mesh.geometry, options.inkMaterial);
         hull.raycast = ignoreRaycast;
         mesh.add(hull);

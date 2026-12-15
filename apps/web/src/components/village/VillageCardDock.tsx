@@ -148,7 +148,7 @@ export function FlowHandDock({
                 <div
                   key={card.id}
                   className={cn(
-                    "relative min-w-0 flex-1",
+                    "relative min-w-[5rem] flex-1",
                     isSelected && "z-10 -translate-y-1",
                     !affordable && "opacity-60"
                   )}

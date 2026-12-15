@@ -97,5 +97,7 @@ export interface ArticulatedCritter3D {
   species: CritterSpecies;
   traits: CritterTraits;
   pose: (input: CritterPoseInput) => void;
+  /** Flush root visibility/transforms into a shared batched renderer. */
+  sync: () => void;
   dispose: () => void;
 }

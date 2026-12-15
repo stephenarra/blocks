@@ -10,6 +10,7 @@ import {
   STONE_A,
   STONE_B,
   STONE_C,
+  THATCH_PALETTE,
   TILE_PALETTE,
   WINDOW_GLOW,
   addStonePlinth,
@@ -22,7 +23,7 @@ const BRASS_DEEP = "#b8883a";
 const SOFFIT = "#6c523e";
 const POT = "#c87d5a";
 const POT_LIP = "#a86448";
-const SLATE = ["#5d6e7c", "#6a7d88", "#546674", "#70828c", "#617888"] as const;
+const SLATE = ["#b98d5e", "#c79e6c", "#aa8054", "#d1aa76", "#b68c5e"] as const;
 const LIME = [STONE_A, STONE_B, STONE_C, "#c8bfb0", "#a39888"] as const;
 const DAMP = ["#8d8578", "#7d766c", "#9a9286", "#6e6860"] as const;
 const SOOT = ["#3c342f", "#4a403a", "#2c2724", "#5a4e46"] as const;
@@ -36,7 +37,6 @@ const ROOF_Z1 = 0.7;
 const WALL_HX = 0.66;
 const WALL_HZ = 0.52;
 const WALL_H = 1.1;
-const RIDGE_Y = EAVE_Y + RISE;
 
 const CHIMNEY_X = -0.46;
 const CHIMNEY_Z = -0.18;
@@ -63,7 +63,7 @@ function roofPt(u: number, v: number, lift = 0): Point {
     (0.011 * Math.sin(x * 7.4 + z * 4.1) +
       0.005 * Math.sin(x * 16 + 0.7)) *
     (0.35 + 0.65 * pitch);
-  return [x, EAVE_Y + RISE * pitch + ripple + lift, z];
+  return [x, EAVE_Y + RISE * pitch + ripple + lift + .042 * Math.cos(5 * z + .6) * nx * nx, z];
 }
 
 function lay(
@@ -293,76 +293,21 @@ function addBargeboards(p: Paint) {
   }
 }
 
-function addRoof(p: Paint, random: () => number) {
-  p.add(
-    sheet(12, 8, (u, v) => roofPt(u, v, 0.004)),
-    at(TILE_PALETTE, 2)
-  );
-  p.add(
-    sheet(10, 6, (u, v) => roofPt(u, v, -0.04)),
-    SOFFIT
-  );
+function addRoof(p: Paint) {
+  // A single bowed straw mantle. Close the cut ends so the soffit holds up
+  // when viewed from the path, and roll the lip around both long eaves.
+  p.add(sheet(12, 12, (u, v) => roofPt(u, v, 0.028)), at(THATCH_PALETTE, 2));
+  p.add(sheet(12, 12, (u, v) => roofPt(u, v, -0.045)), SOFFIT);
+  for (const end of [0, 1]) {
+    p.add(sheet(12, 1, (v, t) => roofPt(end, v, 0.028 - t * 0.073)), at(THATCH_PALETTE, 1));
+    p.add(sheet(12, 4, (u, t) => {
+      const [x, y, z] = roofPt(u, end);
+      const roll = (end * 2 - 1) * Math.sin(t * Math.PI) * 0.04;
+      return [x + roll, y + .028 - t * .073, z];
+    }), at(THATCH_PALETTE, 4));
+  }
   addGable(p, WALL_HZ + 0.018, PLASTER_WARM);
   addGable(p, -(WALL_HZ + 0.018), PLASTER);
-
-  const cols = 12;
-  const rows = 8;
-  for (const slope of [0, 1]) {
-    for (let j = 0; j < rows; j++) {
-      const stagger = (j % 2) * 0.5;
-      const span = 0.5 / rows;
-      for (let i = 0; i < cols; i++) {
-        const u0 = Math.max(0, (i + stagger - 0.1) / cols);
-        const u1 = Math.min(1, (i + stagger + 0.9) / cols);
-        let v0: number;
-        let v1: number;
-        if (slope === 0) {
-          v0 = j * span;
-          v1 = Math.min(0.5, (j + 1.08) * span);
-        } else {
-          v0 = Math.max(0.5, 1 - (j + 1.08) * span);
-          v1 = 1 - j * span;
-        }
-        const slate = (i + j * 3) % 7 === 0;
-        const tint = slate
-          ? at(SLATE, i + j)
-          : at(TILE_PALETTE, i + j * 2 + Math.floor(random() * 2));
-        p.add(
-          sheet(1, 1, (s, t) => {
-            const [x, y, z] = roofPt(u0 + s * (u1 - u0), v0 + t * (v1 - v0), 0.016);
-            const eave = slope === 0 ? 1 - t : t;
-            return [x, y - eave * (j === 0 ? 0.012 : 0.006), z];
-          }),
-          tint
-        );
-        if (j === 0) {
-          p.add(
-            sheet(1, 1, (s, t) => {
-              const v = slope === 0 ? v0 : v1;
-              const [x, y, z] = roofPt(u0 + s * (u1 - u0), v, 0.012);
-              const out = slope === 0 ? -1 : 1;
-              return [x + out * t * 0.012, y - t * 0.02, z];
-            }),
-            slate ? "#4e5e6a" : "#9a6248"
-          );
-        }
-      }
-    }
-  }
-
-  for (let i = 0; i < 11; i++) {
-    const z = ROOF_Z0 + 0.08 + i * 0.12;
-    if (Math.abs(z) < 0.24) continue;
-    const tint = i % 3 === 0 ? at(SLATE, i) : i % 2 === 0 ? at(TILE_PALETTE, i) : "#b87556";
-    p.add(
-      sheet(1, 2, (s, t) => {
-        const x = (t - 0.5) * 0.16;
-        const arch = Math.sin(t * Math.PI) * 0.032;
-        return [x, RIDGE_Y + 0.03 + arch, z + (s - 0.5) * 0.11];
-      }),
-      tint
-    );
-  }
   addBargeboards(p);
   for (const sx of [-1, 1]) {
     p.box(
@@ -565,7 +510,7 @@ export function buildTownHall(): T.BufferGeometry {
   p.box(PLASTER, [0, WALL_H / 2, 0], [WALL_HX * 2, WALL_H, WALL_HZ * 2], undefined, 0.06);
   addStonePlinth(p, WALL_HX, WALL_HZ, random);
   addTimberAndQuoins(p);
-  addRoof(p, random);
+  addRoof(p);
   addCupola(p);
   addChimney(p);
 

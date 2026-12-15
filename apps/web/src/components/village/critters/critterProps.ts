@@ -2,6 +2,12 @@ import type * as T from "three";
 import { Paint, tau, type Point } from "../crossing/paint";
 import type { CritterPropGeometries } from "./types";
 
+// The rigs and the painted wood share these contact points.
+export const BARROW_RADIUS = 0.16;
+export const barrowGrip = (side: number): Point => [side * 0.17, 0.447, -0.225];
+export const STAFF_GRIP: Point = [0.004, 0, 0.014];
+export const BASKET_RADIUS = 0.142;
+
 const OAK = "#8d6a4d";
 const OAK_LIGHT = "#b38c67";
 const OAK_DARK = "#624632";
@@ -31,20 +37,25 @@ function buildBasketGeometry(): T.BufferGeometry {
     const r = 0.104 + 0.011 * i;
     p.rod(i % 2 ? WICKER_B : WICKER_A, [0, y, 0], [0, y + 0.012, 0], r, r + 0.004, 10);
   }
-  p.rod(WICKER_RIM, [0, 0.014, 0], [0, 0.028, 0], 0.145, 0.142, 10);
+  p.rod(WICKER_RIM, [0, 0.014, 0], [0, 0.028, 0], 0.145, BASKET_RADIUS, 10);
 
-  // Two crusty baguette/hearth loaves angled out of the basket (turnaround #3)
+  // Two crusty hearth loaves + bright garden carrots with leafy tops (residents.png)
   p.oval(BREAD_CRUST, [0.048, 0.068, -0.01], [0.036, 0.072, 0.034], [0.18, 0.12, -0.34], 9);
   p.oval(BREAD_SCORE, [0.056, 0.082, 0.012], [0.016, 0.012, 0.008], [0, 0, -0.35], 5);
-  p.oval(BREAD_CRUST, [0.01, 0.052, -0.04], [0.034, 0.058, 0.032], [-0.12, 0, -0.18], 8);
-
-  // Orchard apples and bright red woodland berries
-  p.oval(APPLE_GREEN, [-0.055, 0.032, 0.025], [0.036, 0.032, 0.036], undefined, 7);
-  p.oval("#d98a42", [-0.018, 0.038, 0.048], [0.034, 0.03, 0.034], undefined, 7);
+  // Three bright orange carrots poking out with feathery green tops
+  for (const [cx, cz, tiltZ, tiltX] of [
+    [-0.042, 0.028, 0.28, 0.14],
+    [-0.006, 0.044, 0.1, 0.26],
+    [-0.064, -0.015, 0.42, -0.1],
+  ] as Array<[number, number, number, number]>) {
+    p.rod("#dc7838", [cx, 0.018, cz], [cx - tiltZ * 0.08, 0.082, cz + tiltX * 0.08], 0.016, 0.025, 6);
+    p.rod("#648848", [cx - tiltZ * 0.08, 0.08, cz + tiltX * 0.08], [cx - tiltZ * 0.14, 0.135, cz + tiltX * 0.14], 0.008, 0.003, 4);
+    p.rod("#7ca058", [cx - tiltZ * 0.08, 0.08, cz + tiltX * 0.08], [cx - tiltZ * 0.12 + 0.02, 0.128, cz + tiltX * 0.12 - 0.016], 0.007, 0.003, 4);
+  }
+  p.oval(APPLE_GREEN, [0.012, 0.036, -0.045], [0.034, 0.03, 0.034], undefined, 7);
   for (const spot of [
     [-0.01, 0.045, 0.01],
     [0.016, 0.042, 0.042],
-    [-0.035, 0.048, -0.015],
   ] as Point[]) {
     p.oval(BERRY, spot, [0.018, 0.018, 0.018], undefined, 5);
   }
@@ -92,10 +103,18 @@ function buildWheelbarrowBedGeometry(): T.BufferGeometry {
   const p = new Paint();
   // Twin handles reaching back toward the critter's paws
   for (const s of [-1, 1]) {
-    p.rod(OAK, [s * 0.13, 0.24, -0.24], [s * 0.095, 0.18, 0.42], 0.016, 0.014, 6);
+    p.line(OAK, [
+      [s * 0.17, 0.45, -0.26],
+      barrowGrip(s),
+      [s * 0.17, 0.44, -0.16],
+      [s * 0.115, 0.21, -0.02],
+      [s * 0.095, BARROW_RADIUS, 0.42],
+    ], 0.016, 12);
+    p.rod(OAK_DARK, [s * 0.17, 0.45, -0.26], [s * 0.17, 0.44, -0.17], 0.019, 0.018, 7);
     // Support leg
     p.rod(OAK_DARK, [s * 0.115, 0.21, -0.02], [s * 0.115, 0.03, -0.04], 0.013, 0.011, 5);
   }
+  p.rod(OAK_DARK, [-0.11, BARROW_RADIUS, 0.42], [0.11, BARROW_RADIUS, 0.42], 0.012, 0.012, 6);
   // Tapered wooden tray walls
   p.box(OAK_LIGHT, [0, 0.22, 0.14], [0.28, 0.026, 0.34], [0.08, 0, 0], 0.006);
   p.box(OAK, [0, 0.3, 0.31], [0.3, 0.15, 0.024], [0.28, 0, 0], 0.005);
@@ -123,7 +142,7 @@ function buildWheelbarrowBedGeometry(): T.BufferGeometry {
 /** Spoked wooden wheelbarrow wheel centered at origin for spinning on X. */
 function buildWheelbarrowWheelGeometry(): T.BufferGeometry {
   const p = new Paint();
-  const r = 0.145;
+  const r = BARROW_RADIUS - 0.015;
   const segs = 12;
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * tau;
@@ -171,6 +190,7 @@ function buildLanternStaffGeometry(): T.BufferGeometry {
     [
       [0, -0.34, 0.01],
       [0.008, -0.08, 0.016],
+      STAFF_GRIP,
       [-0.006, 0.18, 0.01],
       [0.012, 0.44, 0.028],
       [0.026, 0.56, 0.085],
@@ -240,12 +260,15 @@ function buildWaterStreamGeometry(): T.BufferGeometry {
   return p.finish();
 }
 
-/** Leather carpenter / courier hip pouch (Turnaround #1 & #2). */
+/** Leather postman / courier satchel with wax-sealed cream letter peeking out (residents.png). */
 function buildSatchelGeometry(): T.BufferGeometry {
   const p = new Paint();
-  p.box(LEATHER, [0, 0, 0], [0.065, 0.095, 0.088], undefined, 0.014);
-  p.box(LEATHER_DARK, [0.006, 0.024, 0], [0.064, 0.042, 0.09], [0, 0, -0.12], 0.01);
-  p.box(BUCKLE, [0.036, 0.005, 0], [0.01, 0.02, 0.022], undefined, 0.002);
+  p.box(LEATHER, [0, 0, 0], [0.068, 0.098, 0.094], undefined, 0.014);
+  // Cream parchment envelope peeking from the satchel pocket with crimson wax seal
+  p.box("#f7f0df", [0.012, 0.042, 0.008], [0.022, 0.068, 0.072], [0, 0, -0.14], 0.003);
+  p.oval("#b8473c", [0.025, 0.046, 0.012], [0.008, 0.013, 0.013], undefined, 5);
+  p.box(LEATHER_DARK, [0.006, 0.018, 0], [0.066, 0.044, 0.096], [0, 0, -0.12], 0.01);
+  p.box(BUCKLE, [0.038, 0.002, 0], [0.01, 0.02, 0.022], undefined, 0.002);
   return p.finish();
 }
 

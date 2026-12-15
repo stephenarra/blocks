@@ -50,8 +50,10 @@ function angleDiff(a: number, b: number) {
 
 function capPoint(u: number, v: number, lift = 0, swell = 0): Point {
   const a = u * tau;
-  const r = (0.42 + swell) * Math.pow(1 - v, 0.92);
-  const y = 1.4 + v * 0.52 + 0.025 * Math.sin(v * Math.PI) + lift;
+  // Expressive ogee / storybook onion-curved windmill cap with generous eaves
+  const ogee = Math.sin(v * Math.PI) * 0.065 * (1 - v * 0.45);
+  const r = (0.47 + swell + ogee) * Math.pow(1 - v, 0.88);
+  const y = 1.38 + v * 0.58 + 0.03 * Math.sin(v * Math.PI) + lift;
   return [Math.cos(a) * r, y, Math.sin(a) * r];
 }
 
@@ -91,13 +93,13 @@ export function buildWindmill(): T.BufferGeometry {
     );
   }
 
-  p.add(sheet(20, 6, (u, v) => capPoint(u, v)), CAP);
+  p.add(sheet(16, 5, (u, v) => capPoint(u, v)), CAP);
   p.add(
-    sheet(18, 3, (u, t) => capPoint(u, t * 0.34, -0.046)),
+    sheet(14, 2, (u, t) => capPoint(u, t * 0.34, -0.046)),
     SOFFIT
   );
   p.add(
-    sheet(20, 1, (u, t) => {
+    sheet(16, 1, (u, t) => {
       const [x, y, z] = capPoint(u, 0, -t * 0.046);
       const s = 1 - t * 0.015;
       return [x * s, y, z * s];
@@ -109,11 +111,56 @@ export function buildWindmill(): T.BufferGeometry {
     [0.55, CAP_WASH],
   ] as Array<[number, string]>) {
     p.add(
-      sheet(16, 1, (u, t) => capPoint(u, v0 + t * 0.1, 0.008, 0.012)),
+      sheet(14, 1, (u, t) => capPoint(u, v0 + t * 0.1, 0.008, 0.012)),
       tint
     );
   }
-  p.oval(OAK, [0, 1.94, 0], [0.048, 0.06, 0.048], undefined, 8);
+  p.oval("#c79348", [0, 1.98, 0], [0.055, 0.075, 0.055], undefined, 6);
+
+  // Iconic rear timber tailpole & spoked turning wheel (unmistakable windmill silhouette from Plan view, strictly -Z)
+  p.rod(OAK, [0, 1.46, -0.34], [0, 0.34, -1.08], 0.036, 0.028, 5);
+  p.rod(OAK_LIGHT, [-0.18, 1.36, -0.3], [0, 0.72, -0.82], 0.022, 0.018, 4);
+  p.rod(OAK_LIGHT, [0.18, 1.36, -0.3], [0, 0.72, -0.82], 0.022, 0.018, 4);
+  // Spoked fantail turning wheel at the tailpole foot
+  const wx = 0, wy = 0.34, wz = -1.1;
+  const wr = 0.16;
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i / 6) * tau;
+    const a1 = ((i + 1) / 6) * tau;
+    p.rod(
+      OAK_LIGHT,
+      [wx + Math.cos(a0) * wr, wy + Math.sin(a0) * wr, wz],
+      [wx + Math.cos(a1) * wr, wy + Math.sin(a1) * wr, wz],
+      0.015,
+      0.015,
+      4
+    );
+    if (i % 2 === 0) {
+      p.rod(OAK, [wx, wy, wz], [wx + Math.cos(a0) * wr, wy + Math.sin(a0) * wr, wz], 0.011, 0.01, 4);
+    }
+  }
+  p.oval(IRON, [wx, wy, wz], [0.034, 0.034, 0.038], undefined, 5);
+
+  // Wrap-around timber miller's gallery along the rear & flanks (stays strictly clear of front sails)
+  for (let i = 0; i < 5; i++) {
+    const a = -Math.PI * 0.9 + (i / 4) * Math.PI * 0.8;
+    const gx = Math.cos(a) * 0.54;
+    const gz = Math.sin(a) * 0.54;
+    p.box(OAK_LIGHT, [gx, 0.82, gz], [0.3, 0.036, 0.18], [0, Math.PI / 2 - a, 0]);
+    p.rod(OAK, wallPoint(a, 0.62, 0.01), [Math.cos(a) * 0.58, 0.81, Math.sin(a) * 0.58], 0.02, 0.016, 4);
+    p.rod(OAK, [Math.cos(a) * 0.6, 0.82, Math.sin(a) * 0.6], [Math.cos(a) * 0.6, 1.02, Math.sin(a) * 0.6], 0.017, 0.015, 4);
+    if (i < 4) {
+      const aNext = -Math.PI * 0.9 + ((i + 1) / 4) * Math.PI * 0.8;
+      p.rod(
+        OAK_LIGHT,
+        [Math.cos(a) * 0.6, 1.0, Math.sin(a) * 0.6],
+        [Math.cos(aNext) * 0.6, 1.0, Math.sin(aNext) * 0.6],
+        0.015,
+        0.015,
+        4
+      );
+    }
+  }
 
   const posts = [Math.PI / 2 - 1.2, Math.PI / 2 + 1.2, Math.PI / 2 - 2.25, Math.PI / 2 + 2.25];
   posts.forEach((a, i) => {
@@ -227,7 +274,8 @@ export function buildWindmill(): T.BufferGeometry {
  */
 export function buildMillSails(): T.BufferGeometry {
   const p = new Paint();
-  p.oval(OAK, [0, 0, 0], [0.09, 0.09, 0.08], undefined, 10);
+  p.oval(OAK, [0, 0, 0], [0.095, 0.095, 0.072], undefined, 8);
+  p.oval("#c79348", [0, 0, 0.052], [0.055, 0.055, 0.026], undefined, 6);
 
   for (let arm = 0; arm < 4; arm++) {
     const a = (arm * Math.PI) / 2;
@@ -239,40 +287,40 @@ export function buildMillSails(): T.BufferGeometry {
       z,
     ];
     const mended = arm === 2;
-    p.rod(mended ? "#7d6248" : OAK, rot(0.06, 0, 0), rot(1.06, 0, 0), 0.026, 0.02, 6);
+    p.rod(mended ? "#7d6248" : OAK, rot(0.06, 0, 0), rot(1.03, 0, 0), 0.028, 0.02, 5);
     p.rod(
       OAK_LIGHT,
-      rot(0.24, 0.22, 0.01),
-      rot(mended ? 0.8 : 1.02, 0.22, 0.01),
+      rot(0.22, 0.27, 0.01),
+      rot(mended ? 0.8 : 0.99, 0.27, 0.01),
       0.015,
       0.014,
-      5
+      4
     );
-    p.rod(OAK_LIGHT, rot(0.24, -0.04, 0.01), rot(1.02, -0.04, 0.01), 0.015, 0.014, 5);
+    p.rod(OAK_LIGHT, rot(0.22, -0.04, 0.01), rot(0.99, -0.04, 0.01), 0.015, 0.014, 4);
 
-    for (let k = 0; k < 6; k++) {
-      const r = 0.26 + k * 0.145;
-      const spliced = mended && k === 3;
+    for (let k = 0; k < 5; k++) {
+      const r = 0.24 + k * 0.175;
+      const spliced = mended && k === 2;
       p.rod(
         spliced ? "#b9976c" : OAK_LIGHT,
         rot(r, -0.04, 0.01),
-        rot(r, 0.22, 0.01),
-        spliced ? 0.016 : 0.013,
-        spliced ? 0.015 : 0.013,
-        5
+        rot(r, 0.27, 0.01),
+        spliced ? 0.017 : 0.014,
+        spliced ? 0.016 : 0.014,
+        4
       );
-      if (spliced) p.box(JOINT, rot(r, 0.05, 0.022), [0.022, 0.04, 0.016], [0, 0, a]);
+      if (spliced) p.box(JOINT, rot(r, 0.06, 0.022), [0.024, 0.044, 0.016], [0, 0, a]);
     }
 
     p.add(
-      sheet(10, 6, (u, v) => {
-        let x = 0.28 + u * 0.7;
-        let y = -0.02 + v * 0.22;
-        let z = 0.018 + Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * 0.028;
+      sheet(7, 4, (u, v) => {
+        let x = 0.25 + u * 0.72;
+        let y = -0.02 + v * 0.28;
+        let z = 0.018 + Math.sin(Math.PI * u) * Math.sin(Math.PI * v) * 0.032;
         if (mended && u > 0.68 && v > 0.55) {
           const fold = ((u - 0.68) / 0.32) * ((v - 0.55) / 0.45);
           x -= fold * 0.07;
-          y -= fold * 0.045;
+          y -= fold * 0.048;
           z += fold * 0.01;
         }
         return rot(x, y, Math.min(z, 0.06));
@@ -281,9 +329,9 @@ export function buildMillSails(): T.BufferGeometry {
     );
     p.rod(
       OAK_LIGHT,
-      rot(0.32, 0.2, 0.022),
-      rot(mended ? 0.76 : 0.94, 0.2, 0.03),
-      0.007,
+      rot(0.28, 0.25, 0.022),
+      rot(mended ? 0.76 : 0.93, 0.25, 0.03),
+      0.008,
       0.005,
       4
     );

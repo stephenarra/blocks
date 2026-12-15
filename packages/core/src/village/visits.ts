@@ -1,8 +1,11 @@
 import {
   gridToWorldXZ,
+  getBuildingAt,
   getTileAt,
+  isInVillageBounds,
   type GridCoord,
   type VillageBuilding,
+  type VillageBuildingKind,
   type VillageWorld,
 } from "./schema";
 
@@ -38,6 +41,144 @@ export function buildingPose(
 }
 
 export type Stop = { x: number; z: number; lift: number };
+type BuildingRotation = VillageBuilding["rotation"];
+
+/** Local door and step points shared by routes, placement and door animation. */
+export const HOME_ENTRANCE = {
+  threshold: [0.425, 0.85] as const,
+  foot: [0.425, 1.02] as const,
+  finish: [0.425, 1.24] as const,
+};
+
+/** The cardinal lane cell directly in front of a building's local +v face. */
+export function buildingFrontage(
+  building: Pick<VillageBuilding, "kind" | "rotation" | "gx" | "gz" | "floors">,
+  width?: number,
+  height?: number
+): GridCoord {
+  const { yaw } = buildingPose(building as VillageBuilding, width, height);
+  const dx = Math.round(Math.sin(yaw));
+  const dz = Math.round(Math.cos(yaw));
+  return { gx: building.gx + dx, gz: building.gz + dz };
+}
+
+/** World-space threshold of a home, where its front door meets the steps. */
+export function homeDoorWorld(
+  building: VillageBuilding,
+  width?: number,
+  height?: number
+): Stop {
+  const pose = buildingPose(building, width, height);
+  const [x, z] = pose.project(...HOME_ENTRANCE.threshold);
+  return { x, z, lift: 0.162 * pose.scale };
+}
+
+const candidateBuilding = (
+  kind: VillageBuildingKind,
+  gx: number,
+  gz: number,
+  rotation: BuildingRotation
+): VillageBuilding => ({
+  id: "_candidate",
+  gx,
+  gz,
+  kind,
+  color: "terracotta",
+  floors: 1,
+  roofStyle: "gable",
+  rotation,
+});
+
+/**
+ * Choose the quarter turn whose front faces the nearest lane, preferring a
+ * clear frontage cell. Existing paths win over an open-ended connection to the
+ * founding hall, and blocked or watery frontages are avoided.
+ */
+export function bestBuildingRotation(
+  world: VillageWorld,
+  kind: VillageBuildingKind,
+  gx: number,
+  gz: number
+): BuildingRotation {
+  const pathCells: GridCoord[] = [];
+  for (let z = 0; z < world.height; z += 1) {
+    for (let x = 0; x < world.width; x += 1) {
+      if (getTileAt(world, x, z).hasPath) pathCells.push({ gx: x, gz: z });
+    }
+  }
+  const anchors = Object.values(world.buildings)
+    .filter(
+      (building) =>
+        building.kind === "town_center" || building.id === "hearth_cottage"
+    )
+    .map((building) => ({ gx: building.gx, gz: building.gz }));
+
+  let best: BuildingRotation = 0;
+  let bestScore = Infinity;
+  for (const rotation of [0, 1, 2, 3] as const) {
+    const candidate = candidateBuilding(kind, gx, gz, rotation);
+    const front = buildingFrontage(candidate, world.width, world.height);
+    let score = 0;
+    let frontageClear = true;
+    let frontHasPath = false;
+    if (
+      !isInVillageBounds(front.gx, front.gz, world.width, world.height)
+    ) {
+      score += 2000;
+      frontageClear = false;
+    } else {
+      const tile = getTileAt(world, front.gx, front.gz);
+      frontHasPath = tile.hasPath;
+      if (tile.terrain === "water" && !tile.hasPath) {
+        score += 900;
+        frontageClear = false;
+      } else if (tile.terrain === "water") {
+        score += 120;
+      }
+      if (tile.hasWall && !tile.hasPath) {
+        score += 160;
+        frontageClear = false;
+      }
+      const occupant = getBuildingAt(world, front.gx, front.gz);
+      if (
+        occupant &&
+        !(occupant.gx === gx && occupant.gz === gz)
+      ) {
+        score += 1200;
+        frontageClear = false;
+      }
+    }
+    if (frontHasPath) {
+      score -= 8;
+    } else {
+      let nearest = Infinity;
+      for (const cell of pathCells) {
+        const distance =
+          Math.abs(cell.gx - front.gx) + Math.abs(cell.gz - front.gz);
+        if (distance < nearest) nearest = distance;
+      }
+      for (const anchor of anchors) {
+        const distance = Math.max(
+          0,
+          Math.abs(anchor.gx - front.gx) +
+            Math.abs(anchor.gz - front.gz) -
+            1
+        );
+        if (distance < nearest) nearest = distance;
+      }
+      score += nearest === Infinity ? 240 : nearest;
+      if (!frontageClear) score += 24;
+    }
+    // Slight preference for the south-facing default when choices tie.
+    score += rotation * 0.01;
+    if (score < bestScore) {
+      bestScore = score;
+      best = rotation;
+    }
+  }
+  return best;
+}
+
 export type Visit = {
   porch: Stop[];
   stall: Stop[];
@@ -210,9 +351,12 @@ export function approach(
     return { x, z, lift: h * scale };
   };
   const home = building.kind === "cottage" || building.kind === "town_center";
-  const finish = home ? point(0.425, 1.24) : point(...marketVisitor);
+  const finish = home ? point(...HOME_ENTRANCE.finish) : point(...marketVisitor);
   const tail = home
-    ? [point(0.425, 1.02, 0.09), point(0.425, 0.85, 0.162)]
+    ? [
+        point(...HOME_ENTRANCE.foot, 0.09),
+        point(...HOME_ENTRANCE.threshold, 0.162),
+      ]
     : [];
   if (home && !clear(finish, tail[1]!)) return null;
   const nodes = [laneStop(world, cell), finish];

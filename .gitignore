@@ -35,6 +35,8 @@ yarn-error.log*
 # local env files
 .env
 .env*.local
+# Reviewed TRELLIS downloads. Copy keepers into apps/web/public/models by hand.
+scripts/image-to-3d/out/
 
 # turbo
 .turbo
@@ -49,3 +51,7 @@ yarn-error.log*
 dbDir/
 
 .wrangler
+
+# Local Blender and Colab execution artifacts
+scripts/**/__pycache__/
+scripts/colab/*_output.ipynb

@@ -23,6 +23,7 @@ test.describe("auth", () => {
   });
 
   test("can crud a model", async ({ page }) => {
+    const name = `Model ${Date.now()}`;
     await page.goto("/");
 
     await page.getByRole("link", { name: "Studio", exact: true }).click();
@@ -30,26 +31,20 @@ test.describe("auth", () => {
 
     await expect(page).toHaveURL(/m\/.*/);
 
-    // update model name
+    const dialog = page.getByRole("dialog");
     await page.getByTestId("model-name").click();
-    await page.getByPlaceholder("Name").fill("Model Name");
-    await page.getByRole("button", { name: "Save" }).click();
+    await dialog.getByPlaceholder("Name").fill(name);
+    await dialog.getByRole("button", { name: "Save" }).click();
 
-    await expect(page.getByTestId("model-name")).toHaveText("Model Name");
+    await expect(page.getByTestId("model-name")).toHaveText(name);
     await page.getByTestId("back").click();
-    await page.getByRole("link", { name: "Model Name" }).click();
+    await page.getByRole("link", { name }).click();
 
-    // delete model
     await page.getByTestId("model-name").click();
-    await page.getByRole("button", { name: "Delete" }).click();
+    await dialog.getByRole("button", { name: "Delete" }).click();
 
     await expect(page).toHaveURL("/dashboard");
 
-    await page
-      .getByRole("link", { name: "Model Name" })
-      .waitFor({ state: "detached" });
-    expect(
-      await page.getByRole("link", { name: "Model Name" }).count()
-    ).toEqual(0);
+    await expect(page.getByRole("link", { name })).toHaveCount(0);
   });
 });

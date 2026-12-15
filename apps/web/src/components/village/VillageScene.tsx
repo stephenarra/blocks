@@ -1,4 +1,3 @@
-import { StoryIllustration } from "./StoryIllustration";
 import {
   memo,Suspense,
   useCallback,
@@ -12,7 +11,6 @@ import {
   gridToWorldXZ,
   type DerivedVillageFeatures,
   type GridCoord,
-  type VillageBuilding,
   type VillageBuildingKind,
   type VillageCard,
   type VillageColorId,
@@ -26,6 +24,7 @@ import { VillageCamera, type VillageCameraCommand } from "@/components/village/V
 import { VillageCombatLayer } from "@/components/village/VillageCombatLayer";
 import { VillageEnvironment } from "@/components/village/VillageEnvironment";
 import { VillageInteraction } from "@/components/village/VillageInteraction";
+import { VillageLandmarks } from "@/components/village/VillageLandmarks";
 import { VillageLife } from "@/components/village/VillageLife";
 import { VillagePathsAndWalls } from "@/components/village/VillagePathsAndWalls";
 import {PaintedVillage} from "./PaintedVillage";
@@ -54,7 +53,6 @@ const blockOrbitMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
 
 export interface VillageSceneProps {
   painted:boolean;
-  storySubject?: VillageBuilding;
   world: VillageWorld;
   features: DerivedVillageFeatures;
   simState: VillageSimState;
@@ -80,7 +78,7 @@ export interface VillageSceneProps {
 }
 
 export const VillageScene = memo(function VillageScene({
-  painted,world,storySubject,
+  painted,world,
   features,
   simState,
   simStateRef,
@@ -194,7 +192,7 @@ export const VillageScene = memo(function VillageScene({
         className="h-full w-full"
       >
         {painted?<><Suspense fallback={null}><PaintedVillage world={world} features={features} field={field} agents={simState.agents} simStateRef={simStateRef}/></Suspense>
-        {!storySubject && <TerrainGuides world={world} field={field} hoveredCell={hoveredCell} validCardCells={validCardCells} selectedCard={selectedCard}/>}</>:<>
+        <TerrainGuides world={world} field={field} hoveredCell={hoveredCell} validCardCells={validCardCells} selectedCard={selectedCard}/></>:<>
         <VillageEnvironment
           timeOfDay={world.timeOfDay}
           dayProgress={dayProgress}
@@ -234,6 +232,7 @@ export const VillageScene = memo(function VillageScene({
           simStateRef={simStateRef}
           field={field}
         />
+        <VillageLandmarks world={world} field={field} />
         {world.mode === "flow" ? (
           <VillageCombatLayer
             world={world}
@@ -242,16 +241,13 @@ export const VillageScene = memo(function VillageScene({
             onSelectThreatBuoy={onSelectThreatBuoy}
           />
         ) : null}
-        {storySubject && <StoryIllustration dusk={world.timeOfDay === "dusk"} />}
         <VillageCamera
-          storySubject={storySubject}
-          field={field}
           isDrawingRef={isDrawingRef}
           cameraCommand={cameraCommand}
           worldWidth={world.width}
           worldHeight={world.height}
         />
-        {!storySubject && <VillageInteraction painted={painted}
+        <VillageInteraction painted={painted}
           world={world}
           tool={tool}
           buildKind={buildKind}
@@ -267,7 +263,7 @@ export const VillageScene = memo(function VillageScene({
           onPlayCardAt={onPlayCardAt ? handlePlayCardAt : undefined}
           onInspectCell={onInspectCell}
           onClearCardSelection={onClearCardSelection}
-        />}
+        />
       </Canvas>
     </div>
   );

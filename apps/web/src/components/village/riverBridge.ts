@@ -6,7 +6,7 @@ import { Paint, seeded, type Point } from "./crossing/paint";
  * Limestone arch for the painted village, in brook-bridge local space.
  *
  * The parent seats this mesh on deckY and scales it by
- * [1.35/halfSpan, 0.8, 0.79], the same transform as bridgeGeometry().
+ * [1.35/halfSpan, 0.8, 0.79], shared with the walking surface.
  * Walking surface is deck(x). Entries are open. Parapets stand outside the
  * walker corridor (|z| > 0.48/0.79) so the central path stays clear.
  *
@@ -14,20 +14,19 @@ import { Paint, seeded, type Point } from "./crossing/paint";
  * the damp joints, a pale strip where feet pass, and a darker splash line.
  */
 
-const LIMESTONE = ["#ccc3b2", "#bab2a2", "#c4b7a4", "#b5aa9c", "#d8d0c2"] as const;
+const LIMESTONE = ["#d4cab6", "#c4baa6", "#cbbca6", "#b8ad9d", "#dfd6c5"] as const;
 const DAMP = ["#8a8276", "#7a736a", "#948c80", "#6f6a62"] as const;
-const CAP = ["#f0e3cb", "#e7d9c0", "#ddd0b6"] as const;
-const WORN = ["#e7dcc8", "#efe6d6", "#ddd3c0", "#e4d9c4"] as const;
-const SCUFF = "#cbbfa6";
-const MOSS_TINT = ["#6b7846", "#7c8a54", "#5a683c"] as const;
+const CAP = ["#f2e5cd", "#e9dbc1", "#dfd1b7", "#e4d4b6"] as const;
+const WORN = ["#e9dec9", "#f0e7d6", "#dfd4c0", "#e5dac5"] as const;
+const SCUFF = "#cbbda3";
+const MOSS_TINT = ["#6b7d45", "#7f9254", "#596a3a", "#8fa05f"] as const;
 
-/** Walker half-width in this mesh, before the parent Z scale of 0.79. */
+/** Walker half-width in this mesh, before the parent Z scale. */
 const PATH_Z = 0.48 / 0.79;
-const WALL_INNER = PATH_Z + 0.064;
-const WALL_OUTER = WALL_INNER + 0.14;
-const COPING_INNER = PATH_Z + 0.05;
-const COPING_OUTER = WALL_OUTER + 0.03;
-const DECK_LIP = COPING_OUTER + 0.045;
+const WALL_INNER = PATH_Z + 0.048;
+const WALL_OUTER = WALL_INNER + 0.135;
+const COPING_INNER = PATH_Z + 0.036;
+const COPING_OUTER = WALL_OUTER + 0.024;
 
 const ARCH_RX = 1.08;
 const ARCH_RY = 0.902;
@@ -275,23 +274,23 @@ function voussoirs(p: Paint, random: () => number, prev: { v: string }) {
     const frame = archFrame(am);
     const origin = archPoint(am);
     const key = i === 5;
-    let radial = (key ? 0.168 : 0.142) + (random() - 0.5) * 0.012;
+    let radial = (key ? 0.195 : 0.15) + (random() - 0.5) * 0.012;
     for (let k = 0; k < 4; k++) {
       const ox = origin[0] + frame.nx * radial;
       const oy = origin[1] + frame.ny * radial;
-      if (oy >= deck(ox) - 0.05 || radial > 0.2) break;
+      if (oy >= deck(ox) - 0.04 || radial > 0.22) break;
       radial += 0.016;
     }
-    const zHalf = key ? 0.74 : 0.62 + (i % 2) * 0.06;
+    const zHalf = key ? WALL_OUTER + 0.03 : 0.68 + (i % 2) * 0.06;
     const seam = i % 2 === 0 ? 0.04 : -0.05;
     const spans: [number, number][] = [
       [-zHalf, seam + 0.02],
       [seam - 0.02, zHalf],
     ];
-    const tangent = chord * (key ? 1.08 : 1.04);
+    const tangent = chord * (key ? 1.14 : 1.05);
     for (let s = 0; s < spans.length; s++) {
       const span = spans[s]!;
-      const sink = (key ? 0.01 : 0) + (s === 1 ? 0.006 : 0);
+      const sink = (key ? 0.008 : 0) + (s === 1 ? 0.006 : 0);
       const t = radial / 2 - sink;
       const at: Point = [
         origin[0] + frame.nx * t,
@@ -299,7 +298,7 @@ function voussoirs(p: Paint, random: () => number, prev: { v: string }) {
         (span[0] + span[1]) / 2,
       ];
       const tint = key
-        ? CAP[1]!
+        ? CAP[0]!
         : i === 0 || i === n - 1
           ? pick(random, DAMP, prev)
           : masonryTint(random, prev, at[1]);
@@ -462,7 +461,7 @@ function paving(p: Paint, random: () => number, prev: { v: string }) {
     { z: -0.654, w: 0.48, worn: false, phase: 0.04 },
     { z: 0.654, w: 0.48, worn: false, phase: 0.13 },
   ];
-  const end = 1.5;
+  const end = halfSpan;
   for (const strip of strips) {
     let x = -end;
     let lead = true;
@@ -474,14 +473,11 @@ function paving(p: Paint, random: () => number, prev: { v: string }) {
         lead = false;
       }
       const xm = x + len / 2;
-      const bank = !strip.worn && Math.abs(strip.z) > 0.5 && Math.abs(xm) > 1.2;
       const tint = strip.worn
         ? random() < 0.16
           ? SCUFF
           : pick(random, WORN, prev)
-        : bank
-          ? pick(random, DAMP, prev)
-          : pick(random, LIMESTONE, prev);
+        : pick(random, LIMESTONE, prev);
       const height = DECK_H + (strip.worn ? 0 : random() * 0.008);
       const placed = slopedAt(xm, deck(xm), strip.z, height);
       lay(
@@ -508,25 +504,31 @@ function parapets(p: Paint, random: () => number, prev: { v: string }) {
     [-COPING_OUTER, -COPING_INNER],
     [COPING_INNER, COPING_OUTER],
   ];
+  // Graceful humpbacked parapet that rises over the arch crown and tapers softly down into the banks
+  const parapetH = (x: number) => {
+    const t = Math.min(1, Math.abs(x) / 1.32);
+    return 0.22 - 0.115 * t * t;
+  };
   courses(p, random, prev, {
-    x0: -1.24,
-    x1: 1.24,
+    x0: -1.32,
+    x1: 1.32,
     spans: wall,
     bottom: (a, b) => deck((a + b) / 2) - 0.014,
-    top: (x) => deck(x) + 0.168,
-    course: 0.2,
+    top: (x) => deck(x) + parapetH(x),
+    course: 0.13,
     facets: 1,
     evenTop: false,
     stagger: 0,
     along: 0.96,
     maxLen: 0.26,
   });
+  // Rounded weathered coping stones following the tapered parapet line
   courses(p, random, prev, {
-    x0: -1.18,
-    x1: 1.18,
+    x0: -1.3,
+    x1: 1.3,
     spans: coping,
-    bottom: (a, b) => deck((a + b) / 2) + 0.15,
-    top: (x) => deck(x) + 0.214,
+    bottom: (a, b) => deck((a + b) / 2) + parapetH((a + b) / 2) - 0.018,
+    top: (x) => deck(x) + parapetH(x) + 0.062,
     course: 0.08,
     facets: 2,
     evenTop: false,
@@ -535,6 +537,34 @@ function parapets(p: Paint, random: () => number, prev: { v: string }) {
     along: 0.94,
     maxLen: 0.24,
   });
+
+  // Low, gently flared end stones melting the parapet into the grassy banks
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const flareYaw = -sx * sz * 0.28;
+      const xBase = sx * 1.39;
+      const zBase = sz * (WALL_OUTER + 0.02);
+      const yDeck = deck(sx * 1.38);
+      lay(
+        p,
+        random,
+        pick(random, LIMESTONE, prev),
+        [xBase, yDeck + 0.035, zBase],
+        [0.24, 0.11, 0.17],
+        [0, flareYaw, 0],
+        1
+      );
+      lay(
+        p,
+        random,
+        pick(random, CAP, prev),
+        [xBase, yDeck + 0.105, zBase + sz * 0.01],
+        [0.22, 0.065, 0.18],
+        [0, flareYaw, 0],
+        2
+      );
+    }
+  }
 }
 
 function clumps(p: Paint, random: () => number) {
@@ -549,19 +579,27 @@ function clumps(p: Paint, random: () => number) {
   };
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
-      put(sx * 1.18, riverY + 0.02, sz * 0.7, [0.055, 0.016, 0.032]);
-      put(sx * 1.02, riverY + 0.12, sz * 0.66, [0.042, 0.014, 0.026]);
-      put(sx * 0.9, extradosY(sx * 0.9) + 0.02, sz * 0.7, [0.036, 0.013, 0.024]);
+      put(sx * 1.18, riverY + 0.02, sz * 0.68, [0.058, 0.018, 0.034]);
+      put(sx * 1.02, riverY + 0.12, sz * 0.65, [0.046, 0.016, 0.028]);
+      put(sx * 0.9, extradosY(sx * 0.9) + 0.02, sz * 0.68, [0.042, 0.015, 0.026]);
     }
   }
   for (const sz of [-1, 1]) {
-    for (const t of [-0.85, -0.35, 0.2, 0.72]) {
-      put(t, deck(t) + 0.02, sz * (WALL_OUTER + 0.012), [0.048, 0.015, 0.026]);
+    for (const t of [-0.88, -0.42, 0.04, 0.46, 0.84]) {
+      const h = 0.22 - 0.115 * Math.min(1, Math.abs(t) / 1.32) ** 2;
+      put(t, deck(t) + h - 0.02, sz * (WALL_OUTER + 0.016), [0.052, 0.017, 0.028]);
+    }
+    // Trailing ivy clusters draping down the outer spandrel beside the keystone
+    for (const t of [-0.48, 0.36]) {
+      const yTop = deck(t) + 0.15;
+      for (let k = 0; k < 3; k++) {
+        put(t + k * 0.032, yTop - k * 0.068, sz * (WALL_OUTER + 0.018), [0.038, 0.022, 0.022]);
+      }
     }
   }
   // One face keeps more moss, the way a shaded haunch does.
   for (const x of [-0.7, -0.42, 0.5, 0.78]) {
-    put(x, (deck(x) + extradosY(x)) * 0.5, -0.63, [0.04, 0.014, 0.03]);
+    put(x, (deck(x) + extradosY(x)) * 0.5, -(WALL_OUTER - 0.02), [0.044, 0.015, 0.03]);
   }
 }
 

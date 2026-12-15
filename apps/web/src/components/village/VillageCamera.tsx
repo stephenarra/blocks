@@ -1,28 +1,25 @@
-import { buildingPose } from "./doorsteps";
-import type { VillageField } from "./villageField";
 import { useEffect, useLayoutEffect, useRef, type MutableRefObject } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import { type OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import { gridToWorldXZ, type VillageBuilding } from "@blocks/core";
+import { gridToWorldXZ } from "@blocks/core";
 import * as THREE from "three";
 
 export type VillageCameraCommand =
   | { id: number; type: "focus_cell"; gx: number; gz: number }
   | { id: number; type: "rotate_step"; deltaRadians: number }
-  | { id: number; type: "reset" };
+  | { id: number; type: "plan" | "reset" };
 
 export interface VillageCameraProps {
   isDrawingRef: MutableRefObject<boolean>;
   cameraCommand?: VillageCameraCommand | null;
-  storySubject?: VillageBuilding;
-  field: VillageField;
   worldWidth?: number;
   worldHeight?: number;
 }
 
-const LOOK_TARGET: [number, number, number] = [0, 0.36, .4];
-const DEFAULT_POSITION = new THREE.Vector3(0, 31.5, 38.5);
+const LOOK_TARGET: [number, number, number] = [0, -1.25, 0];
+const DEFAULT_POSITION = new THREE.Vector3(10, 18.5, 44);
+const HOME_DISTANCE = DEFAULT_POSITION.distanceTo(new THREE.Vector3(...LOOK_TARGET));
 const TARGET_LIMIT = 8.5;
 const KEY_PAN_SPEED = 3.35;
 const KEY_YAW_SPEED = 1.35;
@@ -86,7 +83,7 @@ const createMotion = (
       kind: "focus",
       elapsed: 0,
       fromTarget,
-      toTarget: new THREE.Vector3(wx, LOOK_TARGET[1], wz),
+      toTarget: new THREE.Vector3(wx, 0.36, wz),
       fromOffset,
       fromPosition,
       toPosition: fromPosition.clone(),
@@ -105,14 +102,27 @@ const createMotion = (
       yawDelta: command.deltaRadians,
     };
   }
+  // Align the village grid to the screen and leave enough room to see
+  // both banks. Keep the ordinary orbit, picking and zoom active.
+  const plan = command.type === "plan";
+  const target = plan ? new THREE.Vector3(0, 0.28, 0) : new THREE.Vector3(...LOOK_TARGET);
+  const position = DEFAULT_POSITION.clone();
+  if (plan) {
+    const projection = camera.projectionMatrix.elements;
+    // On wide screens the resource strip occupies the upper left.
+    const wide = THREE.MathUtils.smoothstep(projection[5] / projection[0], 1.1, 1.75);
+    target.x = -5 * wide;
+    const distance = Math.max(10.7 * projection[0], (11.5 + wide) * projection[5]);
+    position.setFromSphericalCoords(distance, 0.43, 0).add(target);
+  }
   return {
     kind: "reset",
     elapsed: 0,
     fromTarget,
-    toTarget: new THREE.Vector3(LOOK_TARGET[0], LOOK_TARGET[1], LOOK_TARGET[2]),
+    toTarget: target,
     fromOffset,
     fromPosition,
-    toPosition: DEFAULT_POSITION.clone(),
+    toPosition: position,
     yawDelta: 0,
   };
 };
@@ -146,7 +156,6 @@ const isTypingTarget = (target: EventTarget | null): boolean => {
 
 const primeCamera = (camera: THREE.Camera) => {
   if (!(camera instanceof THREE.PerspectiveCamera)) return;
-  camera.fov = 13.2;
   camera.position.copy(DEFAULT_POSITION);
   camera.up.set(0, 1, 0);
   camera.lookAt(LOOK_TARGET[0], LOOK_TARGET[1], LOOK_TARGET[2]);
@@ -174,7 +183,6 @@ const clampTarget = (controls: OrbitControlsImpl, camera: THREE.Camera) => {
 export function VillageCamera({
   isDrawingRef,
   cameraCommand = null,
-  storySubject, field,
   worldWidth,
   worldHeight,
 }: VillageCameraProps) {
@@ -230,43 +238,14 @@ export function VillageCamera({
     };
   }, [camera]);
 
-  const pose = storySubject && buildingPose(storySubject);
-  const ground = pose ? field.sampleHeight(pose.x,pose.z) : 0;
-  const {x, z, yaw, scale} = pose ?? {x:0,z:0,yaw:0,scale:1};
-  const reading = !!storySubject;
   useLayoutEffect(() => {
-    const controls = controlsRef.current;
-    if (!controls || !(camera instanceof THREE.PerspectiveCamera)) return;
-    if (!reading) {
-      camera.fov = 2*Math.atan(Math.max(Math.tan(13.2*Math.PI/360),6.9/(49.25*aspect)))*180/Math.PI;
-      camera.updateProjectionMatrix();
-      return;
-    }
-    motionRef.current = null;
-    keysRef.current.clear();
-    const before = camera.position.clone();
-    const target = controls.target.clone();
-    const local = (right:number, up:number, front:number) => new THREE.Vector3(right,up,front)
-      .multiplyScalar(scale).applyAxisAngle(Y_AXIS,yaw).add(new THREE.Vector3(x,ground-.03,z));
-    controls.minDistance = 1.4;
-    controls.maxDistance = Math.max(8, scale * 4.2 / aspect);
-    controls.maxPolarAngle = 1.51;
-    camera.fov = 36;
+    if (!(camera instanceof THREE.PerspectiveCamera) || aspect <= 0) return;
+    // Keep the rim and waterfall in frame on wide displays. In portrait, leave
+    // room to pan across the banks without shrinking every playable cell.
+    const halfHeight = Math.max(6.9, 10.8 / Math.max(aspect, 0.68));
+    camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(halfHeight / HOME_DISTANCE));
     camera.updateProjectionMatrix();
-    const wide = aspect > 1.15;
-    const distance = Math.max(4.5, 3.95/aspect);
-    controls.target.copy(local(wide ? 1.22 : .08,.79,.13));
-    camera.position.copy(local(-1.65,1.49,distance));
-    controls.update();
-    return () => {
-      controls.minDistance = 8;
-      controls.maxDistance = 65;
-      controls.maxPolarAngle = 1.24;
-      controls.target.copy(target);
-      camera.position.copy(before);
-      controls.update();
-    };
-  },[camera,aspect,reading,x,z,yaw,scale,ground]);
+  }, [camera, aspect]);
 
   useEffect(() => {
     const keys = keysRef.current;
@@ -454,7 +433,7 @@ export function VillageCamera({
       minPolarAngle={0.42}
       maxPolarAngle={1.24}
       minDistance={8}
-      maxDistance={65}
+      maxDistance={92}
       target={LOOK_TARGET}
       mouseButtons={MOUSE_BUTTONS}
       touches={TOUCH_MAP}

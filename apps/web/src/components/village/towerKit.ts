@@ -100,8 +100,30 @@ function spire(p: Paint, detail: boolean) {
     });
   }
   p.rod("#688477", [0.029, 2.666, 0], [0.032, 2.768, 0], 0.089, 0.022, 12);
-  p.rod(brass, [0.032, 2.753, 0], [0.032, 2.945, 0], 0.018, 0.006, 8);
+  p.rod(brass, [0.032, 2.753, 0], [0.032, 3.06, 0], 0.018, 0.006, 8);
   p.oval("#d4a44e", [0.032, 2.81, 0], [0.047, 0.05, 0.047], undefined, 8);
+  // Fluttering crimson-and-ochre warden pennant for instant Plan & Play silhouette readability
+  const pennant = (u: number, v: number): Point => {
+    const len = 0.34;
+    const h = 0.14 * (1 - u * 0.72);
+    const wave = Math.sin(u * Math.PI * 1.8) * 0.036 * u;
+    return [0.038 + u * len, 2.94 + (v - 0.5) * h - u * 0.022, wave];
+  };
+  p.add(sheet(detail ? 6 : 2, detail ? 2 : 1, pennant), "#b5493a");
+  if (detail) {
+    p.add(
+      sheet(5, 1, (u, v) => {
+        const q = pennant(u * 0.85, 0.42 + v * 0.16);
+        q[2] += 0.004;
+        return q;
+      }),
+      "#e6be6a"
+    );
+  }
+  // Brass weathervane crossbar
+  if (detail) {
+    p.rod(brass, [-0.12, 2.845, 0], [0.18, 2.845, 0], 0.008, 0.007, 4);
+  }
 }
 
 function gallery(p: Paint, detail: boolean) {
@@ -390,6 +412,13 @@ export function buildWatchtower(detail = true) {
         [0, a, (rand() - 0.5) * 0.07]
       );
     }
+  // Four battered dry-stone corner buttresses anchoring the tower base (clear of the +Z entry)
+  const bevel = detail ? 0.02 : 0;
+  for (const a of [Math.PI * 0.28, -Math.PI * 0.28, Math.PI * 0.78, -Math.PI * 0.78]) {
+    p.box(stone[1]!, radial(a, 0.48, 0.16), [0.16, 0.32, 0.16], [0, a, 0], bevel);
+    p.box(stone[2]!, radial(a, 0.445, 0.42), [0.135, 0.24, 0.13], [0, a, 0], detail ? 0.018 : 0);
+    p.box("#d8cab4", radial(a, 0.42, 0.56), [0.15, 0.055, 0.145], [0.18, a, 0], detail ? 0.014 : 0);
+  }
   entry(p, detail);
   for (let i = 0; i < 4; i++) {
     const a = (i * tau) / 4;

@@ -31,7 +31,8 @@ export function surfaceY(surface: PlaneGeometry, x: number, z: number) {
     : p.getY(a + w + 2) * (du + dv - 1) + b * (1 - dv) + c * (1 - du);
 }
 
-export const spanScale: [number, number, number] = [1.35 / halfSpan, 0.8, 0.79];
+export const bridgeHalfLength = 1.16;
+export const spanScale: [number, number, number] = [bridgeHalfLength / halfSpan, 0.8, 0.56];
 export function bridgeHeight(along: number) {
   return deck(along / spanScale[0]) * spanScale[1];
 }

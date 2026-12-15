@@ -1,0 +1,282 @@
+{
+  "pilot": {
+    "tier": 512,
+    "gpu": "L4",
+    "approximateComputeUnits": 2.45
+  },
+  "reviews": [
+    {
+      "key": "653b88a6d1c0c1218f33fc70fadc10e541789d938f265fe102f32d3e0dfbee20",
+      "status": "study",
+      "note": "Keep the original face and cloak. Check paw contact during work."
+    },
+    {
+      "key": "d0a3d0de36e8194374b4717c380e9d92be2a54814d39b90cd4c6b8d044f4b980",
+      "status": "study",
+      "note": "Trial a smaller root base and join it to the swaying branches below the saw cuts."
+    },
+    {
+      "key": "e5316703564d0ff78ab16e2d57216cec0a158b10808b73d4348b0162d2e167b5",
+      "status": "study",
+      "note": "Trial as a focal stone with separate pebbles along the bank."
+    },
+    {
+      "key": "7b6ec286f6000466969b5e588dfdb03783ccba6bbc012e29fde82766f0073245",
+      "status": "study",
+      "note": "Retain the working counter. Borrow the uneven ridge and worn plaster."
+    },
+    {
+      "key": "c8b26e0abadab80b9fa7daefcc82875d9cd22dac61bc0fd5b16111f30fd45836",
+      "status": "study",
+      "note": "Separate both wheels and match the handles to the carter before a loaded turn."
+    },
+    {
+      "key": "380ddb0e6d5315245a465b63abcdf8889d06f8fcbd1c5a9cb94fab8f80ca2d80",
+      "build": "c317f9782298c6d554cb4bcc3a9e967d22e317c15c6a364cd5e1d1cee2b8e8dc",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.76,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13993,
+          "bytes": 2080588
+        },
+        "far": {
+          "triangles": 3494,
+          "bytes": 271472
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 121112
+        }
+      },
+      "packedBytes": 2473172,
+      "baseline": "apps/web/public/models/village/rabbit_villager_hero.glb",
+      "note": "A100 1024 approved as the new villager hero baseline at 0.76 m. Forearm grip sockets authored; walk and work clips reviewed with the proximity-weight bind."
+    },
+    {
+      "key": "52919302e975de779e4e3f679dd37ac92a3c03d92e08a025bb16e0309771c2db",
+      "build": "5f4863fa9ab947e2a49372e90e393bd32a54a80433d412d029850260aa9cadc2",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.76,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13994,
+          "bytes": 991896
+        },
+        "far": {
+          "triangles": 3497,
+          "bytes": 324192
+        },
+        "tiny": {
+          "triangles": 1161,
+          "bytes": 131228
+        }
+      },
+      "packedBytes": 1447316,
+      "baseline": "apps/web/public/models/village/hedgehog_hero.glb",
+      "note": "A100 1024 approved as the new hero baseline at 0.76 m. Forearm grip sockets authored; walk and work clips reviewed with the proximity-weight bind."
+    },
+    {
+      "key": "119c2198f942bf90c6bacbe67ea349f88c21ca00efcdeabf5ac1106c2086a669",
+      "build": "4f3151c58e24ff8d40a200403bd27068efce461b8a96a02e8e4a0b9de9e66324",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.76,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13985,
+          "bytes": 918024
+        },
+        "far": {
+          "triangles": 3498,
+          "bytes": 260476
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 114728
+        }
+      },
+      "packedBytes": 1293228,
+      "baseline": "apps/web/public/models/village/otter_hero.glb",
+      "note": "A100 1024 approved as the new hero baseline at 0.76 m. Forearm grip sockets authored; walk and work clips reviewed; wired into fisher and walking roles."
+    },
+    {
+      "key": "e269b0c0ccbac9f2375fa3cac14a6c46d2af82be1d284d8f16ecc992869dc9d6",
+      "build": "e165c0093db42a3fd472a6d297dabc56ff58b28aafe90517ad40c1943ba168dc",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.76,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13995,
+          "bytes": 1005336
+        },
+        "far": {
+          "triangles": 3496,
+          "bytes": 289604
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 123140
+        }
+      },
+      "packedBytes": 1418080,
+      "baseline": "apps/web/public/models/village/badger_hero.glb",
+      "note": "A100 1024 approved as the new live hero baseline at 0.76 m. Forearm grip sockets authored; walk and work clips reviewed with the proximity-weight bind."
+    },
+    {
+      "key": "b1bbfca8cbc69d52b532a45470826baa88119cdb209b8af37643369a5b455e2f",
+      "build": "d29a1699f8f96a72719d71b4691bb4cf3cd2c863e385b34a8dea8da8d5be2a40",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.5,
+      "anchors": [],
+      "lod": {
+        "near": {
+          "triangles": 3495,
+          "bytes": 802028
+        },
+        "far": {
+          "triangles": 798,
+          "bytes": 148392
+        },
+        "tiny": {
+          "triangles": 264,
+          "bytes": 45408
+        }
+      },
+      "packedBytes": 995828,
+      "baseline": "scripts/image-to-3d/baselines/stump.glb",
+      "note": "A100 1024 approved as baseline study at 0.50 m game scale."
+    },
+    {
+      "key": "852df0d2333ed5f80e0e0011e6ae956e803221025cbc8df5fd8c72702c5b0337",
+      "build": "fea82380579392f69ac34cc579cbc41b517196d2e0946ec1787dde40ecd04bac",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.34,
+      "anchors": [],
+      "lod": {
+        "near": {
+          "triangles": 2397,
+          "bytes": 669628
+        },
+        "far": {
+          "triangles": 498,
+          "bytes": 127320
+        },
+        "tiny": {
+          "triangles": 164,
+          "bytes": 38532
+        }
+      },
+      "packedBytes": 835480,
+      "baseline": "scripts/image-to-3d/baselines/rock_b.glb",
+      "note": "A100 1024 approved as baseline study at 0.34 m game scale."
+    },
+    {
+      "key": "76cdd9d7baf7a551e3e9c709fdcfb7e5680731fbf14d6ddb77d7dc14571e4aaa",
+      "build": "60648039aa57f2640c37dabecf58d5fec0a6d64e46e402ce74f735e4265830a3",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.29,
+      "anchors": [],
+      "lod": {
+        "near": {
+          "triangles": 4495,
+          "bytes": 493292
+        },
+        "far": {
+          "triangles": 1097,
+          "bytes": 118520
+        },
+        "tiny": {
+          "triangles": 359,
+          "bytes": 39636
+        }
+      },
+      "packedBytes": 651448,
+      "baseline": "scripts/image-to-3d/baselines/watering_can.glb",
+      "note": "A100 1024 approved as baseline study at 0.29 m game scale."
+    },
+    {
+      "key": "b5b79d8acaea67931c1c9c1cea6694bd50c0fb0f56adf15a56eb10ca766f1148",
+      "build": "e450bc53e4dcb6f4e6d63f2d9e79061f5082a82dcb3f47f61622dd9c17ce4714",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.32,
+      "anchors": [
+        "Stock"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 4488,
+          "bytes": 663336
+        },
+        "far": {
+          "triangles": 1091,
+          "bytes": 161632
+        },
+        "tiny": {
+          "triangles": 361,
+          "bytes": 48176
+        }
+      },
+      "packedBytes": 873144,
+      "baseline": "scripts/image-to-3d/baselines/carrot_basket.glb",
+      "note": "A100 1024 approved as baseline study at 0.32 m game scale with a Stock socket."
+    },
+    {
+      "key": "103b85b8df532317406243cef21b431cbb0b53fa29ed58101c266b8e38217611",
+      "build": "89472a2a77f17902d6eeaa0aaf32d764d6976d478a9fa06e87bf615380a8029a",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.28,
+      "anchors": [],
+      "lod": {
+        "near": {
+          "triangles": 4496,
+          "bytes": 467884
+        },
+        "far": {
+          "triangles": 1098,
+          "bytes": 102884
+        },
+        "tiny": {
+          "triangles": 364,
+          "bytes": 36168
+        }
+      },
+      "packedBytes": 606936,
+      "baseline": "scripts/image-to-3d/baselines/terracotta_pots.glb",
+      "note": "A100 1024 approved as baseline study at 0.28 m game scale."
+    }
+  ]
+}

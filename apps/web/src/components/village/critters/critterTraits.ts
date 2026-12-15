@@ -56,23 +56,27 @@ export function resolveCritterTraits(
   }
 
   const wearsHat =
-    role === "fisher" || role === "gardener"
+    role === "gardener"
       ? true
       : species === "otter"
-        ? rand() < 0.78
+        ? rand() < 0.32
         : species === "hedgehog"
-          ? rand() < 0.72
+          ? rand() < 0.24
           : species === "badger"
             ? false
-            : rand() < 0.22;
+            : rand() < 0.18;
 
   const carriesSatchel =
-    role === "courier" || role === "fisher"
+    role === "courier" || role === "fisher" || species === "hedgehog"
       ? true
       : rand() < 0.45;
 
   const wearsNeckerchief =
-    species === "badger" ? false : rand() < 0.42;
+    species === "badger"
+      ? true
+      : species === "hedgehog"
+        ? false
+        : rand() < 0.42;
 
   return {
     species,

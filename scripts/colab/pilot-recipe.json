@@ -1,0 +1,11 @@
+{
+  "original": {
+    "bootstrap.sh": "564da38b0f6796cfe108c07f6c6dc77f3f61080088240218323ffbe34e841598",
+    "finish_setup.sh": "ba29bc8e15d690059dad1f2854476da5701b730b50df000efbe55c23f6f04b4d",
+    "generate_village.py": "05e42b54792e7dd4ad8fd1209194c054ca9f098fbf9f3911a36fe83a9772481a"
+  },
+  "compatible": {
+    "source": "75fbf0183001ed9876c8dbb35de6b68552ee08bd",
+    "generator": "1cf28ee26971bf48f00be58f15d69144a1b06677560cc994aae84ad0ee373d5d"
+  }
+}

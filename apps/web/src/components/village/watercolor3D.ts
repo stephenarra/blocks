@@ -1,3 +1,4 @@
+import { faceFragment, type createFace } from "./critters/critterFace";
 import { oakPigment, cottagePigment, type CottageWear } from "./cottageWear";
 import * as T from "three";
 
@@ -33,8 +34,15 @@ export interface WatercolorMaterialUniforms {
  *  - Ground-hugging mossy foundation wash near y = 0 on buildings & stones
  *  - Delicate sepia cross-hatching in deep shadow crevices
  */
+export interface ArchWatercolorTextures {
+  stone: T.Texture;
+  thatch: T.Texture;
+  plaster: T.Texture;
+}
+
 export function createWatercolorMaterial(options?: {
   paper?: T.Texture | null;
+  archTextures?: ArchWatercolorTextures | null;
   crop?: boolean;
   tower?: CottageWear;
   oak?: { age:number; phase:number; surface:"market"|"garden" };
@@ -58,6 +66,9 @@ export function createWatercolorMaterial(options?: {
     uOak: { value: new T.Vector2(options?.tower?.phase ?? options?.oak?.phase,options?.tower?.age ?? options?.oak?.age) },
     uTowerDoor: { value: new T.Color(options?.tower?.door ?? "#456d60") },
     uPaper: { value: options?.paper ?? null },
+    uArchStone: { value: options?.archTextures?.stone ?? null },
+    uArchThatch: { value: options?.archTextures?.thatch ?? null },
+    uArchPlaster: { value: options?.archTextures?.plaster ?? null },
     uEdgeInk: { value: options?.edgeInk ?? 0.62 },
     uCreaseInk: { value: options?.creaseInk ?? 0.68 },
     uHatchStrength: { value: options?.hatchStrength ?? 0.26 },
@@ -65,21 +76,41 @@ export function createWatercolorMaterial(options?: {
 
   const material = new T.ShaderMaterial({
     uniforms,
-    defines: { TOWER:!!options?.tower, CROP:!!options?.crop,LANTERN: !!options?.lamp, MARKET_OAK:options?.oak?.surface==="market", BED_OAK:options?.oak?.surface==="garden" },
+    defines: {
+      ARCH_TEXTURES: !!options?.archTextures,
+      TOWER: !!options?.tower,
+      CROP: !!options?.crop,
+      LANTERN: !!options?.lamp,
+      MARKET_OAK: options?.oak?.surface === "market",
+      BED_OAK: options?.oak?.surface === "garden",
+    },
     side: options?.side ?? T.DoubleSide,
     vertexShader: /* glsl */ `
       attribute vec3 color;
       varying vec3 vColor;
       varying vec3 vNormalW;
+      varying vec3 vLocalNormal;
       varying vec3 vWorldPos;
       varying vec3 vLocalPos;
+      #include <batching_pars_vertex>
 
       void main() {
+        #include <batching_vertex>
         vColor = color;
+        #ifdef USE_INSTANCING_COLOR
+          vColor *= instanceColor;
+        #endif
         vLocalPos = position;
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vLocalNormal = normalize(normal);
+        mat4 instModel = modelMatrix;
+        #ifdef USE_INSTANCING
+          instModel = modelMatrix * instanceMatrix;
+        #elif defined(USE_BATCHING)
+          instModel = modelMatrix * batchingMatrix;
+        #endif
+        vec4 worldPos = instModel * vec4(position, 1.0);
         vWorldPos = worldPos.xyz;
-        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vNormalW = normalize(mat3(instModel) * normal);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -91,6 +122,11 @@ export function createWatercolorMaterial(options?: {
       uniform float uCreaseInk;
       uniform float uHatchStrength;
       uniform float uRipeness;
+      #ifdef ARCH_TEXTURES
+        uniform sampler2D uArchStone;
+        uniform sampler2D uArchThatch;
+        uniform sampler2D uArchPlaster;
+      #endif
       #ifdef LANTERN
         uniform vec3 uLamp;
         ${lanternWash}
@@ -98,6 +134,7 @@ export function createWatercolorMaterial(options?: {
 
       varying vec3 vColor;
       varying vec3 vNormalW;
+      varying vec3 vLocalNormal;
       varying vec3 vWorldPos;
       varying vec3 vLocalPos;
 
@@ -180,6 +217,71 @@ export function createWatercolorMaterial(options?: {
         // Transparent watercolor pigment density: sunlit spots lift toward cream cotton paper
         vec3 paperCream = mix(vec3(0.985, 0.965, 0.915), vec3(0.62, 0.64, 0.80), uDusk);
         vec3 basePigment = vColor * uTint;
+        #ifdef ARCH_TEXTURES
+          // Triplanar Beatrix Potter hand-painted stone, honey thatch & cream limewash projection
+          // anchored in local building coordinates so every roof, wall, bridge & chimney shares
+          // the Style Bible's sepia pen-and-ink craft with zero UV stretching.
+          vec3 ln = abs(normalize(vLocalNormal));
+          vec3 tb = pow(ln, vec3(4.0));
+          tb /= max(tb.x + tb.y + tb.z, 0.001);
+
+          float cMax = max(vColor.r, max(vColor.g, vColor.b));
+          float cMin = min(vColor.r, min(vColor.g, vColor.b));
+          float cSat = cMax - cMin;
+          float cLum = dot(vColor, vec3(0.299, 0.587, 0.114));
+          float notFoliage = 1.0 - smoothstep(0.015, 0.06, vColor.g - vColor.r);
+          float notDarkTrim = smoothstep(0.32, 0.44, cLum);
+          float archMask = (1.0 - isWarmGlow) * notFoliage * notDarkTrim;
+          #ifdef MARKET_OAK
+            // Keep masonry and straw projections off the striped canvas.
+            archMask = 0.;
+          #endif
+
+          // 1. Cotswold limestone masonry (neutral grey/buff walls, plinths, bridges, chimneys)
+          float stoneMask = archMask
+            * (1.0 - smoothstep(0.09, 0.19, cSat))
+            * (1.0 - smoothstep(0.76, 0.86, cLum));
+          if (stoneMask > 0.01) {
+            vec2 sXY = vLocalPos.xy * 0.92;
+            vec2 sZY = vLocalPos.zy * 0.92;
+            vec2 sXZ = vLocalPos.xz * 0.92;
+            vec3 sTex = texture2D(uArchStone, sXY).rgb * tb.z
+              + texture2D(uArchStone, sZY).rgb * tb.x
+              + texture2D(uArchStone, sXZ).rgb * tb.y;
+            vec3 stoneTinted = mix(basePigment * (sTex / 0.80), sTex * uTint, 0.48);
+            basePigment = mix(basePigment, stoneTinted, stoneMask * 0.72);
+          }
+
+          // 2. Honey-gold woven thatch & storybook sloped roofs
+          float roofMask = archMask
+            * smoothstep(0.22, 0.52, ln.y)
+            * smoothstep(0.07, 0.18, vColor.r - vColor.b)
+            * (1.0 - smoothstep(0.78, 0.90, cLum));
+          if (roofMask > 0.01) {
+            vec2 rXY = vLocalPos.xy * 1.12;
+            vec2 rZY = vLocalPos.zy * 1.12;
+            vec2 rXZ = vLocalPos.xz * 1.12;
+            vec3 rTex = texture2D(uArchThatch, rXY).rgb * tb.z
+              + texture2D(uArchThatch, rZY).rgb * tb.x
+              + texture2D(uArchThatch, rXZ).rgb * tb.y;
+            vec3 roofTinted = mix(basePigment * (rTex / 0.72), rTex * uTint, 0.42);
+            basePigment = mix(basePigment, roofTinted, roofMask * 0.68);
+          }
+
+          // 3. Warm cream limewash cottage plaster
+          float plasterMask = archMask
+            * smoothstep(0.76, 0.88, cLum)
+            * (1.0 - smoothstep(0.14, 0.24, cSat));
+          if (plasterMask > 0.01) {
+            vec2 plXY = vLocalPos.xy * 0.85;
+            vec2 plZY = vLocalPos.zy * 0.85;
+            vec2 plXZ = vLocalPos.xz * 0.85;
+            vec3 plTex = texture2D(uArchPlaster, plXY).rgb * tb.z
+              + texture2D(uArchPlaster, plZY).rgb * tb.x
+              + texture2D(uArchPlaster, plXZ).rgb * tb.y;
+            basePigment = mix(basePigment, basePigment * (plTex / 0.92), plasterMask * 0.75);
+          }
+        #endif
         #ifdef TOWER
           vec3 q=vLocalPos;
           float wear=vnoise(q.xz*7.+q.y*2.+uOak.x);
@@ -210,7 +312,7 @@ export function createWatercolorMaterial(options?: {
           vec3 q=vLocalPos;
           float fine = 1.-smoothstep(.007,.018,length(fwidth(q)));
           #ifdef MARKET_OAK
-            bool oak = abs(abs(q.x)-.60)<.042 && q.z>.69 && q.y<.64;
+            bool oak = abs(abs(q.x)-.60)<.044 && abs(q.z)>.66 && q.y<.89;
             vec2 along = vec2(q.x+q.z,q.y);
           #else
             bool oak = q.y<.19 && vColor.r>vColor.g;
@@ -268,6 +370,8 @@ export function createWatercolorMaterial(options?: {
         float normalInk = smoothstep(0.18, 0.68, normalDelta);
         float seamInk = smoothstep(0.07, 0.32, colorDelta);
         float interiorInk = max(normalInk * 0.88, seamInk * 0.70) * uCreaseInk * nibMod * (1.0 - isWarmGlow * 0.72);
+        // A seam narrower than a few pixels should merge into its parent wash.
+        interiorInk *= 1.0 - 0.72 * smoothstep(.012, .055, length(fwidth(vWorldPos)));
         col = mix(col, sepiaInk, clamp(interiorInk, 0.0, 0.76));
 
         // Wet-edge pigment pooling along the shadow terminator & silhouette graze
@@ -322,10 +426,27 @@ export function createInkHullMaterial(options?: {
       uniform vec2 uPixel;
       uniform float uThickness;
       varying float vPressure;
+      #include <skinning_pars_vertex>
+      #include <batching_pars_vertex>
       void main() {
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        #include <batching_vertex>
+        vec3 transformed = position;
+        vec3 objectNormal = normal;
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <skinning_vertex>
+        mat4 instModel = modelMatrix;
+        mat3 instNormal = mat3(1.0);
+        #ifdef USE_INSTANCING
+          instModel = modelMatrix * instanceMatrix;
+          instNormal = mat3(instanceMatrix);
+        #elif defined(USE_BATCHING)
+          instModel = modelMatrix * batchingMatrix;
+          instNormal = mat3(batchingMatrix);
+        #endif
+        vec4 worldPos = instModel * vec4(transformed, 1.0);
         vec4 clip = projectionMatrix * viewMatrix * worldPos;
-        vec3 n = normalize(normalMatrix * normal);
+        vec3 n = normalize(normalMatrix * instNormal * objectNormal);
         float nib = 0.72 + 0.48 * sin(worldPos.x * 13.7 + worldPos.y * 17.3 + worldPos.z * 11.1);
         vPressure = clamp(nib, 0.45, 1.18);
         float distScale = clamp(12.0 / max(clip.w, 1.0), 0.54, 1.18);
@@ -367,13 +488,17 @@ export interface TexturedWatercolorUniforms {
  * dusk glaze, and delicate sepia dip-pen rim graze.
  */
 export function createTexturedWatercolorMaterial(options: {
+  face?: ReturnType<typeof createFace>;
   map: T.Texture;
+  surface?: T.Vector3;
   wear?: CottageWear;
   distant?: boolean;
   flame?: { value: number };
   polish?: { value: number };
   exposure?: T.Vector4;
   vertexColors?: boolean;
+  drawnInk?: boolean;
+  limestone?: boolean;
   litGlass?: boolean;
   thatch?: boolean;
   lamp?: T.Vector3;
@@ -400,7 +525,9 @@ export function createTexturedWatercolorMaterial(options: {
       uCurtainDye: { value: new T.Color(wear.curtains) },
       uHem: { value: new T.Vector2(wear.tearAt, wear.tearDepth) },
     }),
+    ...options.face?.uniforms,
     uMap: { value: options.map },
+    uSurface: { value: options.surface ?? null },
     uExposure: { value: options.exposure ?? null },
     uPolish: options.polish ?? { value: 0 },
     uFlame: options.flame ?? { value: 1 },
@@ -420,20 +547,30 @@ export function createTexturedWatercolorMaterial(options: {
   const material = new T.ShaderMaterial({
     uniforms,
     vertexColors: options.vertexColors ?? false,
+    transparent: !!options.drawnInk,
+    depthWrite: !options.drawnInk,
     defines: {
+      CRITTER_FACE: !!options.face,
+      SURFACE_WEAR: !!options.surface,
       DISTANT_HOUSE: !!options.distant,
       COTTAGE_WEAR: !!wear && !options.thatch && !options.litGlass,
       AGED_STRAW: !!wear && !!options.thatch,
       LIT_GLASS: !!options.litGlass,
+      LIMESTONE: !!options.limestone,
+      DRAWN_INK: !!options.drawnInk,
       THATCH: !!options.thatch,
       WINDOW_WASH: !!options.windows,
       PORCH_LIGHT: !!options.lamp && !options.thatch && !options.litGlass,
     },
     side: options.side ?? T.DoubleSide,
     vertexShader: /* glsl */ `
+      #ifdef CRITTER_FACE
+        varying vec3 vFace;
+        uniform vec4 uFeatures, uExpression;
+      #endif
       varying vec2 vUv;
       varying vec3 vPigment;
-      #if defined(WINDOW_WASH) || defined(COTTAGE_WEAR)
+      #if defined(WINDOW_WASH) || defined(COTTAGE_WEAR) || defined(SURFACE_WEAR)
         varying vec3 vLocal;
       #endif
       #ifdef PORCH_LIGHT
@@ -447,12 +584,24 @@ export function createTexturedWatercolorMaterial(options: {
         attribute float _patina;
         varying float vRole;
       #endif
+      varying vec3 vInstTint;
+      #include <skinning_pars_vertex>
       void main() {
+        vec3 transformed = position;
+        #ifdef CRITTER_FACE
+          vFace = position * 1000.;
+          float nose = 1.-smoothstep(9.,39.,length(vFace-vec3(0.,uFeatures.zw)));
+          transformed.yz += vec2(.001,.00045)*nose*uExpression.w;
+        #endif
+        vec3 objectNormal = normal;
+        #include <skinbase_vertex>
+        #include <skinnormal_vertex>
+        #include <skinning_vertex>
         vUv = uv;
         #ifdef COTTAGE_WEAR
           vRole = _patina;
         #endif
-        #if defined(WINDOW_WASH) || defined(COTTAGE_WEAR)
+        #if defined(WINDOW_WASH) || defined(COTTAGE_WEAR) || defined(SURFACE_WEAR)
           vLocal = position;
         #endif
         #ifdef PORCH_LIGHT
@@ -463,14 +612,24 @@ export function createTexturedWatercolorMaterial(options: {
         #else
           vPigment = vec3(1.0);
         #endif
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        mat4 instModel = modelMatrix;
+        vInstTint = vec3(1.0);
+        #ifdef USE_INSTANCING
+          instModel = modelMatrix * instanceMatrix;
+        #endif
+        #ifdef USE_INSTANCING_COLOR
+          vInstTint = instanceColor;
+        #endif
+        vec4 worldPos = instModel * vec4(transformed, 1.0);
         vWorldPos = worldPos.xyz;
-        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vNormalW = normalize(mat3(instModel) * objectNormal);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D uMap;
+      varying vec3 vInstTint;
+      uniform vec3 uSurface;
       uniform float uFlame;
       #ifdef PORCH_LIGHT
         ${lanternWash}
@@ -485,7 +644,7 @@ export function createTexturedWatercolorMaterial(options: {
 
       varying vec2 vUv;
       varying vec3 vPigment;
-      #if defined(WINDOW_WASH) || defined(COTTAGE_WEAR)
+      #if defined(WINDOW_WASH) || defined(COTTAGE_WEAR) || defined(SURFACE_WEAR)
         varying vec3 vLocal;
       #endif
       #ifdef PORCH_LIGHT
@@ -518,8 +677,12 @@ export function createTexturedWatercolorMaterial(options: {
       #ifdef COTTAGE_WEAR
         ${cottagePigment}
       #endif
+      ${faceFragment}
       void main() {
         vec4 tex = texture2D(uMap, vUv);
+        #ifdef CRITTER_FACE
+          tex.rgb = animateEyes(tex.rgb);
+        #endif
         if (tex.a < 0.25) discard;
 
         vec3 N = normalize(vNormalW);
@@ -551,10 +714,18 @@ export function createTexturedWatercolorMaterial(options: {
           // glTF UV origin is at the top. Straw runs from .025 to .475.
           float lip = smoothstep(.397, .475, vUv.y);
           vec3 straw = vec3(0.86, 0.58, 0.29) * (0.74 + 0.4 * wash);
-          tex.rgb = mix(straw, tex.rgb, 0.23 + 0.24 * lip);
-          tex.rgb *= .85 - .19 * lip;
+          tex.rgb = mix(straw, tex.rgb, 0.79 + 0.14 * lip);
+          tex.rgb *= 1.11 - .26 * lip;
         #endif
         vec3 pigment = vPigment;
+        #ifdef SURFACE_WEAR
+          // Grounded review meshes use local Y. Object coordinates keep
+          // the wash attached to the same boards across camera movements.
+          float stain = vnoise(vLocal.xz * 7.0 + uSurface.x);
+          float foot = 1.0 - smoothstep(.01,.12+.15*stain,vLocal.y);
+          pigment *= 1.0 - vec3(.52,.43,.55)*foot*uSurface.y;
+          pigment *= mix(vec3(1.),vec3(.73,.8,.87),uSurface.z*(.65+.35*stain));
+        #endif
         #ifdef AGED_STRAW
           float patchiness = vnoise(field * .68 + uPhase);
           pigment *= mix(vec3(.79,.73,.69), vec3(1.12,1.05,.93),uRoof);
@@ -568,9 +739,9 @@ export function createTexturedWatercolorMaterial(options: {
           float wet = .42*runoff + .27*lip + .52*patchiness + .31*fleck;
           float moss = smoothstep(.72,.96,wet+.12*uAge);
           float bleached = smoothstep(.54,.83,patchiness+.22*fleck);
-          tex.rgb = mix(tex.rgb,vec3(.58,.50,.41),bleached*.76);
+          tex.rgb = mix(tex.rgb,vec3(.58,.50,.41),bleached*.38);
           tex.rgb = mix(tex.rgb,mix(vec3(.13,.16,.065),vec3(.45,.48,.17),fleck),moss*.91);
-          // Short broken dry-brush marks along the split cedar. Fade the
+          // Short broken dry-brush marks along the straw. Fade the
           // strokes before a single strand gets smaller than a pixel.
           vec2 fibres = vec2(field.x * 24., field.y * 2.6) + uPhase;
           float visible = 1. - smoothstep(.28, .82, fwidth(fibres.x));
@@ -581,9 +752,22 @@ export function createTexturedWatercolorMaterial(options: {
         #ifdef COTTAGE_WEAR
           pigment = weather(pigment);
         #endif
-        vec3 col = tex.rgb * pigment * uTint * mix(dayLight, duskLight, uDusk);
+        #ifdef LIMESTONE
+          // Let the drawn fissures carry through both the honey-coloured
+          // upper beds and the cool slate wash under the island.
+          float depth = smoothstep(1.25, 4.3, -vWorldPos.y);
+          float value = dot(tex.rgb, vec3(.299,.587,.114));
+          vec3 slate = mix(vec3(.065,.048,.065),vec3(.56,.53,.58),value);
+          vec3 stone = mix(tex.rgb * vec3(1.1,1.02,.95), slate, depth);
+          float exposure = smoothstep(.10,.87,pigment.r);
+          tex.rgb = stone * (.36 + .75 * exposure) + vec3(.034,.021,.015);
+          pigment = vec3(1.);
+        #endif
+        vec3 col = tex.rgb * pigment * uTint * vInstTint * mix(dayLight, duskLight, uDusk);
         #ifdef LIT_GLASS
           col = mix(col, vec3(1.0, 0.68, 0.24), uDusk * 0.94);
+        #elif defined(LIMESTONE)
+          col *= mix(vec3(1.), vec3(.34,.39,.58), uDusk);
         #elif defined(PORCH_LIGHT) || defined(THATCH)
           // Match the cool meadow before adding the small pool of lantern light.
           col *= mix(vec3(1.0), vec3(0.49, 0.60, 0.82), uDusk);
@@ -618,7 +802,13 @@ export function createTexturedWatercolorMaterial(options: {
         float graze = 1.0 - smoothstep(0.05, 0.28, ndv);
         col = mix(col, sepiaInk, graze * uEdgeInk * 0.28);
 
-        gl_FragColor = vec4(col, 1.0);
+        #ifdef DRAWN_INK
+          // Thin strokes dissolve before they can shimmer in the overview.
+          float visibility = 1. - smoothstep(.004, .024, length(fwidth(vWorldPos)));
+          gl_FragColor = vec4(col, visibility);
+        #else
+          gl_FragColor = vec4(col, 1.0);
+        #endif
         #include <colorspace_fragment>
       }
     `,

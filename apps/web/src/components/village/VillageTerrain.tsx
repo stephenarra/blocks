@@ -1,11 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useFrame } from "@react-three/fiber";
 import { Html } from "@react-three/drei";
 import * as THREE from "three";
 import {
+  TOWER_BASE_RANGE,
   VILLAGE_CARDINAL_BITS,
   elevationToWorldY,
   evaluatePlacementSynergies,
+  getDormantLandmarksNear,
+  getLandmarkSummary,
   getTileAt,
   gridToWorldXZ,
   parseTileKey,
@@ -285,7 +288,7 @@ function HoverRing({
 
 const LAND_RING = "#f5c96b";
 const WATER_RING = "#7cd4cc";
-/** Sketch only the tiles under the brush. 2.4 keeps both Chebyshev and Euclidean local. */
+/** Radius of the local placement preview at street level. */
 const PLACEMENT_REACH = 2.4;
 
 function PlacementHighlights({
@@ -301,6 +304,12 @@ function PlacementHighlights({
   selectedCard?: VillageCard | null;
   hoveredCell: GridCoord | null;
 }) {
+  // A steep camera exposes the full choice of sites even without a pointer.
+  const [overview, setOverview] = useState(false);
+  useFrame(({ camera }) => {
+    const steep = camera.matrixWorld.elements[9] > 0.89;
+    if (steep !== overview) setOverview(steep);
+  });
   const geometry = useMemo(() => {
     const ring = new THREE.RingGeometry(0.32, 0.42, 24);
     ring.rotateX(-Math.PI / 2);
@@ -328,10 +337,9 @@ function PlacementHighlights({
     [geometry, material]
   );
 
-  const hoverGx = hoveredCell?.gx;
-  const hoverGz = hoveredCell?.gz;
+  const localCell = overview ? null : hoveredCell;
   const items = useMemo(() => {
-    if (hoverGx === undefined || hoverGz === undefined) return [];
+    if (!overview && !localCell) return [];
     const pads: SolidItem[] = [];
     const waterKind =
       selectedCard?.kind === "stone_bridge" ||
@@ -339,11 +347,11 @@ function PlacementHighlights({
     for (const key of validCardCells) {
       const cell = parseTileKey(key);
       if (!cell) continue;
-      const dx = cell.gx - hoverGx;
-      const dz = cell.gz - hoverGz;
-      const chebyshev = Math.max(Math.abs(dx), Math.abs(dz));
-      const euclidean = Math.hypot(dx, dz);
-      if (chebyshev > PLACEMENT_REACH || euclidean > PLACEMENT_REACH) continue;
+      if (
+        localCell &&
+        Math.hypot(cell.gx - localCell.gx, cell.gz - localCell.gz) > PLACEMENT_REACH
+      ) continue;
+      const scale = overview ? 0.43 : 1;
       const tile = getTileAt(world, cell.gx, cell.gz);
       const [wx, wz] = gridToWorldXZ(
         cell.gx,
@@ -358,17 +366,17 @@ function PlacementHighlights({
         px: wx,
         py: ground + (onWater ? 0.035 : 0.025),
         pz: wz,
-        sx: 1,
+        sx: scale,
         sy: 1,
-        sz: 1,
+        sz: scale,
         ry: 0,
-        hex: seafoam ? WATER_RING : LAND_RING,
+        hex: seafoam ? WATER_RING : overview ? "#493820" : LAND_RING,
       });
     }
     return pads;
-  }, [field, hoverGx, hoverGz, selectedCard?.kind, validCardCells, world]);
+  }, [field, overview, localCell, selectedCard?.kind, validCardCells, world]);
 
-  if (hoveredCell == null || items.length === 0) return null;
+  if (items.length === 0) return null;
 
   return (
     <SolidInstances
@@ -1641,6 +1649,18 @@ const SYNERGY_BADGE: CSSProperties = {
   lineHeight: 1.35,
 };
 
+const LANDMARK_BADGE: CSSProperties = {
+  display: "block",
+  marginTop: 4,
+  padding: "4px 8px",
+  borderRadius: 999,
+  background: "rgba(182, 212, 134, 0.42)",
+  border: "1px solid rgba(92, 126, 62, 0.35)",
+  color: "#334b25",
+  fontSize: 12,
+  lineHeight: 1.35,
+};
+
 function buildingKindForCard(
   card: VillageCard | null | undefined
 ): VillageBuildingKind | null {
@@ -1713,6 +1733,7 @@ function SynergyThread({
   x1,
   y1,
   z1,
+  color = "#e8b56a",
 }: {
   x0: number;
   y0: number;
@@ -1720,35 +1741,124 @@ function SynergyThread({
   x1: number;
   y1: number;
   z1: number;
+  color?: string;
 }) {
+  const beadRef = useRef<THREE.Mesh>(null);
   const length = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
-  const quaternion = useMemo(() => {
-    const next = new THREE.Quaternion();
-    if (length < 1e-4) return next;
-    next.setFromUnitVectors(
-      new THREE.Vector3(0, 0, 1),
-      new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).multiplyScalar(1 / length)
+  const { curve, arcGeometry, inkGeometry } = useMemo(() => {
+    const start = new THREE.Vector3(x1, y1 + 0.04, z1);
+    const end = new THREE.Vector3(x0, y0 + 0.04, z0);
+    const horiz = Math.hypot(x1 - x0, z1 - z0);
+    const lift = Math.max(0.32, Math.min(0.88, horiz * 0.36));
+    const mid = new THREE.Vector3(
+      (x0 + x1) / 2,
+      Math.max(y0, y1) + lift,
+      (z0 + z1) / 2
     );
-    return next;
-  }, [length, x0, x1, y0, y1, z0, z1]);
+    const bezier = new THREE.QuadraticBezierCurve3(start, mid, end);
+    return {
+      curve: bezier,
+      arcGeometry: new THREE.TubeGeometry(bezier, 18, 0.022, 6, false),
+      inkGeometry: new THREE.TubeGeometry(bezier, 18, 0.032, 6, false),
+    };
+  }, [x0, x1, y0, y1, z0, z1]);
+
+  useEffect(() => {
+    return () => {
+      arcGeometry.dispose();
+      inkGeometry.dispose();
+    };
+  }, [arcGeometry, inkGeometry]);
+
+  useFrame(({ clock }) => {
+    const bead = beadRef.current;
+    if (!bead) return;
+    const t = (clock.elapsedTime * 0.72) % 1;
+    curve.getPoint(t, bead.position);
+  });
+
   if (length < 0.08) return null;
   return (
-    <mesh
-      name="village-synergy-thread"
-      position={[(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2]}
-      quaternion={quaternion}
-      raycast={NO_RAYCAST}
-      renderOrder={5}
-    >
-      <boxGeometry args={[0.04, 0.014, length]} />
-      <meshBasicMaterial
-        color="#e8b56a"
-        transparent
-        opacity={0.8}
-        depthWrite={false}
-        toneMapped={false}
-      />
-    </mesh>
+    <group name="village-synergy-thread" raycast={NO_RAYCAST}>
+      <mesh geometry={inkGeometry} raycast={NO_RAYCAST} renderOrder={4}>
+        <meshBasicMaterial
+          color="#50372f"
+          transparent
+          opacity={0.38}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh geometry={arcGeometry} raycast={NO_RAYCAST} renderOrder={5}>
+        <meshBasicMaterial
+          color={color}
+          transparent
+          opacity={0.92}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh ref={beadRef} raycast={NO_RAYCAST} renderOrder={6}>
+        <sphereGeometry args={[0.046, 8, 8]} />
+        <meshBasicMaterial
+          color="#fff4cc"
+          transparent
+          opacity={0.95}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+    </group>
+  );
+}
+
+function TowerRangeRing({
+  x,
+  y,
+  z,
+  range,
+  boosted,
+}: {
+  x: number;
+  y: number;
+  z: number;
+  range: number;
+  boosted: boolean;
+}) {
+  const ringRef = useRef<THREE.Group>(null);
+  const strokeColor = boosted ? "#eab656" : "#c79e63";
+  const fillColor = boosted ? "#ffe8a6" : "#f2dfc0";
+
+  useFrame(({ clock }) => {
+    const node = ringRef.current;
+    if (!node) return;
+    const pulse = 1 + Math.sin(clock.elapsedTime * 1.9) * 0.008;
+    node.scale.set(pulse, 1, pulse);
+  });
+
+  return (
+    <group ref={ringRef} position={[x, y + 0.04, z]} name="village-tower-range-preview">
+      <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={NO_RAYCAST} renderOrder={3}>
+        <circleGeometry args={[range, 64]} />
+        <meshBasicMaterial
+          color={fillColor}
+          transparent
+          opacity={boosted ? 0.14 : 0.09}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} raycast={NO_RAYCAST} renderOrder={4}>
+        <ringGeometry args={[Math.max(0.2, range - 0.11), range, 64]} />
+        <meshBasicMaterial
+          color={strokeColor}
+          transparent
+          opacity={boosted ? 0.78 : 0.56}
+          depthWrite={false}
+          toneMapped={false}
+        />
+      </mesh>
+    </group>
   );
 }
 
@@ -1757,20 +1867,36 @@ function SynergyGuides({
   field,
   hoveredCell,
   kind,
+  isBridge = false,
 }: {
   world: VillageWorld;
   field: VillageField;
   hoveredCell: GridCoord;
-  kind: VillageBuildingKind;
+  kind: VillageBuildingKind | null;
+  isBridge?: boolean;
 }) {
   const report = useMemo(
-    () => evaluatePlacementSynergies(world, kind, hoveredCell.gx, hoveredCell.gz),
+    () =>
+      kind
+        ? evaluatePlacementSynergies(world, kind, hoveredCell.gx, hoveredCell.gz)
+        : null,
     [hoveredCell.gx, hoveredCell.gz, kind, world]
+  );
+  const landmarkSummary = useMemo(() => getLandmarkSummary(world), [world]);
+  const nearbyLandmarks = useMemo(
+    () =>
+      getDormantLandmarksNear(
+        world,
+        hoveredCell.gx,
+        hoveredCell.gz,
+        isBridge ? 2 : 1
+      ),
+    [hoveredCell.gx, hoveredCell.gz, isBridge, world]
   );
   const marks = useMemo(() => {
     const seen = new Set<string>();
     const list: { gx: number; gz: number; wx: number; wz: number; y: number }[] = [];
-    for (const entry of report.bonuses) {
+    for (const entry of report?.bonuses ?? []) {
       for (const coord of entry.sourceCoords) {
         const key = tileKey(coord.gx, coord.gz);
         if (seen.has(key)) continue;
@@ -1791,7 +1917,25 @@ function SynergyGuides({
       }
     }
     return list;
-  }, [field, report.bonuses, world]);
+  }, [field, report, world]);
+  const landmarkMarks = useMemo(
+    () =>
+      nearbyLandmarks.map((landmark) => {
+        const [wx, wz] = gridToWorldXZ(
+          landmark.gx,
+          landmark.gz,
+          world.width,
+          world.height
+        );
+        return {
+          landmark,
+          wx,
+          wz,
+          y: surfaceY(field, world, landmark.gx, landmark.gz, wx, wz) + 0.05,
+        };
+      }),
+    [field, nearbyLandmarks, world]
+  );
   const [hoverX, hoverZ] = gridToWorldXZ(
     hoveredCell.gx,
     hoveredCell.gz,
@@ -1799,9 +1943,29 @@ function SynergyGuides({
     world.height
   );
   const hoverY = surfaceY(field, world, hoveredCell.gx, hoveredCell.gz, hoverX, hoverZ) + 0.05;
+  const towerRange =
+    kind === "tower"
+      ? TOWER_BASE_RANGE +
+        (report?.totalBonusRange ?? 0) +
+        landmarkSummary.bonusTowerRange
+      : null;
+
+  if (!kind && landmarkMarks.length === 0) return null;
 
   return (
     <group name="village-synergy-guides">
+      {towerRange !== null ? (
+        <TowerRangeRing
+          x={hoverX}
+          y={hoverY}
+          z={hoverZ}
+          range={towerRange}
+          boosted={
+            (report?.totalBonusRange ?? 0) > 0 ||
+            landmarkSummary.bonusTowerRange > 0
+          }
+        />
+      ) : null}
       {marks.map((mark) => (
         <SynergyRing key={tileKey(mark.gx, mark.gz)} position={[mark.wx, mark.y, mark.wz]} />
       ))}
@@ -1818,6 +1982,20 @@ function SynergyGuides({
           />
         )
       )}
+      {landmarkMarks.map((entry) => (
+        <group key={`lm-${entry.landmark.id}`}>
+          <SynergyRing position={[entry.wx, entry.y, entry.wz]} />
+          <SynergyThread
+            x0={hoverX}
+            y0={hoverY}
+            z0={hoverZ}
+            x1={entry.wx}
+            y1={entry.y}
+            z1={entry.wz}
+            color="#9bc46a"
+          />
+        </group>
+      ))}
       <Html
         position={[hoverX, hoverY + 1.02, hoverZ]}
         center
@@ -1835,20 +2013,31 @@ function SynergyGuides({
               color: "#8a6848",
             }}
           >
-            On this ground
+            {kind === "tower" && towerRange !== null
+              ? `Watch Range · ${towerRange.toFixed(1)}`
+              : "On this ground"}
           </div>
-          {report.bonuses.length === 0 ? (
+          {(report?.bonuses.length ?? 0) === 0 && landmarkMarks.length === 0 ? (
             <div style={{ marginTop: 4, fontSize: 12.5, fontStyle: "italic", lineHeight: 1.35 }}>
               A quiet plot. Trees, water, a crossing, or a rise will lend a charm.
             </div>
           ) : (
-            report.bonuses.map((entry) => (
-              <span key={entry.id} style={SYNERGY_BADGE}>
-                {entry.label}
-                {" · "}
-                {entry.effectLabel}
-              </span>
-            ))
+            <>
+              {(report?.bonuses ?? []).map((entry) => (
+                <span key={entry.id} style={SYNERGY_BADGE}>
+                  {entry.label}
+                  {" · "}
+                  {entry.effectLabel}
+                </span>
+              ))}
+              {landmarkMarks.map((entry) => (
+                <span key={entry.landmark.id} style={LANDMARK_BADGE}>
+                  Wakes {entry.landmark.label}
+                  {" · "}
+                  {entry.landmark.effectLabel}
+                </span>
+              ))}
+            </>
           )}
         </div>
       </Html>
@@ -1864,12 +2053,14 @@ export function TerrainGuides({
   hoveredCell,
 }: Omit<VillageTerrainProps, "features" | "field"> & { field: VillageField }) {
   const buildingKind = buildingKindForCard(selectedCard);
-  const synergy =
+  const isBridge = selectedCard?.kind === "stone_bridge";
+  const isValidHover =
+    hoveredCell !== null &&
+    (validCardCells?.has(tileKey(hoveredCell.gx, hoveredCell.gz)) ?? false);
+  const showSynergy =
     hoveredCell &&
-    buildingKind &&
-    validCardCells?.has(tileKey(hoveredCell.gx, hoveredCell.gz))
-      ? { cell: hoveredCell, kind: buildingKind }
-      : null;
+    isValidHover &&
+    (buildingKind !== null || isBridge || selectedCard?.kind === "cobble_road");
   const tone =
     hoveredCell == null
       ? null
@@ -1898,12 +2089,13 @@ export function TerrainGuides({
           tone={tone}
         />
       ) : null}
-      {synergy ? (
+      {showSynergy ? (
         <SynergyGuides
           world={world}
           field={field}
-          hoveredCell={synergy.cell}
-          kind={synergy.kind}
+          hoveredCell={hoveredCell}
+          kind={buildingKind}
+          isBridge={isBridge}
         />
       ) : null}
     </>

@@ -1,0 +1,461 @@
+{
+  "seed": 42,
+  "notes": "Review only. gamePath indicates a possible destination after integration checks.",
+  "assets": [
+    {
+      "name": "badger",
+      "image": "critters/badger_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/badger_hero.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "baseline": "apps/web/public/models/village/badger_hero.glb",
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.76
+    },
+    {
+      "name": "rabbit",
+      "image": "critters/rabbit_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/rabbit_villager_hero.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.76,
+      "baseline": "apps/web/public/models/village/rabbit_villager_hero.glb"
+    },
+    {
+      "name": "hedgehog",
+      "image": "critters/hedgehog_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hedgehog_hero.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.76,
+      "baseline": "apps/web/public/models/village/hedgehog_hero.glb"
+    },
+    {
+      "name": "otter",
+      "image": "critters/otter_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/otter_hero.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "baseline": "apps/web/public/models/village/otter_hero.glb",
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.76
+    },
+    {
+      "name": "willow",
+      "image": "willow.png",
+      "faces": 20000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        9500,
+        2000,
+        666
+      ],
+      "profile": "bark",
+      "anchors": [
+        "Crown"
+      ],
+      "wear": [
+        "moss line",
+        "knots"
+      ],
+      "dynamic": [
+        "wind"
+      ],
+      "targetHeight": 3.15
+    },
+    {
+      "name": "rock",
+      "singleSurface": true,
+      "image": "rock.png",
+      "faces": 20000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        2400,
+        500,
+        166
+      ],
+      "baseline": "apps/web/public/models/village/boulder_a.glb",
+      "profile": "stone",
+      "anchors": [
+        "Crest"
+      ],
+      "wear": [
+        "moss line",
+        "lichen"
+      ],
+      "dynamic": [
+        "wet bank"
+      ],
+      "targetHeight": 0.22
+    },
+    {
+      "name": "market",
+      "yaw": -90,
+      "image": "market.png",
+      "faces": 20000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        8400,
+        2200,
+        733
+      ],
+      "profile": "plaster",
+      "anchors": [
+        "Merchant",
+        "Customer",
+        "Counter",
+        "Lamp",
+        "Stock"
+      ],
+      "wear": [
+        "patched awning",
+        "worn counter"
+      ],
+      "dynamic": [
+        "stock",
+        "lamp"
+      ],
+      "targetHeight": 1.34
+    },
+    {
+      "name": "handcart",
+      "yaw": 180,
+      "image": "handcart.png",
+      "faces": 20000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        3500,
+        900,
+        450
+      ],
+      "profile": "oak",
+      "anchors": [
+        "AxleLeft",
+        "AxleRight",
+        "GripLeft",
+        "GripRight",
+        "Cargo"
+      ],
+      "wear": [
+        "scuffed boards"
+      ],
+      "dynamic": [
+        "wheel rotation",
+        "cargo"
+      ],
+      "targetHeight": 0.445
+    },
+    {
+      "name": "oak_trunk",
+      "image": "inputs/oak_trunk.png",
+      "faces": 20000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        9500,
+        2000,
+        666
+      ],
+      "profile": "bark",
+      "anchors": [
+        "Crown"
+      ],
+      "wear": [
+        "moss line",
+        "knots"
+      ],
+      "dynamic": [
+        "wind"
+      ]
+    },
+    {
+      "name": "blossom_trunk",
+      "image": "inputs/blossom_trunk.png",
+      "faces": 14000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        5000,
+        1200,
+        400
+      ],
+      "profile": "bark",
+      "anchors": [
+        "Crown"
+      ],
+      "wear": [
+        "lichen"
+      ],
+      "dynamic": [
+        "wind"
+      ]
+    },
+    {
+      "name": "stump",
+      "image": "inputs/stump.png",
+      "faces": 12000,
+      "gamePath": null,
+      "rig": false,
+      "targetHeight": 0.5,
+      "lod": [
+        3500,
+        800,
+        266
+      ],
+      "profile": "bark",
+      "anchors": [
+        "Cut"
+      ],
+      "wear": [
+        "moss line"
+      ],
+      "dynamic": [],
+      "singleSurface": true,
+      "baseline": "scripts/image-to-3d/baselines/stump.glb"
+    },
+    {
+      "name": "rock_b",
+      "image": "inputs/rock_b.png",
+      "faces": 20000,
+      "gamePath": null,
+      "rig": false,
+      "targetHeight": 0.34,
+      "lod": [
+        2400,
+        500,
+        166
+      ],
+      "profile": "stone",
+      "anchors": [
+        "Crest"
+      ],
+      "wear": [
+        "moss line",
+        "lichen"
+      ],
+      "dynamic": [
+        "wet bank"
+      ],
+      "singleSurface": true,
+      "baseline": "scripts/image-to-3d/baselines/rock_b.glb"
+    },
+    {
+      "name": "rock_c",
+      "image": "inputs/rock_c.png",
+      "faces": 16000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        2000,
+        450,
+        150
+      ],
+      "profile": "stone",
+      "anchors": [],
+      "wear": [
+        "moss line"
+      ],
+      "dynamic": [
+        "wet bank"
+      ],
+      "singleSurface": true
+    },
+    {
+      "name": "watering_can",
+      "image": "inputs/watering_can.png",
+      "faces": 16000,
+      "gamePath": null,
+      "rig": false,
+      "targetHeight": 0.29,
+      "lod": [
+        4500,
+        1100,
+        366
+      ],
+      "profile": "plaster",
+      "anchors": [
+        "Handle",
+        "Spout"
+      ],
+      "wear": [
+        "verdigris"
+      ],
+      "dynamic": [],
+      "baseline": "scripts/image-to-3d/baselines/watering_can.glb"
+    },
+    {
+      "name": "carrot_basket",
+      "image": "inputs/carrot_basket.png",
+      "faces": 16000,
+      "gamePath": null,
+      "rig": false,
+      "targetHeight": 0.32,
+      "lod": [
+        4500,
+        1100,
+        366
+      ],
+      "profile": "oak",
+      "anchors": [
+        "Stock",
+        "Handle",
+        "Rim"
+      ],
+      "wear": [
+        "worn weave"
+      ],
+      "dynamic": [
+        "stock"
+      ],
+      "baseline": "scripts/image-to-3d/baselines/carrot_basket.glb"
+    },
+    {
+      "name": "terracotta_pots",
+      "image": "inputs/terracotta_pots.png",
+      "faces": 16000,
+      "gamePath": null,
+      "rig": false,
+      "targetHeight": 0.28,
+      "lod": [
+        4500,
+        1100,
+        366
+      ],
+      "profile": "stone",
+      "anchors": [
+        "TallRim",
+        "LowRim"
+      ],
+      "wear": [
+        "mineral stain"
+      ],
+      "dynamic": [],
+      "baseline": "scripts/image-to-3d/baselines/terracotta_pots.glb"
+    },
+    {
+      "name": "muddy_boots",
+      "image": "inputs/muddy_boots.png",
+      "faces": 12000,
+      "gamePath": null,
+      "rig": false,
+      "lod": [
+        3500,
+        900,
+        300
+      ],
+      "profile": "cloth",
+      "anchors": [],
+      "wear": [
+        "dried mud"
+      ],
+      "dynamic": []
+    }
+  ],
+  "batches": {
+    "animals": [
+      "badger",
+      "rabbit",
+      "hedgehog",
+      "otter"
+    ],
+    "pilot": [
+      "badger",
+      "willow",
+      "rock",
+      "market",
+      "handcart"
+    ],
+    "a100": [
+      "rabbit",
+      "hedgehog",
+      "otter",
+      "badger",
+      "stump",
+      "rock_b",
+      "watering_can",
+      "carrot_basket",
+      "terracotta_pots"
+    ],
+    "a100_pending": [
+      "oak_trunk",
+      "blossom_trunk",
+      "rock_c",
+      "muddy_boots"
+    ]
+  },
+  "version": 2
+}

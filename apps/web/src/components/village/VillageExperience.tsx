@@ -1,4 +1,3 @@
-import { StoryViewButton } from "./StoryViewButton";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DAY_DURATION_SEC, type GridCoord, type VillageThreatBuoy } from "@blocks/core";
 import type { VillageCameraCommand } from "@/components/village/VillageCamera";
@@ -67,13 +66,6 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
     breachBanner,
   } = useVillageStore(roomId);
 
-  const [story, setStory] = useState(false);
-  const cottages = Object.values(world.buildings).filter(b => b.kind === "cottage");
-  const subject = cottages.find(b => b.gx === inspectedCell?.gx && b.gz === inspectedCell?.gz) ?? cottages[0];
-  const canRead = !!subject && !simState.combat.gameOver && !victoryReached && dawnBoonChoices === null;
-  useEffect(() => {
-    if (!canRead) setStory(false);
-  }, [canRead]);
   const [painted,setPainted]=useState(true);
   const [forecastOpen, setForecastOpen] = useState(false);
   const cameraCommandIdRef = useRef(0);
@@ -135,6 +127,10 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
     [pushCamera]
   );
 
+  const onPlanCamera = useCallback(() => {
+    pushCamera({ id: ++cameraCommandIdRef.current, type: "plan" });
+  }, [pushCamera]);
+
   const onResetCamera = useCallback(() => {
     cameraCommandIdRef.current += 1;
     pushCamera({ id: cameraCommandIdRef.current, type: "reset" });
@@ -163,10 +159,6 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (story) {
-        if (event.key === "Escape") setStory(false);
-        return;
-      }
       if (isTypingTarget(event.target)) return;
       const runOver = world.mode === "flow" && simState.combat.gameOver;
       if (dawnBoonChoices !== null || runOver || victoryReached) return;
@@ -221,7 +213,6 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    story,
     dawnBoonChoices,
     dispatch,
     playKitCards,
@@ -242,7 +233,7 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
   return (
     <div className="fixed inset-0 touch-none select-none overflow-hidden overscroll-none">
       <h1 className="sr-only">Cozy village diorama</h1>
-      <VillageScene painted={painted} storySubject={story ? subject : undefined}
+      <VillageScene painted={painted}
         world={world}
         features={features}
         simState={simState}
@@ -265,11 +256,7 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
         onClearCardSelection={clearCardSelection}
         onSelectThreatBuoy={onSelectThreatBuoy}
       />
-      {story ? (
-        <div className="absolute left-4 top-4 z-50">
-          <StoryViewButton active onClick={() => setStory(false)} />
-        </div>
-      ) : <VillageHUD onStoryView={painted && canRead ? () => setStory(true) : undefined} painted={painted} onTogglePaint={()=>setPainted(p=>!p)}
+      <VillageHUD painted={painted} onTogglePaint={()=>setPainted(p=>!p)}
         roomId={roomId}
         tool={tool}
         setTool={setTool}
@@ -302,6 +289,7 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
         onLocateBreach={onLocateBreach}
         onFocusJam={onFocusJam}
         onRotateCamera={onRotateCamera}
+        onPlanCamera={onPlanCamera}
         onResetCamera={onResetCamera}
         world={world}
         simState={simState}
@@ -316,7 +304,7 @@ export function VillageExperience({ roomId = null }: VillageExperienceProps) {
         onForecastOpenChange={setForecastOpen}
         onRestartRun={restartPlayRun}
         onSwitchToSandbox={() => dispatch({ type: "set_mode", mode: "sandbox" })}
-      />}
+      />
     </div>
   );
 }

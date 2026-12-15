@@ -1,4 +1,5 @@
 import { getBuildingSpec } from "./catalog";
+import { getLandmarkSummary } from "./landmarks";
 import {
   elevationToWorldY,
   getTileAt,
@@ -1576,13 +1577,17 @@ export const stepVillageCombat = (
     )
     .sort((a, b) => a.id.localeCompare(b.id));
 
+  const landmarkRangeBonus =
+    towers.length > 0 ? getLandmarkSummary(world).bonusTowerRange : 0;
+
   for (const tower of towers) {
     if ((draft.towerAmmo[tower.id] ?? 0) < 1) continue;
     if ((draft.towerCooldowns[tower.id] ?? 0) > 0) continue;
     const tile = getTileAt(world, tower.gx, tower.gz);
     const range =
       (tower.floors >= 2 ? TOWER_LV2_RANGE : TOWER_BASE_RANGE) +
-      (tile.elevation >= 2 ? TOWER_HIGH_GROUND_RANGE_BONUS : 0);
+      (tile.elevation >= 2 ? TOWER_HIGH_GROUND_RANGE_BONUS : 0) +
+      landmarkRangeBonus;
     const [tx, tz] = gridToWorldXZ(
       tower.gx,
       tower.gz,

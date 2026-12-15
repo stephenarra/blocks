@@ -1,4 +1,4 @@
-import { buildWeepingWillow, buildBlossomTree } from "./treeKit";
+import { buildWillowBoughs, buildWeepingWillow, buildBlossomTree } from "./treeKit";
 import { buildWatchtower } from "./towerKit";
 import { buildBankPlants } from "./bankPlants";
 import { buildWallPost, buildWallSegment, buildWallGate } from "./wallKit";
@@ -35,6 +35,10 @@ import { buildSculptedRockGeometry } from "./storybookRock";
 export interface Storybook3DKit {
   hearth: T.BufferGeometry;
   gable: T.BufferGeometry;
+  /** Hinged hero-cottage door leaf, pivoted at its left edge. */
+  cottageDoor: T.BufferGeometry;
+  /** Dark doorway recess revealed when the hero-cottage door swings open. */
+  cottageDoorway: T.BufferGeometry;
   townHall: T.BufferGeometry;
   ruinedBuilding: T.BufferGeometry;
   collapsedBridge: T.BufferGeometry;
@@ -49,6 +53,7 @@ export interface Storybook3DKit {
   wallPost: T.BufferGeometry;
   wallSegment: T.BufferGeometry;
   wallGate: T.BufferGeometry;
+  willowBoughs: T.BufferGeometry;
   willowTrunk: T.BufferGeometry;
   willowCrown: T.BufferGeometry;
   appleTrunk: T.BufferGeometry;
@@ -56,6 +61,7 @@ export interface Storybook3DKit {
   boulder: T.BufferGeometry;
   boulderB: T.BufferGeometry;
   boulderC: T.BufferGeometry;
+  pebbles: readonly [T.BufferGeometry,T.BufferGeometry,T.BufferGeometry];
   reeds: readonly [T.BufferGeometry,T.BufferGeometry,T.BufferGeometry];
   daisies: T.BufferGeometry;
   dispose: () => void;
@@ -363,6 +369,20 @@ function buildBoulderVariant(variant: 0 | 1 | 2): T.BufferGeometry {
   return p.finish();
 }
 
+/** Low-poly riverbank pebble variant (80 tris) for instancing around bank boulders. */
+function buildPebbleVariant(seed: number, mossTop: boolean): T.BufferGeometry {
+  const geo = buildSculptedRockGeometry(0.34, 0.22, 0.29, seed, {
+    detail: 1,
+    mossTop,
+  });
+  geo.computeBoundingBox();
+  const minY = geo.boundingBox?.min.y ?? 0;
+  geo.translate(0, -minY, 0);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 /** Lush 3D meadow daisy rosette tuft (green leaf base + crisp white-and-gold daisies) */
 function buildDaisies(): T.BufferGeometry {
   const p = new Paint();
@@ -392,9 +412,56 @@ function buildDaisies(): T.BufferGeometry {
   return p.finish();
 }
 
+function buildCottageDoorLeaf(): T.BufferGeometry {
+  const p = new Paint();
+  const width = 0.32;
+  const height = 0.565;
+  const boards = 7;
+  const boardWidth = width / boards;
+  const random = seeded(7403);
+  for (let i = 0; i < boards; i += 1) {
+    const tint = i % 2 === 0 ? "#7c9877" : "#88a181";
+    const x = i * boardWidth + boardWidth / 2;
+    p.box(tint, [x, 0, 0], [boardWidth - 0.004, height, 0.022], undefined, 0);
+    for (let k = 0; k < 3; k += 1) {
+      const grain = 0.011 + random() * 0.018;
+      p.box(
+        i % 2 === 0 ? "#748f6f" : "#7f9a7a",
+        [x + (random() - 0.5) * 0.02, (random() - 0.5) * height * 0.72, 0.0125],
+        [grain, 0.08 + random() * 0.17, 0.002]
+      );
+    }
+  }
+  // Ledges and iron strap hinges on the outer face.
+  for (const y of [-height * 0.3, height * 0.3]) {
+    p.box("#6d8568", [width / 2, y, 0.018], [width * 0.93, 0.046, 0.018]);
+  }
+  for (const y of [height * 0.23, -height * 0.23]) {
+    p.box("#403934", [width * 0.24, y, 0.029], [width * 0.46, 0.023, 0.009]);
+    for (const x of [0.05, 0.13, 0.21]) {
+      p.box("#8c775a", [x, y, 0.035], [0.01, 0.01, 0.005]);
+    }
+  }
+  // Escutcheon, ring pull and latch.
+  p.box("#4b3a2c", [width * 0.8, -0.02, 0.024], [0.044, 0.068, 0.012]);
+  p.oval("#e0b054", [width * 0.8, -0.046, 0.038], [0.02, 0.02, 0.012], undefined, 10);
+  p.box("#d3a04a", [width * 0.8, 0.055, 0.028], [0.03, 0.034, 0.018]);
+  return p.finish();
+}
+
+function buildCottageDoorway(): T.BufferGeometry {
+  const p = new Paint();
+  p.box("#231915", [0, 0, 0], [0.318, 0.566, 0.012]);
+  // A slightly warmer inner floor keeps the recess from reading as a black hole.
+  p.box("#3a2a20", [0, -0.245, 0.004], [0.29, 0.07, 0.008]);
+  return p.finish();
+}
+
 export function createStorybook3DKit(): Storybook3DKit {
   const hearth = buildHearthCottage();
   const gable = buildGableCottage();
+  const cottageDoor = buildCottageDoorLeaf();
+  const cottageDoorway = buildCottageDoorway();
   const townHall = buildTownHall();
   const ruinedBuilding = buildRuinedBuildingOverlay();
   const collapsedBridge = buildCollapsedBridgeOverlay();
@@ -408,16 +475,24 @@ export function createStorybook3DKit(): Storybook3DKit {
   const wallSegment = buildWallSegment();
   const wallGate = buildWallGate();
   const willow = buildWeepingWillow();
+  const willowBoughs = buildWillowBoughs();
   const apple = buildBlossomTree();
   const boulder = buildBoulderVariant(0);
   const boulderB = buildBoulderVariant(1);
   const boulderC = buildBoulderVariant(2);
+  const pebbles = [
+    buildPebbleVariant(4101, true),
+    buildPebbleVariant(4111, false),
+    buildPebbleVariant(4127, true),
+  ] as const;
   const reeds = [buildBankPlants(0),buildBankPlants(1),buildBankPlants(2)] as const;
   const daisies = buildDaisies();
 
   return {
     hearth,
     gable,
+    cottageDoor,
+    cottageDoorway,
     townHall,
     ruinedBuilding,
     collapsedBridge,
@@ -430,6 +505,7 @@ export function createStorybook3DKit(): Storybook3DKit {
     wallPost,
     wallSegment,
     wallGate,
+    willowBoughs,
     willowTrunk: willow.trunk,
     willowCrown: willow.crown,
     appleTrunk: apple.trunk,
@@ -437,11 +513,14 @@ export function createStorybook3DKit(): Storybook3DKit {
     boulder,
     boulderB,
     boulderC,
+    pebbles,
     reeds,
     daisies,
     dispose() {
       hearth.dispose();
       gable.dispose();
+      cottageDoor.dispose();
+      cottageDoorway.dispose();
       townHall.dispose();
       ruinedBuilding.dispose();
       collapsedBridge.dispose();
@@ -456,6 +535,7 @@ export function createStorybook3DKit(): Storybook3DKit {
       wallPost.dispose();
       wallSegment.dispose();
       wallGate.dispose();
+      willowBoughs.dispose();
       willow.trunk.dispose();
       willow.crown.dispose();
       apple.trunk.dispose();
@@ -463,6 +543,7 @@ export function createStorybook3DKit(): Storybook3DKit {
       boulder.dispose();
       boulderB.dispose();
       boulderC.dispose();
+      pebbles.forEach(g => g.dispose());
       reeds.forEach(g => g.dispose());
       daisies.dispose();
     },

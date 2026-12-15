@@ -103,10 +103,14 @@ interface CombatKit {
   materials: THREE.Material[];
   ripple: THREE.RingGeometry;
   hull: THREE.BoxGeometry;
+  raftHull: THREE.BoxGeometry;
+  catHull: THREE.BoxGeometry;
   prow: THREE.ConeGeometry;
   mast: THREE.CylinderGeometry;
+  yardarm: THREE.CylinderGeometry;
   sail: THREE.BoxGeometry;
   boatLantern: THREE.SphereGeometry;
+  landingRing: THREE.RingGeometry;
   wisp: THREE.SphereGeometry;
   thorn: THREE.ConeGeometry;
   briar: THREE.SphereGeometry;
@@ -126,7 +130,11 @@ interface CombatKit {
   bar: THREE.BoxGeometry;
   wood: THREE.MeshStandardMaterial;
   hullMat: THREE.MeshStandardMaterial;
+  crowHullMat: THREE.MeshStandardMaterial;
+  surgeHullMat: THREE.MeshStandardMaterial;
   sailMat: THREE.MeshStandardMaterial;
+  mistSailMat: THREE.MeshStandardMaterial;
+  crowPennantMat: THREE.MeshStandardMaterial;
   boatLight: THREE.MeshStandardMaterial;
   mistRing: THREE.MeshBasicMaterial;
   mistWisp: THREE.MeshBasicMaterial;
@@ -172,10 +180,14 @@ const wash = (color: string, opacity: number): THREE.MeshBasicMaterial =>
 const createCombatKit = (): CombatKit => {
   const ripple = new THREE.RingGeometry(0.16, 0.36, 40);
   const hull = new THREE.BoxGeometry(0.2, 0.07, 0.5);
+  const raftHull = new THREE.BoxGeometry(0.36, 0.06, 0.44);
+  const catHull = new THREE.BoxGeometry(0.085, 0.055, 0.56);
   const prow = new THREE.ConeGeometry(0.1, 0.16, 4);
   const mast = new THREE.CylinderGeometry(0.012, 0.014, 0.28, 6);
+  const yardarm = new THREE.CylinderGeometry(0.01, 0.012, 0.28, 6);
   const sail = new THREE.BoxGeometry(0.016, 0.2, 0.16);
   const boatLantern = new THREE.SphereGeometry(0.035, 10, 8);
+  const landingRing = new THREE.RingGeometry(0.24, 0.34, 28);
   const wisp = new THREE.SphereGeometry(0.08, 12, 10);
   const thorn = new THREE.ConeGeometry(0.032, 0.13, 5);
   const briar = new THREE.SphereGeometry(0.09, 10, 8);
@@ -206,9 +218,29 @@ const createCombatKit = (): CombatKit => {
     roughness: 0.78,
     metalness: 0,
   });
+  const crowHullMat = new THREE.MeshStandardMaterial({
+    color: "#433a38",
+    roughness: 0.86,
+    metalness: 0,
+  });
+  const surgeHullMat = new THREE.MeshStandardMaterial({
+    color: "#4d7f9e",
+    roughness: 0.74,
+    metalness: 0,
+  });
   const sailMat = new THREE.MeshStandardMaterial({
     color: "#f7f1e4",
     roughness: 0.94,
+    metalness: 0,
+  });
+  const mistSailMat = new THREE.MeshStandardMaterial({
+    color: "#cbd4f0",
+    roughness: 0.92,
+    metalness: 0,
+  });
+  const crowPennantMat = new THREE.MeshStandardMaterial({
+    color: "#5c4564",
+    roughness: 0.9,
     metalness: 0,
   });
   const boatLight = new THREE.MeshStandardMaterial({
@@ -317,10 +349,14 @@ const createCombatKit = (): CombatKit => {
   const geometries = [
     ripple,
     hull,
+    raftHull,
+    catHull,
     prow,
     mast,
+    yardarm,
     sail,
     boatLantern,
+    landingRing,
     wisp,
     thorn,
     briar,
@@ -344,7 +380,11 @@ const createCombatKit = (): CombatKit => {
   const materials = [
     wood,
     hullMat,
+    crowHullMat,
+    surgeHullMat,
     sailMat,
+    mistSailMat,
+    crowPennantMat,
     boatLight,
     mistRing,
     mistWisp,
@@ -380,10 +420,14 @@ const createCombatKit = (): CombatKit => {
     materials,
     ripple,
     hull,
+    raftHull,
+    catHull,
     prow,
     mast,
+    yardarm,
     sail,
     boatLantern,
+    landingRing,
     wisp,
     thorn,
     briar,
@@ -403,7 +447,11 @@ const createCombatKit = (): CombatKit => {
     bar,
     wood,
     hullMat,
+    crowHullMat,
+    surgeHullMat,
     sailMat,
+    mistSailMat,
+    crowPennantMat,
     boatLight,
     mistRing,
     mistWisp,
@@ -528,20 +576,18 @@ const placeBoat = (
   time: number,
   phase: number
 ) => {
-  if (buoy.boatProgress <= 0) {
-    boat.visible = false;
-    return;
-  }
   const [ox, oz] = offshoreDir(buoy);
-  const distance = 3.2 + (0.25 - 3.2) * smoothstep(buoy.boatProgress);
+  // Park visibly offshore during Day (boatProgress === 0), then sail inward at Dusk.
+  const progress = smoothstep(Math.max(0, buoy.boatProgress));
+  const distance = 2.35 + (0.25 - 2.35) * progress;
   boat.visible = true;
   boat.position.set(
     anchorX + ox * distance,
-    0.09 + Math.sin(time * 1.7 + phase) * 0.02,
+    0.09 + Math.sin(time * 1.7 + phase) * 0.022,
     anchorZ + oz * distance
   );
   boat.rotation.y = Math.atan2(-ox, -oz);
-  boat.rotation.z = Math.sin(time * 1.35 + phase) * 0.045;
+  boat.rotation.z = Math.sin(time * 1.35 + phase) * 0.048;
 };
 
 const placeRaider = (
@@ -678,6 +724,7 @@ function ShoreLandingArrow({
   const phase = phaseOf(buoy.id);
   const kind = buoy.threatKind ?? "mist";
 
+  const beachRing = useRef<THREE.Mesh>(null);
   useFrame(({ clock }) => {
     const node = group.current;
     if (!node) return;
@@ -689,33 +736,58 @@ function ShoreLandingArrow({
       if (child instanceof THREE.Mesh) child.material = material;
     }
     const time = clock.elapsedTime;
-    const glide = (0.5 + 0.5 * Math.sin(time * 1.35 + phase)) * 0.16;
+    const glide = (0.5 + 0.5 * Math.sin(time * 1.35 + phase)) * 0.18;
     const bob = Math.sin(time * 1.9 + phase) * 0.028;
     node.position.set(baseX + dirX * glide, 0.18 + bob, baseZ + dirZ * glide);
     const pulse = 0.94 + Math.sin(time * 2.2 + phase) * 0.06;
     node.scale.set(pulse, 1, pulse);
+    if (beachRing.current) {
+      beachRing.current.material = material;
+      const ringPulse = 0.92 + Math.sin(time * 2.1 + phase + 0.8) * 0.09;
+      beachRing.current.scale.setScalar(ringPulse);
+    }
   });
 
   return (
-    <group
-      ref={group}
-      position={[baseX, 0.18, baseZ]}
-      rotation={[0, yaw, 0]}
-      raycast={ignoreRaycast}
-    >
-      <mesh
-        geometry={kit.chevron}
-        material={landingMaterial(kit, kind)}
-        rotation={[-Math.PI / 2, 0, 0]}
-        renderOrder={3}
+    <group raycast={ignoreRaycast}>
+      <group
+        ref={group}
+        position={[baseX, 0.18, baseZ]}
+        rotation={[0, yaw, 0]}
         raycast={ignoreRaycast}
-      />
+      >
+        <mesh
+          geometry={kit.chevron}
+          material={landingMaterial(kit, kind)}
+          rotation={[-Math.PI / 2, 0, 0]}
+          renderOrder={3}
+          raycast={ignoreRaycast}
+        />
+        <mesh
+          geometry={kit.chevron}
+          material={landingMaterial(kit, kind)}
+          position={[0, 0.01, -0.22]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          scale={0.74}
+          renderOrder={2}
+          raycast={ignoreRaycast}
+        />
+        <mesh
+          geometry={kit.chevron}
+          material={landingMaterial(kit, kind)}
+          position={[0, 0.015, -0.42]}
+          rotation={[-Math.PI / 2, 0, 0]}
+          scale={0.52}
+          renderOrder={2}
+          raycast={ignoreRaycast}
+        />
+      </group>
       <mesh
-        geometry={kit.chevron}
+        ref={beachRing}
+        geometry={kit.landingRing}
         material={landingMaterial(kit, kind)}
-        position={[0, 0.01, -0.16]}
+        position={[landX - dirX * 0.18, 0.19, landZ - dirZ * 0.18]}
         rotation={[-Math.PI / 2, 0, 0]}
-        scale={0.68}
         renderOrder={2}
         raycast={ignoreRaycast}
       />
@@ -846,6 +918,11 @@ function ThreatBuoy({
   const flock = useRef<THREE.Group>(null);
   const surge = useRef<THREE.Group>(null);
   const boat = useRef<THREE.Group>(null);
+  const boatMist = useRef<THREE.Group>(null);
+  const boatBramble = useRef<THREE.Group>(null);
+  const boatCrows = useRef<THREE.Group>(null);
+  const boatCrowFlock = useRef<THREE.Group>(null);
+  const boatSurge = useRef<THREE.Group>(null);
   const posed = useRef(false);
   const [anchorX, anchorZ] = gridToWorldXZ(
     buoy.gx,
@@ -889,6 +966,13 @@ function ThreatBuoy({
     }
     if (boat.current)
       placeBoat(boat.current, latest, anchorX, anchorZ, time, phase);
+    if (boatMist.current) boatMist.current.visible = liveKind === "mist";
+    if (boatBramble.current) boatBramble.current.visible = liveKind === "bramble";
+    if (boatCrows.current) boatCrows.current.visible = liveKind === "crows";
+    if (liveKind === "crows" && boatCrowFlock.current) {
+      flapFlock(boatCrowFlock.current, time + phase + 1.1, true);
+    }
+    if (boatSurge.current) boatSurge.current.visible = liveKind === "surge";
   };
 
   useLayoutEffect(() => {
@@ -1006,48 +1090,169 @@ function ThreatBuoy({
         </group>
       </group>
       <group ref={boat}>
-        <mesh
-          geometry={kit.hull}
-          material={kit.hullMat}
-          position={[0, 0.04, 0]}
-          castShadow
-          raycast={ignoreRaycast}
-        />
-        <mesh
-          geometry={kit.prow}
-          material={kit.hullMat}
-          position={[0, 0.045, 0.28]}
-          rotation={[Math.PI / 2, 0, 0]}
-          scale={[1, 1, 0.7]}
-          raycast={ignoreRaycast}
-        />
-        <mesh
-          geometry={kit.mast}
-          material={kit.wood}
-          position={[0, 0.2, -0.02]}
-          raycast={ignoreRaycast}
-        />
-        <mesh
-          geometry={kit.sail}
-          material={kit.sailMat}
-          position={[0.01, 0.26, -0.02]}
-          rotation={[0, 0.18, 0.14]}
-          raycast={ignoreRaycast}
-        />
-        <mesh
-          geometry={kit.sail}
-          material={kit.sailMat}
-          position={[-0.02, 0.2, -0.01]}
-          rotation={[0.2, -0.3, -0.35]}
-          scale={[1, 0.45, 0.7]}
-          raycast={ignoreRaycast}
-        />
-        <mesh
-          geometry={kit.boatLantern}
-          material={kit.boatLight}
-          position={[0, 0.09, 0.3]}
-          raycast={ignoreRaycast}
-        />
+        {/* Mist: Lantern Skiff — pale hull, tall mist-indigo sail, warm prow lantern */}
+        <group ref={boatMist} visible={kind === "mist"}>
+          <mesh
+            geometry={kit.hull}
+            material={kit.hullMat}
+            position={[0, 0.04, 0]}
+            castShadow
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.prow}
+            material={kit.hullMat}
+            position={[0, 0.045, 0.28]}
+            rotation={[Math.PI / 2, 0, 0]}
+            scale={[1, 1, 0.7]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.mast}
+            material={kit.wood}
+            position={[0, 0.2, -0.02]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.sail}
+            material={kit.mistSailMat}
+            position={[0.01, 0.26, -0.02]}
+            rotation={[0, 0.18, 0.14]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.wisp}
+            material={kit.mistWispSoft}
+            position={[0, 0.12, -0.26]}
+            scale={[1.1, 0.55, 1.3]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.boatLantern}
+            material={kit.boatLight}
+            position={[0, 0.1, 0.31]}
+            raycast={ignoreRaycast}
+          />
+        </group>
+
+        {/* Bramble: Thorny Briar Raft — low, wide timber raft bristling with thorns */}
+        <group ref={boatBramble} visible={kind === "bramble"}>
+          <mesh
+            geometry={kit.raftHull}
+            material={kit.sepia}
+            position={[0, 0.035, 0]}
+            castShadow
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.thorn}
+            material={kit.sepia}
+            position={[0, 0.055, 0.24]}
+            rotation={[Math.PI / 2.2, 0, 0]}
+            scale={1.15}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.thorn}
+            material={kit.moss}
+            position={[-0.12, 0.055, 0.2]}
+            rotation={[Math.PI / 2.4, 0, 0.35]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.thorn}
+            material={kit.moss}
+            position={[0.12, 0.055, 0.2]}
+            rotation={[Math.PI / 2.4, 0, -0.35]}
+            raycast={ignoreRaycast}
+          />
+          <group position={[0, 0.13, -0.02]} scale={1.18}>
+            <ThornCluster kit={kit} />
+          </group>
+        </group>
+
+        {/* Crows: Crow-Perch Barque — dark charcoal hull, yardarm, pennant, circling crows */}
+        <group ref={boatCrows} visible={kind === "crows"}>
+          <mesh
+            geometry={kit.hull}
+            material={kit.crowHullMat}
+            position={[0, 0.04, 0]}
+            castShadow
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.prow}
+            material={kit.crowHullMat}
+            position={[0, 0.05, 0.29]}
+            rotation={[Math.PI / 2, 0, 0]}
+            scale={[0.9, 1.15, 0.7]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.vanePost}
+            material={kit.crowHullMat}
+            position={[0, 0.22, -0.03]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.yardarm}
+            material={kit.wood}
+            position={[0, 0.33, -0.03]}
+            rotation={[0, 0, Math.PI / 2]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.sail}
+            material={kit.crowPennantMat}
+            position={[0, 0.26, -0.08]}
+            rotation={[0.15, 0.1, 0]}
+            scale={[0.7, 0.55, 0.85]}
+            raycast={ignoreRaycast}
+          />
+          <group ref={boatCrowFlock} position={[0, 0.48, -0.02]} scale={0.9}>
+            <CrowTrio kit={kit} />
+          </group>
+        </group>
+
+        {/* Surge: Foaming Wave-Skimmer — twin cerulean pontoons with seafoam crests */}
+        <group ref={boatSurge} visible={kind === "surge"}>
+          <mesh
+            geometry={kit.catHull}
+            material={kit.surgeHullMat}
+            position={[-0.12, 0.035, 0]}
+            castShadow
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.catHull}
+            material={kit.surgeHullMat}
+            position={[0.12, 0.035, 0]}
+            castShadow
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.crest}
+            material={kit.surgeCrest}
+            position={[0, 0.075, 0.08]}
+            scale={[1.45, 0.35, 1.05]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.crest}
+            material={kit.surgeCream}
+            position={[0, 0.09, -0.06]}
+            scale={[1.05, 0.28, 0.85]}
+            raycast={ignoreRaycast}
+          />
+          <mesh
+            geometry={kit.ripple}
+            material={kit.surgeRing}
+            position={[0, 0.01, -0.18]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            scale={0.85}
+            raycast={ignoreRaycast}
+          />
+        </group>
       </group>
     </group>
   );

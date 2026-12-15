@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Box3, Triangle, Vector3 } from "three";
 import { deck } from "@/components/village/crossing/brook";
 import { millHub } from "@/components/village/millKit";
@@ -13,6 +14,18 @@ describe("storybook building kit", () => {
   const triangles = (mesh: typeof kit.market) =>
     (mesh.index ?? mesh.getAttribute("position")).count / 3;
 
+  function expectClear(mesh: typeof kit.market, box: Box3) {
+    const face = new Triangle();
+    const p = mesh.getAttribute("position");
+    expect(mesh.index).toBeNull();
+    for (let i = 0; i < p.count; i += 3) {
+      face.a.fromBufferAttribute(p, i);
+      face.b.fromBufferAttribute(p, i + 1);
+      face.c.fromBufferAttribute(p, i + 2);
+      expect(box.intersectsTriangle(face)).toBe(false);
+    }
+  }
+
   it("keeps repeated pieces within their original budgets", () => {
     expect(triangles(kit.wallPost)).toBeLessThanOrEqual(480);
     expect(triangles(kit.wallSegment)).toBeLessThanOrEqual(804);
@@ -24,6 +37,9 @@ describe("storybook building kit", () => {
     expect(triangles(kit.townHall)).toBeLessThanOrEqual(8500);
     expect(triangles(kit.ruinedBuilding)).toBeLessThanOrEqual(1800);
     expect(triangles(kit.collapsedBridge)).toBeLessThanOrEqual(1200);
+    for (const pebble of kit.pebbles) {
+      expect(triangles(pebble)).toBeLessThanOrEqual(80);
+    }
   });
 
   it("supplies merged, finite vertex paint and normals for both passes", () => {
@@ -43,6 +59,7 @@ describe("storybook building kit", () => {
       kit.willowCrown,
       kit.appleTrunk,
       kit.appleCrown,
+      ...kit.pebbles,
       ...kit.reeds,
     ]) {
       const vertices = mesh.getAttribute("position").count;
@@ -90,6 +107,13 @@ describe("storybook building kit", () => {
     }
   });
 
+  it("keeps sightlines open across the market counter from either bank", () => {
+    expectClear(
+      kit.market,
+      new Box3(new Vector3(-0.42, 0.55, -0.8), new Vector3(0.42, 0.73, 0.8))
+    );
+  });
+
   it("joins opposing half walls and keeps a clear passage under the arch", () => {
     kit.wallSegment.computeBoundingBox();
     kit.wallPost.computeBoundingBox();
@@ -104,15 +128,7 @@ describe("storybook building kit", () => {
       new Vector3(-0.5, 0.06, -0.2),
       new Vector3(0.5, 0.74, 0.2)
     );
-    const face = new Triangle();
-    const p = kit.wallGate.getAttribute("position");
-    expect(kit.wallGate.index).toBeNull();
-    for (let i = 0; i < p.count; i += 3) {
-      face.a.fromBufferAttribute(p, i);
-      face.b.fromBufferAttribute(p, i + 1);
-      face.c.fromBufferAttribute(p, i + 2);
-      expect(passage.intersectsTriangle(face)).toBe(false);
-    }
+    expectClear(kit.wallGate, passage);
   });
 
   it("reduces watchtower geometry cleanly at distance and keeps distinct riverbank plant clumps", () => {
@@ -135,8 +151,12 @@ describe("storybook building kit", () => {
   });
 
   it("keeps the storybook trees grounded and within triangle budgets", () => {
-    expect(triangles(kit.willowTrunk) + triangles(kit.willowCrown)).toBeLessThanOrEqual(9000);
-    expect(triangles(kit.appleTrunk) + triangles(kit.appleCrown)).toBeLessThanOrEqual(7500);
+    expect(
+      triangles(kit.willowTrunk) + triangles(kit.willowCrown)
+    ).toBeLessThanOrEqual(9000);
+    expect(
+      triangles(kit.appleTrunk) + triangles(kit.appleCrown)
+    ).toBeLessThanOrEqual(7500);
     for (const trunk of [kit.willowTrunk, kit.appleTrunk]) {
       trunk.computeBoundingBox();
       expect(trunk.boundingBox!.min.y).toBeLessThanOrEqual(0.02);
@@ -168,4 +188,97 @@ describe("storybook building kit", () => {
       bridge.dispose();
     }
   });
+});
+
+it("ships the hall at footprint scale with the porch stops, painted passes and ink budget intact", () => {
+  const bytes = readFileSync(
+    new URL("../../public/models/village/hero/hall.glb", import.meta.url)
+  );
+  expect(bytes.toString("ascii", 0, 4)).toBe("glTF");
+  expect(bytes.readUInt32LE(8)).toBe(bytes.length);
+  const gltf: {
+    nodes: { name: string; translation?: number[]; mesh?: number }[];
+    materials: { name: string }[];
+    accessors: { count: number }[];
+    meshes: {
+      primitives: {
+        indices: number;
+        material: number;
+        attributes: Record<string, number>;
+      }[];
+    }[];
+  } = JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)));
+  const node = (name: string) => gltf.nodes.find((n) => n.name === name)!;
+  const passes = gltf.meshes[node("BellHall").mesh!]!.primitives;
+  expect(
+    passes.map((pass) => gltf.materials[pass.material]!.name).sort()
+  ).toEqual(["HallInk", "HallWash", "LitGlass"]);
+  let triangles = 0;
+  for (const pass of passes) {
+    expect(pass.attributes.TEXCOORD_0).toBeDefined();
+    expect(pass.attributes.COLOR_0).toBeDefined();
+    triangles += gltf.accessors[pass.indices]!.count / 3;
+  }
+  expect(triangles).toBeLessThanOrEqual(8500);
+  expect(node("Threshold").translation).toEqual([
+    expect.closeTo(0.425, 4),
+    expect.closeTo(0.162, 4),
+    expect.closeTo(0.85, 4),
+  ]);
+  expect(node("Lamp").translation![0]).toBeCloseTo(0.425);
+  expect(node("Flue").translation![1]).toBeGreaterThan(2);
+});
+
+it("ships the stone bridge and market stall with painted passes, ink budgets, and locators intact", () => {
+  const checkHero = (
+    file: string,
+    meshNode: string,
+    expectedMats: string[],
+    maxTris: number
+  ) => {
+    const bytes = readFileSync(
+      new URL(`../../public/models/village/hero/${file}`, import.meta.url)
+    );
+    expect(bytes.toString("ascii", 0, 4)).toBe("glTF");
+    expect(bytes.readUInt32LE(8)).toBe(bytes.length);
+    const gltf: {
+      nodes: { name: string; translation?: number[]; mesh?: number }[];
+      materials: { name: string }[];
+      accessors: { count: number }[];
+      meshes: {
+        primitives: {
+          indices: number;
+          material: number;
+          attributes: Record<string, number>;
+        }[];
+      }[];
+    } = JSON.parse(bytes.toString("utf8", 20, 20 + bytes.readUInt32LE(12)));
+    const node = (name: string) => gltf.nodes.find((n) => n.name === name)!;
+    const passes = gltf.meshes[node(meshNode).mesh!]!.primitives;
+    expect(
+      passes.map((pass) => gltf.materials[pass.material]!.name).sort()
+    ).toEqual(expectedMats);
+    let tris = 0;
+    for (const pass of passes) {
+      expect(pass.attributes.TEXCOORD_0).toBeDefined();
+      expect(pass.attributes.COLOR_0).toBeDefined();
+      tris += gltf.accessors[pass.indices]!.count / 3;
+    }
+    expect(tris).toBeLessThanOrEqual(maxTris);
+    expect(node("Lamp").translation).toBeDefined();
+    return node;
+  };
+
+  checkHero("bridge.glb", "StoneBridge", ["BridgeWash", "DrawnInk"], 9000);
+  const marketNode = checkHero(
+    "market.glb",
+    "MarketStall",
+    ["DrawnInk", "LitGlass", "MarketWash"],
+    8500
+  );
+  expect(marketNode("Lamp").translation).toEqual([
+    expect.closeTo(-0.74, 3),
+    expect.closeTo(0.82, 3),
+    expect.closeTo(0.66, 3),
+  ]);
 });

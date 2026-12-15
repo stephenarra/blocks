@@ -25,28 +25,28 @@ interface RabbitPalette {
 
 const RABBIT_PALETTES: readonly RabbitPalette[] = [
   {
+    fur: "#c79b72",
+    furDeep: "#9f734f",
+    waistcoat: "#8fa680", // Storybook sage pinafore (residents.png)
+    waistcoatTrim: "#6f8762",
+    trousers: "#7f9671",
+    neckerchief: "#d49a52",
+  },
+  {
     fur: "#be926c",
-    furDeep: "#9b704e",
-    waistcoat: "#6c92b0", // Peter Rabbit sky-blue
-    waistcoatTrim: "#547692",
-    trousers: "#9a7652",
+    furDeep: "#986d4c",
+    waistcoat: "#7498b4", // Peter Rabbit sky-blue pinafore
+    waistcoatTrim: "#577a96",
+    trousers: "#6789a4",
     neckerchief: "#c96f55",
   },
   {
-    fur: "#caa47e",
-    furDeep: "#a6805c",
-    waistcoat: "#7a956f", // Lake District sage
-    waistcoatTrim: "#5f7856",
-    trousers: "#8c6e50",
-    neckerchief: "#d6a452",
-  },
-  {
-    fur: "#b38360",
-    furDeep: "#8d6144",
-    waistcoat: "#b86b52", // Warm terracotta
-    waistcoatTrim: "#94523d",
-    trousers: "#7d6b56",
-    neckerchief: "#6e8fa6",
+    fur: "#cca680",
+    furDeep: "#a47d5a",
+    waistcoat: "#c27a66", // Warm dusty rose-terracotta pinafore
+    waistcoatTrim: "#9b5d4c",
+    trousers: "#ae6c59",
+    neckerchief: "#7c946e",
   },
 ];
 
@@ -59,22 +59,22 @@ interface BadgerPalette {
 
 const BADGER_PALETTES: readonly BadgerPalette[] = [
   {
-    cloak: "#758258", // Mossy olive Redwall warden
+    cloak: "#5b6f85", // Slate-blue buttoned waistcoat (residents.png)
+    cloakDeep: "#425366",
+    tunic: "#f3ead6",
+    neckerchief: "#839775", // Sage neckerchief
+  },
+  {
+    cloak: "#758258", // Mossy olive Redwall waistcoat
     cloakDeep: "#586441",
-    tunic: "#9b9676",
-    neckerchief: "#b58b4e",
+    tunic: "#f2e7d2",
+    neckerchief: "#c28e50",
   },
   {
-    cloak: "#586d80", // Twilight slate-blue cloak
-    cloakDeep: "#405263",
-    tunic: "#958d78",
-    neckerchief: "#c79a52",
-  },
-  {
-    cloak: "#7c6550", // Warm peat-brown cloak
-    cloakDeep: "#5e4a39",
-    tunic: "#a19479",
-    neckerchief: "#7a8f63",
+    cloak: "#806652", // Warm peat-brown waistcoat
+    cloakDeep: "#614c3c",
+    tunic: "#f4ebd8",
+    neckerchief: "#6f889e",
   },
 ];
 
@@ -89,28 +89,28 @@ interface HedgehogPalette {
 
 const HEDGEHOG_PALETTES: readonly HedgehogPalette[] = [
   {
-    quillLight: "#9d7b5c",
-    quillDark: "#5e4532",
-    vest: "#cf994d", // Warm ochre knit (Turnaround #3)
-    apron: "#f3ead6",
-    skirt: "#9f8468",
-    neckerchief: "#c46b54",
+    quillLight: "#b89976",
+    quillDark: "#644a36",
+    vest: "#efe4ce", // Cream buttoned jacket (residents.png)
+    apron: "#e2d4ba",
+    skirt: "#9f8266",
+    neckerchief: "#c4684d", // Cozy knitted terracotta scarf
   },
   {
-    quillLight: "#947459",
-    quillDark: "#584030",
-    vest: "#be6f5c", // Terracotta cardigan
-    apron: "#f5eddc",
-    skirt: "#857664",
-    neckerchief: "#d4a657",
+    quillLight: "#ad8d6b",
+    quillDark: "#5b4230",
+    vest: "#e8d6b4", // Warm oatmeal knit cardigan
+    apron: "#f4ecdb",
+    skirt: "#8d7660",
+    neckerchief: "#7a936e", // Moss-sage knitted scarf
   },
   {
-    quillLight: "#a38364",
-    quillDark: "#634a36",
-    vest: "#7b936f", // Sage shawl vest
-    apron: "#f2e8d4",
-    skirt: "#967d62",
-    neckerchief: "#c47d50",
+    quillLight: "#bea07d",
+    quillDark: "#6a4f3a",
+    vest: "#e4d9c4", // Flaxen linen jacket
+    apron: "#f3ead7",
+    skirt: "#947a60",
+    neckerchief: "#cf964a", // Golden ochre knitted scarf
   },
 ];
 
@@ -126,29 +126,29 @@ interface OtterPalette {
 
 const OTTER_PALETTES: readonly OtterPalette[] = [
   {
-    fur: "#966d4b",
-    furDeep: "#735136",
-    belly: "#d7bfa0",
-    vest: "#7f9472", // Sage tweed (Turnaround #4)
-    vestTrim: "#637758",
-    cap: "#7a8d6d",
+    fur: "#9c724e",
+    furDeep: "#765337",
+    belly: "#e6d2b6",
+    vest: "#d2a858", // Patched honey-ochre overalls (residents.png)
+    vestTrim: "#8797a2", // Stitched slate knee patch
+    cap: "#9d7e54",
     neckerchief: "#c76c52",
   },
   {
-    fur: "#8c6546",
-    furDeep: "#6a4b32",
-    belly: "#d5bd9e",
-    vest: "#c39652", // Ochre oilskin
-    vestTrim: "#9e763c",
-    cap: "#9d7d52",
-    neckerchief: "#5f829c",
+    fur: "#926a49",
+    furDeep: "#6e4d33",
+    belly: "#e2ccb0",
+    vest: "#869a78", // Sage river overalls
+    vestTrim: "#c89d58", // Ochre stitched patch
+    cap: "#7a8d6d",
+    neckerchief: "#c97454",
   },
   {
-    fur: "#9d7452",
-    furDeep: "#7a583c",
-    belly: "#dcc6a8",
-    vest: "#648096", // Harbor slate tweed
-    vestTrim: "#4d6578",
+    fur: "#a27854",
+    furDeep: "#7c5a3e",
+    belly: "#ead8be",
+    vest: "#6e889e", // Harbor slate overalls
+    vestTrim: "#c79a58", // Warm canvas patch
     cap: "#5e7588",
     neckerchief: "#d49b4e",
   },
@@ -228,27 +228,30 @@ function buildRabbitVariant(pal: RabbitPalette): SpeciesPartGeometries {
   };
 
   // Torso (origin at hip pivot ~y=0.22; spans up to neck ~y=0.56)
+  // Cream linen blouse beneath a storybook pinafore apron with back bow & herb pocket (residents.png)
   const torso = new Paint();
-  // Tailored waistcoat over cream shirt front
-  torso.oval(SHIRT_CREAM, [0, 0.21, 0.038], [0.11, 0.145, 0.096], undefined, 10);
-  torso.oval(pal.waistcoat, [0, 0.185, -0.005], [0.138, 0.165, 0.125], undefined, 12);
-  // Waistcoat lapels & brass buttons
+  torso.oval(SHIRT_CREAM, [0, 0.23, 0.004], [0.132, 0.145, 0.118], undefined, 11);
+  // Gathered pinafore bib & flared skirt
+  torso.box(pal.waistcoat, [0, 0.215, 0.088], [0.132, 0.145, 0.052], undefined, 0.014);
+  torso.oval(pal.waistcoat, [0, 0.038, 0.004], [0.156, 0.138, 0.142], undefined, 12);
+  torso.oval(pal.waistcoatTrim, [0, -0.025, 0.004], [0.162, 0.042, 0.148], undefined, 11);
+  // Crossed pinafore shoulder straps
   for (const s of [-1, 1]) {
-    torso.box(
-      pal.waistcoatTrim,
-      [s * 0.032, 0.23, 0.115],
-      [0.032, 0.12, 0.016],
-      [0, 0, s * -0.14],
-      0.004
-    );
+    torso.rod(pal.waistcoatTrim, [s * 0.056, 0.275, 0.082], [s * 0.068, 0.31, -0.015], 0.016, 0.015, 5);
+    torso.rod(pal.waistcoatTrim, [s * 0.068, 0.31, -0.015], [s * -0.025, 0.145, -0.118], 0.015, 0.014, 5);
   }
-  for (const by of [0.125, 0.18, 0.235]) {
-    torso.oval(BRASS, [0, by, 0.124], [0.01, 0.01, 0.007], undefined, 5);
+  // Apron waist tie + charming rear tied bow
+  torso.rod(pal.waistcoatTrim, [0, 0.118, 0], [0, 0.144, 0], 0.148, 0.146, 10);
+  torso.oval(SHIRT_CREAM, [0, 0.132, -0.145], [0.024, 0.022, 0.02], undefined, 6);
+  for (const s of [-1, 1]) {
+    torso.oval(SHIRT_CREAM, [s * 0.045, 0.138, -0.152], [0.04, 0.024, 0.018], [0, 0, s * 0.28], 6);
+    torso.rod(SHIRT_CREAM, [s * 0.018, 0.125, -0.148], [s * 0.052, 0.042, -0.158], 0.014, 0.009, 4);
   }
-  // Belt + gathered breeches hip
-  torso.rod(BELT, [0, 0.055, 0], [0, 0.085, 0], 0.136, 0.134, 10);
-  torso.box(BUCKLE, [0, 0.07, 0.134], [0.034, 0.026, 0.012], undefined, 0.003);
-  torso.oval(pal.trousers, [0, 0.015, 0], [0.142, 0.095, 0.128], undefined, 11);
+  // Front apron pocket with tiny tucked garden herbs & cream blossoms
+  torso.box(pal.waistcoatTrim, [0.054, 0.058, 0.138], [0.058, 0.056, 0.018], [0.1, 0.24, 0], 0.006);
+  torso.rod("#5c7848", [0.05, 0.08, 0.142], [0.042, 0.126, 0.148], 0.006, 0.004, 4);
+  torso.rod("#6d8c54", [0.062, 0.08, 0.14], [0.072, 0.12, 0.144], 0.006, 0.004, 4);
+  torso.oval("#f5e396", [0.042, 0.13, 0.149], [0.013, 0.013, 0.01], undefined, 5);
 
   // Articulated arm (origin at shoulder)
   const buildArm = (side: -1 | 1) => {
@@ -342,25 +345,41 @@ function buildBadgerVariant(pal: BadgerPalette): SpeciesPartGeometries {
     return e.finish();
   };
 
-  // Broad Redwall warden torso with hooded wool cloak & draped cowl
+  // Broad stout badger torso with cream shirt, buttoned waistcoat, watch chain & rear cinch (residents.png)
   const torso = new Paint();
-  torso.oval(pal.tunic, [0, 0.175, 0.025], [0.168, 0.185, 0.145], undefined, 12);
-  // Draped cloak back & shoulders
-  torso.oval(pal.cloak, [0, 0.16, -0.055], [0.192, 0.215, 0.122], [0.08, 0, 0], 12);
-  torso.oval(pal.cloakDeep, [0, 0.04, -0.085], [0.185, 0.11, 0.095], [0.16, 0, 0], 10);
-  // Layered hood cowl around the shoulders
-  torso.oval(pal.cloak, [0, 0.305, -0.022], [0.182, 0.078, 0.16], [0.12, 0, 0], 11);
-  torso.oval(pal.cloakDeep, [0, 0.295, 0.095], [0.068, 0.048, 0.042], undefined, 7);
-  // Cloak clasp + heavy leather belt + diagonal baldric strap
-  torso.oval(BRASS, [0, 0.275, 0.142], [0.022, 0.022, 0.012], undefined, 6);
-  torso.rod(BELT, [0, 0.065, 0.01], [0, 0.105, 0.01], 0.17, 0.168, 10);
-  torso.box(BUCKLE, [0, 0.085, 0.172], [0.042, 0.032, 0.014], undefined, 0.004);
-  torso.rod(BELT, [-0.11, 0.27, 0.11], [0.11, 0.09, 0.13], 0.015, 0.015, 5);
+  // Furry lower belly/hips beneath the waistcoat
+  torso.oval(FUR_GREY, [0, 0.025, 0.0], [0.182, 0.125, 0.155], undefined, 12);
+  // Cream shirt collar/chest & buttoned waistcoat
+  torso.oval(pal.tunic, [0, 0.245, 0.032], [0.148, 0.115, 0.125], undefined, 10);
+  torso.oval(pal.cloak, [0, 0.195, -0.004], [0.182, 0.17, 0.156], undefined, 12);
+  // Waistcoat lapels & brass buttons
+  for (const s of [-1, 1]) {
+    torso.box(pal.cloakDeep, [s * 0.044, 0.24, 0.144], [0.034, 0.125, 0.016], [0, 0, s * -0.16], 0.004);
+  }
+  for (const by of [0.105, 0.155, 0.205, 0.255]) {
+    torso.oval(BRASS, [0, by, 0.155], [0.012, 0.012, 0.008], undefined, 5);
+  }
+  // Curved brass pocket-watch chain across front waistcoat
+  torso.line(
+    BUCKLE,
+    [
+      [0.01, 0.175, 0.158],
+      [0.055, 0.138, 0.158],
+      [0.105, 0.155, 0.142],
+    ],
+    0.006,
+    6
+  );
+  // Rear waistcoat cinch strap & brass buckle
+  torso.box(pal.cloakDeep, [0, 0.13, -0.155], [0.14, 0.026, 0.016], undefined, 0.004);
+  torso.box(BUCKLE, [0, 0.13, -0.164], [0.028, 0.028, 0.01], undefined, 0.002);
 
   const buildArm = (side: -1 | 1) => {
     const a = new Paint();
-    a.oval(pal.cloak, [side * 0.02, -0.05, 0], [0.066, 0.09, 0.066], undefined, 8);
-    a.rod(pal.tunic, [side * 0.02, -0.09, 0.005], [side * 0.024, -0.175, 0.03], 0.052, 0.044, 8);
+    // Rolled cream shirt sleeve + stout charcoal forearm & paw
+    a.oval(pal.tunic, [side * 0.02, -0.048, 0], [0.068, 0.088, 0.066], undefined, 8);
+    a.rod(pal.tunic, [side * 0.02, -0.085, 0.005], [side * 0.022, -0.125, 0.016], 0.056, 0.052, 8);
+    a.rod(FUR_GREY, [side * 0.022, -0.12, 0.016], [side * 0.024, -0.185, 0.032], 0.046, 0.04, 7);
     a.oval(CHARCOAL, [side * 0.022, -0.21, 0.042], [0.042, 0.038, 0.046], undefined, 7);
     return a.finish();
   };
@@ -425,31 +444,40 @@ function buildHedgehogVariant(pal: HedgehogPalette): SpeciesPartGeometries {
     return e.finish();
   };
 
-  // Plump Mrs. Tiggy-Winkle silhouette: knitted vest, flour-dusted apron, layered quill back!
+  // Cozy storybook hedgehog silhouette: cream buttoned cardigan, warm knitted scarf, dense layered quill mantle (residents.png)
   const torso = new Paint();
-  torso.oval(pal.skirt, [0, 0.055, 0.008], [0.165, 0.145, 0.155], undefined, 12);
-  torso.oval(pal.vest, [0, 0.205, 0.024], [0.142, 0.135, 0.132], undefined, 11);
-  // Flour-dusted front apron + waist tie + back bow
-  torso.oval(pal.apron, [0, 0.082, 0.092], [0.122, 0.132, 0.072], undefined, 10);
-  torso.rod(pal.apron, [0, 0.132, 0.01], [0, 0.156, 0.01], 0.16, 0.156, 10);
-  // Dense layered sepia quill mantle down the back (unmistakable in rear/3-4 views!)
-  torso.oval(pal.quillDark, [0, 0.155, -0.072], [0.178, 0.195, 0.118], [0.1, 0, 0], 11);
-  for (let row = 0; row < 3; row++) {
-    const y = 0.25 - row * 0.085;
-    for (let i = -2; i <= 2; i++) {
-      const sx = i * 0.058;
+  torso.oval(pal.skirt, [0, 0.048, 0.008], [0.158, 0.125, 0.148], undefined, 11);
+  torso.oval(pal.vest, [0, 0.175, 0.024], [0.152, 0.148, 0.136], undefined, 12);
+  // Cardigan buttons & front pockets
+  for (const by of [0.115, 0.165, 0.215]) {
+    torso.oval("#7c5d42", [0, by, 0.156], [0.011, 0.011, 0.008], undefined, 5);
+  }
+  for (const s of [-1, 1]) {
+    torso.box(pal.apron, [s * 0.064, 0.115, 0.135], [0.044, 0.042, 0.016], [0, s * 0.25, 0], 0.005);
+  }
+  // Snug knitted scarf wrapped around the collar with trailing fringed ends!
+  torso.oval(pal.neckerchief, [0, 0.295, 0.018], [0.154, 0.056, 0.144], [0.08, 0, 0], 11);
+  torso.oval("#a9553d", [0, 0.275, 0.042], [0.138, 0.032, 0.126], [0.1, 0, 0], 9);
+  torso.rod(pal.neckerchief, [0.068, 0.275, 0.115], [0.105, 0.115, 0.138], 0.028, 0.022, 6);
+  torso.rod(pal.neckerchief, [-0.055, 0.275, 0.118], [-0.082, 0.155, 0.142], 0.024, 0.019, 6);
+  // Dense layered sepia & cream-tipped quill mantle down the back (unmistakable in 3/4 & rear views)
+  torso.oval(pal.quillDark, [0, 0.145, -0.072], [0.184, 0.195, 0.124], [0.1, 0, 0], 12);
+  for (let row = 0; row < 4; row++) {
+    const y = 0.275 - row * 0.072;
+    const cols = row === 0 || row === 3 ? 4 : 5;
+    for (let i = 0; i < cols; i++) {
+      const frac = i / (cols - 1) - 0.5;
+      const sx = frac * 0.25;
       torso.rod(
         (row + i) % 2 === 0 ? pal.quillLight : pal.quillDark,
-        [sx, y, -0.11],
-        [sx * 1.25, y - 0.055, -0.205],
-        0.024,
-        0.007,
+        [sx, y, -0.105],
+        [sx * 1.24, y - 0.048, -0.205],
+        0.023,
+        0.006,
         5
       );
     }
   }
-  // Tied apron bow at rear waist
-  torso.oval(pal.apron, [0, 0.138, -0.185], [0.048, 0.024, 0.022], undefined, 6);
 
   const buildArm = (side: -1 | 1) => {
     const a = new Paint();
@@ -512,37 +540,39 @@ function buildOtterVariant(pal: OtterPalette): SpeciesPartGeometries {
     return e.finish();
   };
 
-  // Lithe sturdy otter torso with tweed vest & pale belly
+  // Lithe river-otter torso: cream rolled-sleeve shirt + patched honey-ochre overalls with suspenders (residents.png)
   const torso = new Paint();
-  torso.oval(pal.fur, [0, 0.16, 0], [0.136, 0.188, 0.124], undefined, 12);
-  torso.oval(pal.belly, [0, 0.165, 0.072], [0.086, 0.152, 0.068], undefined, 10);
-  // Tailored tweed vest with button placket & cross-strap
-  torso.oval(pal.vest, [0, 0.2, -0.006], [0.145, 0.142, 0.132], undefined, 11);
+  torso.oval(SHIRT_CREAM, [0, 0.225, 0.004], [0.136, 0.138, 0.122], undefined, 11);
+  // Honey-ochre trousers / overalls bib & hips
+  torso.oval(pal.vest, [0, 0.068, 0.002], [0.152, 0.122, 0.136], undefined, 12);
+  torso.box(pal.vest, [0, 0.165, 0.082], [0.126, 0.102, 0.052], undefined, 0.012);
+  // Stitched fabric patch on front hip & rear pocket
+  torso.box(pal.vestTrim, [-0.075, 0.048, 0.126], [0.052, 0.048, 0.014], [0, -0.42, 0.08], 0.004);
+  torso.box(pal.vestTrim, [0.052, 0.068, -0.128], [0.052, 0.046, 0.014], [0, 0.28, 0], 0.004);
+  // Crossed suspenders & brass buttons
   for (const s of [-1, 1]) {
-    torso.box(
-      pal.vestTrim,
-      [s * 0.034, 0.21, 0.118],
-      [0.028, 0.11, 0.016],
-      [0, 0, s * -0.1],
-      0.004
-    );
+    torso.rod(BELT, [s * 0.052, 0.205, 0.105], [s * 0.064, 0.31, 0.012], 0.013, 0.013, 5);
+    torso.rod(BELT, [s * 0.064, 0.31, 0.012], [s * -0.024, 0.128, -0.125], 0.013, 0.012, 5);
+    torso.oval(BRASS, [s * 0.052, 0.198, 0.114], [0.011, 0.011, 0.008], undefined, 5);
   }
-  for (const by of [0.14, 0.195, 0.25]) {
-    torso.oval(BRASS, [0, by, 0.128], [0.009, 0.009, 0.006], undefined, 5);
-  }
-  torso.rod(BELT, [-0.1, 0.3, 0.09], [0.11, 0.1, 0.11], 0.013, 0.013, 5);
+  // Waistband seam
+  torso.rod("#a88142", [0, 0.126, 0], [0, 0.146, 0], 0.148, 0.146, 10);
 
   const buildArm = (side: -1 | 1) => {
     const a = new Paint();
-    a.rod(pal.fur, [side * 0.016, -0.02, 0], [side * 0.02, -0.175, 0.032], 0.044, 0.032, 8);
+    // Rolled cream shirt sleeve + warm chestnut otter forearm & paw
+    a.oval(SHIRT_CREAM, [side * 0.016, -0.04, 0], [0.054, 0.068, 0.052], undefined, 8);
+    a.rod(SHIRT_CREAM, [side * 0.016, -0.065, 0.004], [side * 0.018, -0.105, 0.014], 0.046, 0.042, 7);
+    a.rod(pal.fur, [side * 0.018, -0.1, 0.014], [side * 0.02, -0.18, 0.034], 0.036, 0.03, 7);
     a.oval(pal.furDeep, [side * 0.02, -0.2, 0.042], [0.034, 0.026, 0.04], undefined, 7);
     return a.finish();
   };
 
   const buildLeg = () => {
     const l = new Paint();
-    l.oval(pal.fur, [0, -0.06, 0], [0.056, 0.078, 0.058], undefined, 8);
-    l.rod(pal.furDeep, [0, -0.11, 0], [0, -0.19, 0.006], 0.04, 0.034, 7);
+    // Rolled ochre trouser leg + webbed river paw
+    l.oval(pal.vest, [0, -0.068, 0], [0.064, 0.092, 0.064], undefined, 8);
+    l.rod(pal.furDeep, [0, -0.135, 0], [0, -0.19, 0.006], 0.038, 0.034, 7);
     // Broad webbed river paw
     l.oval(pal.furDeep, [0, -0.2, 0.035], [0.048, 0.022, 0.072], undefined, 8);
     return l.finish();

@@ -93,6 +93,7 @@ export const createRoomSync = (
       await fetch(`${httpServerUrl}/${encodeURIComponent(model.id)}/flush`, {
         method: "POST",
         keepalive: true,
+        signal: AbortSignal.timeout(2000),
       });
     } catch {
       // Best-effort flush; the Durable Object alarm will also persist to Postgres

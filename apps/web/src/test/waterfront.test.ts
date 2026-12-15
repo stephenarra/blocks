@@ -1,4 +1,5 @@
 import {
+  createFoundingVillage,
   createStarterVillage,
   deriveVillageFeatures,
   getTileAt,
@@ -7,7 +8,7 @@ import {
 import * as T from "three";
 import { expect, it } from "vitest";
 import { fishingRig } from "@/components/village/fishingRig";
-import { bridgeShade, meadowSurface } from "@/components/village/paintedMeadow";
+import { bridgeShade, collectRimWaterfalls, floatingIslandUnderside, meadowInk, meadowSurface } from "@/components/village/paintedMeadow";
 import { buildVillageField } from "@/components/village/villageField";
 import {
   castDistance,
@@ -114,3 +115,70 @@ it("shades every crossing along its deck and clears the wash on removal", () => 
   expect(bridgeShade(surface, []).array.every((v) => v === 0)).toBe(true);
   surface.dispose();
 });
+
+it.each(["founding", "willow_bend"] as const)(
+  "keeps the waterfall on the painted brook and the limestone below the turf on %s",
+  (preset) => {
+    const world = preset === "founding" ? createFoundingVillage() : createStarterVillage(preset);
+    const features = deriveVillageFeatures(world);
+    const field = buildVillageField(world, features);
+    const surface = meadowSurface(world, field, features.bridges);
+    const rock = floatingIslandUnderside(world, field);
+    try {
+      const falls = collectRimWaterfalls(world);
+      expect(falls).toHaveLength(1);
+      const mouth = falls[0]!;
+      expect(Math.hypot(mouth.outX, mouth.outZ)).toBeCloseTo(1);
+      expect(surfaceY(surface, mouth.x, mouth.z)).toBeCloseTo(mouth.y, 2);
+      rock.computeBoundingBox();
+      expect(rock.boundingBox!.min.y).toBeLessThan(-4);
+      expect(rock.boundingBox!.max.y).toBeLessThan(1.2);
+      expect(rock.getAttribute("uv").count).toBe(rock.getAttribute("position").count);
+    } finally {
+      rock.dispose();
+      surface.dispose();
+      field.dispose();
+    }
+  }
+);
+
+it.each(["willow_bend", "harbor_cove"] as const)(
+  "keeps the turf finite and the limestone continuous around %s",
+  (preset) => {
+    const world = createStarterVillage(preset);
+    const features = deriveVillageFeatures(world);
+    const field = buildVillageField(world, features);
+    const surface = meadowSurface(world, field, features.bridges);
+    const turf = meadowInk(world, field, surface);
+    const rock = floatingIslandUnderside(world, field);
+    const mesh = new T.Mesh(rock, new T.MeshBasicMaterial());
+    try {
+      for (const geometry of [rock, turf]) {
+        for (const attribute of Object.values(geometry.attributes))
+          expect(attribute.array.every(Number.isFinite)).toBe(true);
+      }
+      const uv = rock.getAttribute("uv");
+      const index = rock.getIndex()!;
+      let maxSpan = 0;
+      for (let i = 0; i < index.count; i += 3) {
+        const u = [0, 1, 2].map((j) => uv.getX(index.getX(i + j)));
+        maxSpan = Math.max(maxSpan, Math.max(...u) - Math.min(...u));
+      }
+      expect(maxSpan).toBeLessThan(0.1);
+      const outside = Math.hypot(world.width, world.height) / 2 + 1;
+      for (let i = 0; i < 36; i++) {
+        const a = (i + 0.5) * Math.PI / 18;
+        const out = new T.Vector3(Math.cos(a), 0, Math.sin(a));
+        const origin = out.clone().multiplyScalar(outside).setY(-1);
+        const hit = new T.Raycaster(origin, out.negate()).intersectObject(mesh)[0];
+        expect(hit?.distance).toBeLessThan(outside - 6);
+      }
+    } finally {
+      mesh.material.dispose();
+      turf.dispose();
+      rock.dispose();
+      surface.dispose();
+      field.dispose();
+    }
+  }
+);

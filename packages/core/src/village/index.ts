@@ -15,6 +15,6 @@ export * from "./economy";
 export * from "./synergies";
 export * from "./combat";
 
-export * from "./crossing";
 export * from "./visits";
 export * from "./gardens";
+export * from "./landmarks";

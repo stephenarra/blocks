@@ -8,6 +8,7 @@ import {
   type VillageSimState,
 } from "@blocks/core";
 import { createCritter3D, type CritterGeometryKit } from "./critters";
+import type { CritterBatch } from "./critters/critterBatch";
 import { createWatercolorMaterial } from "./watercolor3D";
 import { cottageWear } from "./cottageWear";
 import type { VillageField } from "./villageField";
@@ -22,6 +23,7 @@ export function KitchenGarden3D({
   field,
   material,
   ink,
+  batch,
   dusk,
   simStateRef,
 }: {
@@ -31,6 +33,7 @@ export function KitchenGarden3D({
   field: VillageField;
   material: T.ShaderMaterial;
   ink: T.ShaderMaterial;
+  batch?: CritterBatch;
   dusk: boolean;
   simStateRef: MutableRefObject<VillageSimState>;
 }) {
@@ -47,8 +50,9 @@ export function KitchenGarden3D({
       personality: seed % 2 === 0 ? "jolly" : "curious",
       material,
       inkMaterial: ink,
+      batch,
     });
-  }, [critterKit, plot.marketId, material, ink]);
+  }, [critterKit, plot.marketId, material, ink, batch]);
   const finish = useMemo(() => {
     const wear = cottageWear(plot.marketId);
     const leaves = createWatercolorMaterial({ dusk, crop: true }).material;
@@ -79,6 +83,7 @@ export function KitchenGarden3D({
     if (!crop.current || !outline.current) return;
     if (!state || state.identity !== plot.identity) {
       gardener.root.visible = false;
+      gardener.sync();
       crop.current.visible = false;
       return;
     }

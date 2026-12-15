@@ -28,7 +28,12 @@ import {
   isGateTile,
   type VillageBottleneck,
 } from "./pathfinding";
-import type { VillageColorId, VillageWorld } from "./schema";
+import type {
+  VillageBuilding,
+  VillageColorId,
+  VillageWorld,
+} from "./schema";
+import { homeDoorWorld } from "./visits";
 
 export * from "./pathfinding";
 export * from "./economy";
@@ -37,9 +42,17 @@ export * from "./combat";
 const MAX_DT = 0.25;
 const DELIVERY_POP_SEC = 1.8;
 
+/** A home's hinged door: 0 closed, 1 fully open, with spring momentum. */
+export interface VillageDoorState {
+  open: number;
+  velocity: number;
+}
+
 export interface VillageSimState {
   gardens: Record<string, GardenState>;
   doorstepTrips: Record<string, number>;
+  /** Live door swing per home building. Transient; resets with the sim. */
+  doors: Record<string, VillageDoorState>;
   elapsed: number;
   agents: VillageAgent[];
   demands: Record<string, DestinationDemand>;
@@ -100,6 +113,7 @@ const countLabel = (
 export const createVillageSimState = (): VillageSimState => ({
   elapsed: 0,
   doorstepTrips: {},
+  doors: {},
   gardens: {},
   agents: [],
   demands: {},
@@ -112,6 +126,70 @@ export const createVillageSimState = (): VillageSimState => ({
   recentDeliveries: [],
   combat: createVillageCombatState(),
 });
+
+const DOOR_NEAR_DISTANCE = 0.72;
+const DOOR_STEP = 1 / 120;
+const DOOR_OPEN_STIFFNESS = 140;
+const DOOR_OPEN_DAMPING = 16;
+const DOOR_CLOSE_STIFFNESS = 38;
+const DOOR_CLOSE_DAMPING = 9;
+const DOOR_MAX_OPEN = 1.05;
+
+/** Swing each home's door open while a resident is at its threshold. */
+const advanceDoors = (
+  world: VillageWorld,
+  agents: VillageSimState["agents"],
+  previous: Record<string, VillageDoorState>,
+  dt: number
+): Record<string, VillageDoorState> => {
+  const doors: Record<string, VillageDoorState> = {};
+  const homes = Object.values(world.buildings).filter(
+    (building): building is VillageBuilding =>
+      getBuildingSpec(building.kind).role === "home"
+  );
+  for (const home of homes) {
+    const door = homeDoorWorld(home, world.width, world.height);
+    const near = agents.some(
+      (agent) =>
+        agent.homeId === home.id &&
+        Math.hypot(agent.worldX - door.x, agent.worldZ - door.z) <=
+          DOOR_NEAR_DISTANCE
+    );
+    const prior = previous[home.id];
+    let open = prior?.open ?? 0;
+    let velocity = prior?.velocity ?? 0;
+    if (dt > 0) {
+      const target = near ? 1 : 0;
+      const stiffness = near ? DOOR_OPEN_STIFFNESS : DOOR_CLOSE_STIFFNESS;
+      const damping = near ? DOOR_OPEN_DAMPING : DOOR_CLOSE_DAMPING;
+      let remaining = dt;
+      while (remaining > 1e-7) {
+        const h = Math.min(remaining, DOOR_STEP);
+        remaining -= h;
+        const accel = stiffness * (target - open) - damping * velocity;
+        velocity += accel * h;
+        open += velocity * h;
+        if (open < 0) {
+          open = 0;
+          velocity = 0;
+        } else if (open > DOOR_MAX_OPEN) {
+          open = DOOR_MAX_OPEN;
+          velocity = Math.min(0, velocity);
+        }
+      }
+      if (
+        !near &&
+        Math.abs(open) < 0.002 &&
+        Math.abs(velocity) < 0.02
+      ) {
+        open = 0;
+        velocity = 0;
+      }
+    }
+    if (open > 0.0001 || near) doors[home.id] = { open, velocity };
+  }
+  return doors;
+};
 
 export const stepVillageSim = (
   sim: VillageSimState,
@@ -207,10 +285,12 @@ export const stepVillageSim = (
       );
   }
   const posed = agents.map((agent) => poseAgent(agent, world, stepDt));
+  const doors = advanceDoors(world, posed, sim.doors ?? {}, stepDt);
   const tileTraffic = countTraffic(posed);
   return {
     elapsed,
     agents: posed,
+    doors,
     gardens: advanceGardens(graph.gardens, sim.gardens, posed, stepDt),
     doorstepTrips,
     demands,

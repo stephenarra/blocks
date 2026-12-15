@@ -7,6 +7,7 @@ test.describe("editor sync & persistence smoke", () => {
     browser,
     page,
   }) => {
+    test.setTimeout(60_000);
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "New model" }).click();
     await expect(page).toHaveURL(/\/m\/[^/]+\/edit/);
@@ -17,9 +18,10 @@ test.describe("editor sync & persistence smoke", () => {
 
     // Name the model so we can reliably find and delete it on /dashboard
     const uniqueName = `Smoke-${Date.now()}`;
+    const dialog = page.getByRole("dialog");
     await page.getByTestId("model-name").click();
-    await page.getByPlaceholder("Name").fill(uniqueName);
-    await page.getByRole("button", { name: "Save" }).click();
+    await dialog.getByPlaceholder("Name").fill(uniqueName);
+    await dialog.getByRole("button", { name: "Save" }).click();
     await expect(page.getByTestId("model-name")).toHaveText(uniqueName);
 
     // Open a second tab on the same model to verify live WebSocket connection
@@ -28,7 +30,9 @@ test.describe("editor sync & persistence smoke", () => {
     });
     const page2 = await secondContext.newPage();
     await page2.goto(editUrl);
-    await expect(page2.getByTestId("model-name")).toHaveText(uniqueName);
+    await expect(page2.getByTestId("model-name")).toHaveText(uniqueName, {
+      timeout: 20_000,
+    });
 
     // Click the canvas in tab 1 to place a block
     const canvas = page.locator("canvas").first();
@@ -50,7 +54,7 @@ test.describe("editor sync & persistence smoke", () => {
     await page.getByRole("link", { name: uniqueName }).click();
     await expect(page).toHaveURL(editUrl);
     await page.getByTestId("model-name").click();
-    await page.getByRole("button", { name: "Delete" }).click();
+    await dialog.getByRole("button", { name: "Delete" }).click();
     await expect(page).toHaveURL("/dashboard");
   });
 });

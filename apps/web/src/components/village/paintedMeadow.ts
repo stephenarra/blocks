@@ -1,9 +1,8 @@
+import { surfaceY } from "./waterfront";
 import { bakeDoorstepLight } from "./doorsteps";
 import * as T from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import {getTileAt, gridToWorldXZ, tileKey, type DerivedVillageFeatures, type VillageWorld} from "@blocks/core";
 import {Paint,seeded} from "./crossing/paint";
-import { buildSculptedRockGeometry } from "./storybookRock";
 import type {VillageField} from "./villageField";
 
 // One mask for paths (red), dappled shade (green), and ink stipples (blue).
@@ -24,8 +23,14 @@ export function meadowMarks(world:VillageWorld) {
  return world.tiles[key]?.hasPath||buildings.has(key);
  });
  };
+ const isBridge=(x:number,z:number)=>{
+ const t=getTileAt(world,x,z);
+ return t.terrain==="water"&&t.hasPath;
+ };
+ const nearBridge=(x:number,z:number)=>
+ isBridge(x,z)||isBridge(x+1,z)||isBridge(x-1,z)||isBridge(x,z+1)||isBridge(x,z-1);
  const bend=(x:number,z:number)=>{
- if(buildings.has(tileKey(x,z)))return {x,z};
+ if(buildings.has(tileKey(x,z))||nearBridge(x,z))return {x,z};
  const edges=junction(x,z);
  if(edges.length!==2)return {x,z};
  const [a,b]=edges;
@@ -93,8 +98,10 @@ export function meadowMarks(world:VillageWorld) {
 }
 
 export function treeWidth(world:VillageWorld,gx:number,gz:number){
- // Let a mature willow grow alongside a cottage close to water.
- const cottage=Object.values(world.buildings).some(b=>b.kind==="cottage"&&b.gx===gx-1&&b.gz===gz+1);
+ // Let a mature willow grow alongside a cottage or founding town hall close to water.
+ const cottage=Object.values(world.buildings).some(
+  b=>(b.kind==="cottage"||b.kind==="town_center")&&b.gx===gx-1&&b.gz===gz+1
+ );
  return cottage?4.95:1.06+((gx*17+gz*7)%9)*.118;
 }
 
@@ -110,7 +117,8 @@ export function watercourse(world:VillageWorld){
  return centers;
  });
  const centerAt=(row:number,x:number)=>channels[row]?.find(c=>Math.abs(x-c)<=1);
- return (x:number,z:number,cover:number)=>{
+ return (x:number,z:number,cover:number,course?:T.Vector2)=>{
+ course?.set(0,0);
  const row=Math.round(z),step=z>row?1:-1;
  for(const c of channels[row]??[]){
  if(Math.abs(x-c)>1.45)continue;
@@ -127,6 +135,8 @@ export function watercourse(world:VillageWorld){
  const half=.64+.068*Math.cos(z*1.38)+.045*Math.sin(z*3.6);
  const channel=T.MathUtils.clamp(.5+(Math.abs(x-curve)-half)*.92,0,1);
  const mix=next===undefined?1-T.MathUtils.smoothstep(t,0,.5):1;
+ // Signed distance across the winding brook and confidence in its banks.
+ course?.set((x-curve)/half,mix);
  return T.MathUtils.lerp(cover,channel,mix);
  }
  return cover;
@@ -156,6 +166,28 @@ export function bridgeShade(surface: T.PlaneGeometry, bridges: DerivedVillageFea
   return new T.BufferAttribute(shade,1,true);
 }
 
+const BROOK_SURFACE_Y = -0.035;
+
+// Grow shoulders outside the playable circle. Pin the outlet so the
+// falling sheet always starts inside the last stretch of brook.
+function headland(angle: number, mouth?: RimWaterfallSpec) {
+  const distance = mouth
+    ? Math.hypot(
+        8.93 * Math.cos(angle) - mouth.x,
+        8.93 * Math.sin(angle) - mouth.z
+      )
+    : 4;
+  const shoulder =
+    0.38 +
+    0.3 * Math.sin(3 * angle - 0.7) +
+    0.19 * Math.cos(7 * angle + 0.3) +
+    0.135 * Math.sin(12 * angle - 0.6) +
+    0.07 * Math.sin(18 * angle);
+  return (
+    8.93 + Math.max(0, shoulder) * T.MathUtils.smoothstep(distance, 0.9, 2.1)
+  );
+}
+
 // Filter the tile edges before tinting the banks. Diagonal water cells join
 // without making a stair step. A painted outer edge can expand with new land.
 export function meadowSurface(world:VillageWorld,field:VillageField,bridges:DerivedVillageFeatures["bridges"]){
@@ -168,11 +200,14 @@ export function meadowSurface(world:VillageWorld,field:VillageField,bridges:Deri
  land[z*world.width+x]=t.terrain==="water"?(t.hasPath?2:0):1;
  }
  const river=watercourse(world);
+ const mouth=collectRimWaterfalls(world)[0];
+ const course=new T.Vector2();
+ const currents=new T.BufferAttribute(new Float32Array(pos.count*3),3);
  const [ox,oz]=gridToWorldXZ(0,0,world.width,world.height);
  for(let i=0;i<pos.count;i++){
  const x=pos.getX(i),z=pos.getZ(i);
  const u=x-ox,v=z-oz;
- let weight=0,total=0,rim=8.93-Math.hypot(x,z)+.034*Math.sin(z*8+x*9)+.042*Math.sin(z*4-x*5);
+ let weight=0,total=0,rim=headland(Math.atan2(z,x),mouth)-Math.hypot(x,z)+.034*Math.sin(z*8+x*9)+.042*Math.sin(z*4-x*5);
  for(let j=Math.floor(v)-1;j<=Math.floor(v)+2;j++)for(let k=Math.floor(u)-1;k<=Math.floor(u)+2;k++){
  const rr=(k-u)**2+(j-v)**2;
  const w=Math.max(0,1-rr/3)**4;
@@ -184,14 +219,23 @@ export function meadowSurface(world:VillageWorld,field:VillageField,bridges:Deri
  }
  const sample=weight/total;
  const edge=T.MathUtils.smoothstep(Math.hypot(x,z),8.15,8.9);
- const cover=river(u,v,sample+edge*Math.min(.36,sample*.86));
+ const inner=river(u,v,sample+edge*Math.min(.36,sample*.86),course);
+ // Shorten the distance in flow space near the outlet. A constant phase
+ // speed then carries each ripple faster as it approaches the fall.
+ const approach=mouth?Math.max(0,2.1+z-mouth.z):0;
+ currents.setXYZ(i,course.x,course.y,z-.12*approach*approach);
+ // Outside the original board, continue the grass to the cut edge.
+ const apron=T.MathUtils.smoothstep(Math.hypot(x,z),8.58,8.96);
+ const clear=mouth?T.MathUtils.smoothstep(Math.hypot(x-mouth.x,z-mouth.z),.66,1.04):1;
+ const cover=T.MathUtils.lerp(inner,1,apron*clear);
  const height=field.sampleHeight(x,z);
- const y=T.MathUtils.lerp(-.035,Math.max(.236,height),T.MathUtils.smoothstep(cover,.41,.77));
+ const y=T.MathUtils.lerp(BROOK_SURFACE_Y,Math.max(.236,height),T.MathUtils.smoothstep(cover,.41,.77));
  pos.setY(i,y);
  masks.setXYZ(i,cover,rim,height);
  }
  surface.computeVertexNormals();
  surface.setAttribute("pigment",masks);
+ surface.setAttribute("course",currents);
  surface.setAttribute("bridgeShade",bridgeShade(surface,bridges));
  bakeDoorstepLight(surface, Object.values(world.buildings));
  return surface;
@@ -199,14 +243,17 @@ export function meadowSurface(world:VillageWorld,field:VillageField,bridges:Deri
 
 export const groundVertex=`
 attribute vec3 pigment;
+attribute vec3 course;
 attribute float doorLight;
 attribute float bridgeShade;
 varying vec3 patchColor;
+varying vec3 vCourse;
 varying float vDoorLight;
 varying float vBridgeShade;
 varying vec3 point;
 varying vec3 slope;
 void main(){
+ vCourse=course;
  vBridgeShade=bridgeShade;
  point=position;vDoorLight=doorLight;patchColor=pigment;slope=normal;
  gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
@@ -214,12 +261,15 @@ void main(){
 
 export const groundFragment=`
 varying vec3 patchColor;
+varying vec3 vCourse;
 varying float vDoorLight;
 varying float vBridgeShade;
 varying vec3 point;
 varying vec3 slope;
 uniform sampler2D paper;
 uniform sampler2D marks;
+uniform sampler2D meadow;
+uniform float meadowStrength;
 uniform sampler2D current;
 uniform float seconds;
 uniform float dusk;
@@ -283,6 +333,16 @@ void main(){
  color*=1.0+grain*.36-backrun-(0.5-paperGrain)*.10;
  color+=dot(slope.xz,vec2(.13,.09))-.036*(1.-slope.y);
 
+ // Keep the pen studies anchored to the island. Pool the olive wash
+ // near the bank and at the lip, leaving sunlit clearings between.
+ vec2 studyUV=vec2(p.x,-p.y)*.145+vec2(wash,bloom2)*.058;
+ vec3 study=sqrt(texture2D(meadow,studyUV).rgb);
+ float rough=max(1.-smoothstep(.5,2.35,rim),1.-smoothstep(.54,.92,shore));
+ float clump=smoothstep(-.13,.16,wash+.52*bloom2);
+ color=mix(color,study*vec3(1.09,1.05,1.02),meadowStrength*(.39+.23*clump+.21*rough));
+ color+=vec3(.066,.035,-.047)*smoothstep(-.15,.18,bloom);
+ color-=vec3(.12,.094,.10)*rough*clump;
+
  // Tiny painted grass-blade stipples & buttercup/daisy flecks scattered softly in the meadow
  float bladeNoise=vnoise(p*11.5+vec2(bloom*2.2,wash*2.2));
  float bladeTick=smoothstep(.76,.90,bladeNoise)*grass*smoothstep(.12,.48,rim)*(1.-smoothstep(.05,.4,stamp.r));
@@ -294,11 +354,21 @@ void main(){
  // Lush mossy riverbank watercolor glaze hugging the water's edge
  color=mix(color,vec3(.595,.662,.455)*(1.+grain*.32),(1.-bank)*.78);
 
- // Warm sandstone-cream winding dirt path with organic wet-edge sepia bleed
- float pathMask=smoothstep(.07,.86,stamp.r);
- float pathRim=smoothstep(.03,.26,stamp.r)*(1.-smoothstep(.26,.65,stamp.r));
- color=mix(color,vec3(.968,.888,.742)*(1.+grain*.26-(0.5-paperGrain)*.07),pathMask);
- color=mix(color,vec3(.70,.58,.44),pathRim*.38);
+ // Warm hand-painted sandstone-gravel path with organic grassy verge bleed & cobble stippling
+ float pathJitter=(wash-.5)*.14+(bloom2-.5)*.08;
+ float pathField=clamp(stamp.r+pathJitter*smoothstep(.04,.55,stamp.r)*(1.-smoothstep(.55,.95,stamp.r)),0.,1.);
+ float pathMask=smoothstep(.12,.84,pathField);
+ float pathRim=smoothstep(.04,.28,pathField)*(1.-smoothstep(.28,.68,pathField));
+ float pebbleA=vnoise(p*8.2+vec2(1.4,3.7));
+ float pebbleB=vnoise(p*17.4+vec2(5.1,2.2));
+ float cobbleSpot=smoothstep(.66,.86,pebbleA);
+ float inkFleck=smoothstep(.82,.94,pebbleB);
+ vec3 pathBase=mix(vec3(.922,.846,.698),vec3(.962,.902,.768),smoothstep(.25,.75,wash));
+ pathBase=mix(pathBase,vec3(.845,.762,.628),cobbleSpot*.34);
+ pathBase=mix(pathBase,vec3(.64,.53,.41),inkFleck*.24);
+ pathBase*=1.+grain*.24-(0.5-paperGrain)*.08;
+ color=mix(color,pathBase,pathMask);
+ color=mix(color,vec3(.66,.57,.42),pathRim*.34);
 
  // Soft Beatrix Potter periwinkle-lavender dappled tree & cottage watercolor shadow glazes
  color=mix(color,vec3(.548,.598,.742)*(1.+grain*.20),clamp(stamp.g*.66,0.,1.));
@@ -315,9 +385,9 @@ void main(){
  vec2 flow=normalize(flowRaw+vec2(.0001));
 
  // Smooth world-space dual-phase advection (zero basis-rotation phase jumps!)
- float ph0=fract(seconds*.24);
- float ph1=fract(seconds*.24+.5);
- float blendPh=abs(ph0*2.-1.);
+ float ph0=fract(seconds*.15);
+ float ph1=fract(seconds*.15+.5);
+ float blendPh=smoothstep(0.,1.,abs(ph0*2.-1.));
  vec2 uv0=p*1.05-flow*(ph0*2.1);
  vec2 uv1=p*1.05-flow*(ph1*2.1)+vec2(4.7,-3.1);
  float n0=fbm(uv0+vec2(bloom*.65,wash*.65));
@@ -328,9 +398,21 @@ void main(){
  float f1=fbm(uv1*2.15+vec2(streakA*1.35,-streakA*.9));
  float streakB=mix(f0,f1,blendPh);
 
+ // Narrow reaches have a continuous coordinate from bank to bank.
+ // Bend short trails around the slower shallows. Unlike the fallback
+ // flow field these strokes travel across tile boundaries without fading.
+ float lane=vCourse.x;
+ float alongBrook=vCourse.z-.28*seconds+.18*lane*lane;
+ float curlNoise=vnoise(vec2(lane*2.,alongBrook*2.4));
+ vec2 ripple=vec2(lane*5.+.67*curlNoise,alongBrook*2.9+.29*curlNoise);
+ float eddy=vnoise(ripple);
+ float brook=smoothstep(.12,.94,vCourse.y);
+ streakA=mix(streakA,.29+.4*curlNoise,brook);
+ streakB=mix(streakB,.22+.52*eddy,brook);
+
  // Quiet transparent slate / cerulean. Wide ramps so the shallows ease into the bank.
- vec3 streamDeep=vec3(.44,.55,.65);
- vec3 streamMid=vec3(.58,.69,.77);
+ vec3 streamDeep=vec3(.38,.51,.59);
+ vec3 streamMid=vec3(.59,.71,.76);
  vec3 streamShallow=vec3(.75,.83,.83);
  vec3 stream=mix(streamDeep,streamMid,smoothstep(.0,.42,shore));
  stream=mix(stream,streamShallow,smoothstep(.06,.50,shore));
@@ -338,7 +420,7 @@ void main(){
  // Paper lifts through the glaze, more in the shallows than in the channel.
  stream+=(paperGrain-.5)*mix(.03,.09,smoothstep(.05,.46,shore));
  stream*=1.+grain*.09-(.5-paperGrain)*.04;
- stream+=(streakA-.5)*.028;
+ stream+=(streakA-.5)*.16;
  // Soft turf undercut: a value shift, not a hard stripe.
  float undercut=smoothstep(.36,.46,shore)*(1.-smoothstep(.472,.505,shore));
  stream=mix(stream,vec3(.40,.48,.54),undercut*.18);
@@ -354,10 +436,30 @@ void main(){
  float reach=vBridgeShade;
  float bridgeGlint=channel*smoothstep(.56,.78,streakB)*smoothstep(.50,.74,streakA);
  stream=mix(stream,vec3(.32,.39,.46),reach*(.24+.42*smoothstep(.28,.66,streakA)));
- float glint=mix(max(paperGlint,bridgeGlint*reach),bridgeGlint*reach,dusk);
- stream=mix(stream,vec3(.97,.96,.94),glint*mix(.44,.58,dusk));
+ float ribbon=1.-smoothstep(.008,.024+fwidth(shore),abs(shore-.28-.17*(streakB-.5)));
+ float brokenEdge=ribbon*smoothstep(.48,.71,streakA)*(1.-reach);
+ float glint=mix(max(max(paperGlint,brokenEdge),bridgeGlint*reach),bridgeGlint*reach,dusk);
+ stream=mix(stream,vec3(.97,.96,.94),glint*mix(.78,.58,dusk));
 
+ // Broken ribbons of unpainted paper trace the current around each bend.
+ float braid=shore+.19*(streakA-.5)+.066*sin(6.*p.y+streakB*5.);
+ float nibWidth=clamp(fwidth(braid)*.6,.008,.035);
+ float curl=1.-smoothstep(.008,.017+nibWidth,min(abs(braid-.18),abs(braid-.34)));
+ float skip=smoothstep(.44,.69,streakB+.34*wash+.19*(bladeNoise-.5));
+ stream=mix(stream,vec3(.98,.97,.89),curl*skip*.86*(1.-reach));
+ stream-=vec3(.095,.08,.055)*smoothstep(.32,.43,shore);
+ // Little broken brushstrokes ride the current. Keep the wavering
+ // shadow just upstream of the bright edge so the ripples read in Plan.
+ float inkWidth=clamp(fwidth(eddy)*.45,.013,.085);
+ float wave=1.-smoothstep(.016,.04+inkWidth,abs(eddy-.61));
+ float wake=1.-smoothstep(.02,.066+inkWidth,abs(eddy-.49));
+ float visible=brook*(1.-smoothstep(.26,.44,shore))*(1.-.8*reach);
+ float gaps=smoothstep(.32,.72,curlNoise);
+ stream-=vec3(.075,.061,.042)*wake*visible*gaps;
+ stream=mix(stream,vec3(.98,.98,.91),wave*visible*gaps*.83);
  color=mix(stream,color,grass);
+ float wetEarth=smoothstep(.46,.51,shore)*(1.-smoothstep(.54,.64,shore+.084*wash));
+ color=mix(color,vec3(.56,.45,.30)+vec3(.28,.27,.23)*dab,wetEarth*.78*(1.-pathMask));
 
  // Broken sepia nib on the damp bank. World-space chips, darker where the span meets the water.
  float damp=smoothstep(.40,.458,shore)*(1.-smoothstep(.472,.504,shore));
@@ -368,10 +470,12 @@ void main(){
  pen=min(1.,pen*(1.+reach*.75));
  color=mix(color,mix(vec3(.30,.27,.24),vec3(.22,.25,.30),reach),pen*.64);
 
- // Warm scalloped watercolor parchment wash rim around the floating island
+ // Darker turf follows the actual cut edge, including newly reclaimed land.
+ float verge = (1.-smoothstep(.06,.62,rim + .28*(bladeNoise-.5))) * grass * (1.-pathMask);
+ color=mix(color,vec3(.53,.59,.32)+.18*(dab-.5),verge*.68);
  float rimEdge=smoothstep(0.,.17,rim);
  float rimPool=exp(-pow((rim-.09)*14.,2.))*.07;
- color=mix(vec3(.86,.77,.61)*(1.+grain*.28),color,rimEdge);
+ color=mix(mix(stream,vec3(.48,.47,.26)*(1.+grain*.28),grass),color,rimEdge);
  color*=1.0-rimPool;
  color*=mix(vec3(1.),vec3(.54,.57,.76),dusk);
  color+=vec3(.52,.295,.082)*vDoorLight*dusk*grass;
@@ -379,11 +483,265 @@ void main(){
 }`;
 
 
+// Project across the fold in the sod, so the marks continue down its face.
+export const meadowInkVertex = `
+varying vec3 pigment;
+varying vec3 point;
+void main() {
+  pigment = color;
+  point = position;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+}`;
+
+export const meadowInkFragment = `
+uniform sampler2D meadow;
+uniform float meadowStrength;
+uniform float dusk;
+varying vec3 pigment;
+varying vec3 point;
+void main() {
+  vec2 uv = (point.xz - point.y * normalize(point.xz + vec2(.001))) * .32;
+  vec3 wash = texture2D(meadow, uv).rgb;
+  float edge = smoothstep(8., 8.7, length(point.xz));
+  vec3 tint = mix(vec3(1.), vec3(.27) + wash * vec3(1.36,1.45,2.2), edge * meadowStrength);
+  vec3 light = mix(vec3(1.), vec3(.26,.29,.50), dusk);
+  gl_FragColor = vec4(pigment * tint * light, 1.);
+  #include <colorspace_fragment>
+}`;
+
+// Roll the grass over the cut, then tuck the root layer back into the stone.
+// All the blades, flowers and exposed soil share the meadow ink draw.
+function addTurf(
+  p: Paint,
+  world: VillageWorld,
+  field: VillageField,
+  surface: T.PlaneGeometry
+) {
+  const rim = collectIslandRimSamples(world, field, 384);
+  const rand = seeded(world.seed + 3721);
+  const points: number[] = [],
+    colors: number[] = [],
+    indices: number[] = [];
+  const vertex = (x: number, y: number, z: number, color: T.Color) => {
+    points.push(x, y, z);
+    colors.push(color.r, color.g, color.b);
+    return points.length / 3 - 1;
+  };
+  const olive = new T.Color("#707036"),
+    straw = new T.Color("#e4ca70");
+  const ink = new T.Color("#51412c"),
+    moss = new T.Color("#9aa64e");
+  const cream = new T.Color("#fff6ce"),
+    gold = new T.Color("#ffc94c");
+  const rows = rim.map(({ x, z, angle, nearWaterfall }) => {
+    const dx = Math.cos(angle),
+      dz = Math.sin(angle);
+    const y = surfaceY(surface, x, z);
+    if (nearWaterfall || y < 0.13) return null;
+    const patch =
+      0.5 + 0.28 * Math.sin(angle * 21) + 0.22 * Math.cos(angle * 9);
+    const tuft = rand() * 0.095 + patch * 0.16;
+    const drop = 0.025 + rand() * 0.105 + 0.09 * patch;
+    const lip = 0.15 + tuft * 0.66;
+    const top = olive.clone().lerp(straw, 0.14 + 0.57 * patch + rand() * 0.22);
+    const section = [
+      vertex(
+        x - dx * 0.23,
+        surfaceY(surface, x - dx * 0.23, z - dz * 0.23) - 0.04,
+        z - dz * 0.23,
+        top
+      ),
+      vertex(x + dx * 0.055, y + tuft * 0.42, z + dz * 0.055, top),
+      vertex(
+        x + dx * lip,
+        y - drop * 0.56,
+        z + dz * lip,
+        ink.clone().lerp(top, 0.25 + 0.7 * rand())
+      ),
+      vertex(
+        x + dx * (lip - 0.02),
+        y - drop - tuft * 0.8,
+        z + dz * (lip - 0.02),
+        ink
+      ),
+      vertex(
+        x - dx * 0.24,
+        y - 0.4 - tuft,
+        z - dz * 0.24,
+        new T.Color("#916541")
+      ),
+    ];
+    for (let j = 0; j < 8; j++) {
+      const t = rand() * 0.18 - 0.09,
+        r = rand() * 0.52 - 0.32;
+      const bx = x + dx * r - dz * t,
+        bz = z + dz * r + dx * t;
+      const by = surfaceY(surface, bx, bz) - (r > 0.09 ? drop * 0.62 : 0.015);
+      const h = 0.06 + rand() * (0.09 + patch * 0.24);
+      const lean = (rand() - 0.5) * h * 1.7;
+      const tipX = bx - dz * lean + dx * 0.08,
+        tipZ = bz + dx * lean + dz * 0.08;
+      const tip = rand() > 0.6 ? straw : moss;
+      if (j < 4) {
+        const footX = x + dx * lip - dz * t,
+          footZ = z + dz * lip + dx * t;
+        indices.push(
+          vertex(footX - dz * 0.038, y - drop * 0.46, footZ + dx * 0.038, top),
+          vertex(
+            footX + dz * 0.038,
+            y - drop * 0.49,
+            footZ - dx * 0.038,
+            olive
+          ),
+          vertex(
+            footX + dx * 0.075 - dz * lean,
+            y - drop - h * 0.68,
+            footZ + dz * 0.075 + dx * lean,
+            olive
+          )
+        );
+      }
+      indices.push(
+        vertex(bx - dz * 0.024, by, bz + dx * 0.024, ink),
+        vertex(bx + dz * 0.024, by, bz - dx * 0.024, olive),
+        vertex(tipX, by + h, tipZ, tip)
+      );
+      if (patch > 0.51 && rand() < 0.14) {
+        const flower = rand() > 0.3 ? cream : gold;
+        const bud = vertex(tipX, by + h + 0.047, tipZ, flower);
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2;
+          vertex(
+            tipX + Math.cos(a) * 0.046,
+            by + h,
+            tipZ + Math.sin(a) * 0.046,
+            flower
+          );
+          indices.push(bud, bud + k + 1, bud + ((k + 1) % 4) + 1);
+        }
+      }
+    }
+    return section;
+  });
+  rows.forEach((row, i) => {
+    const next = rows[(i + 1) % rows.length];
+    if (!row || !next) return;
+    for (let j = 1; j < row.length; j++) {
+      indices.push(
+        row[j - 1]!,
+        next[j - 1]!,
+        row[j]!,
+        row[j]!,
+        next[j - 1]!,
+        next[j]!
+      );
+    }
+  });
+  const turf = new T.BufferGeometry();
+  turf.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+  turf.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  turf.setIndex(indices);
+  p.raw(turf);
+}
+
+// Sample the painted bank itself, including diagonal bends and ponds. Use
+// its gradient to lean sedges out over the current and tuck stones below.
+function addBankDetails(
+  p: Paint,
+  world: VillageWorld,
+  surface: T.PlaneGeometry
+) {
+  const pos = surface.getAttribute("position");
+  const mask = surface.getAttribute("pigment");
+  const bridge = surface.getAttribute("bridgeShade");
+  const stride = surface.parameters.widthSegments + 1;
+  const rand = seeded(world.seed + 4859);
+  const [ox, oz] = gridToWorldXZ(0, 0, world.width, world.height);
+  const points: number[] = [],
+    colors: number[] = [];
+  const root = new T.Color("#484329"),
+    blade = new T.Color("#828946");
+  const lime = new T.Color("#c4c569"),
+    straw = new T.Color("#ecd484");
+  const point = (x: number, y: number, z: number, c: T.Color) => {
+    points.push(x, y, z);
+    colors.push(c.r, c.g, c.b);
+  };
+  for (let i = stride; i < pos.count - stride; i++) {
+    if (
+      mask.getX(i) < 0.51 ||
+      mask.getX(i) > 0.64 ||
+      mask.getY(i) < 0.16 ||
+      bridge.getX(i) > 0.16
+    )
+      continue;
+    const x = pos.getX(i),
+      z = pos.getZ(i);
+    const tile = getTileAt(world, Math.round(x - ox), Math.round(z - oz));
+    if (tile.hasPath || tile.hasWall) continue;
+    const patch =
+      0.5 + 0.27 * Math.sin(3 * x - 2 * z) + 0.23 * Math.sin(5 * z + x);
+    if (rand() > 0.16 + 0.62 * patch) continue;
+    const dx = mask.getX(i - 1) - mask.getX(i + 1);
+    const dz = mask.getX(i - stride) - mask.getX(i + stride);
+    const length = Math.hypot(dx, dz);
+    if (length < 0.06) continue;
+    const nx = dx / length,
+      nz = dz / length;
+    const size = 0.08 + patch * 0.18;
+    for (let j = 0; j < 10; j++) {
+      const t = rand() - 0.5;
+      const bx = x - nz * t * 0.31,
+        bz = z + nx * t * 0.31;
+      const y = surfaceY(surface, bx, bz) - 0.023;
+      const h = size * (0.52 + rand() * 0.79);
+      const lean = h * (rand() * 0.86 + 0.23);
+      const tx = bx + nx * lean - nz * t * h * 1.9,
+        tz = bz + nz * lean + nx * t * h * 1.9;
+      const mx = bx + (tx - bx) * 0.32,
+        mz = bz + (tz - bz) * 0.32,
+        my = y + h * 0.78;
+      const tip = rand() < 0.28 ? straw : lime;
+      const w = 0.007 + rand() * 0.009;
+      point(bx, y, bz, root);
+      point(mx - nz * w, my, mz + nx * w, blade);
+      point(mx + nz * w, my, mz - nx * w, root);
+      point(mx - nz * w, my, mz + nx * w, blade);
+      point(tx, y + h, tz, tip);
+      point(mx + nz * w, my, mz - nx * w, blade);
+    }
+    if (rand() < 0.38) {
+      for (let j = 0; j < 3; j++) {
+        const r = 0.048 + rand() * 0.081;
+        const along = (rand() - 0.5) * 0.45,
+          across = 0.12 + rand() * 0.18;
+        const px = x + nx * across - nz * along,
+          pz = z + nz * across + nx * along;
+        const y = surfaceY(surface, px, pz);
+        const rock = new T.IcosahedronGeometry(r, 0).scale(1, 0.62, 0.82);
+        p.add(
+          rock,
+          ["#a38d70", "#c8b394", "#807760"][j]!,
+          [px, y, pz],
+          [0.1, rand() * 6, 0.16]
+        );
+      }
+    }
+  }
+  if (!points.length) return;
+  const leaves = new T.BufferGeometry();
+  leaves.setAttribute("position", new T.Float32BufferAttribute(points, 3));
+  leaves.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  p.raw(leaves);
+}
+
 // Small grouped pen strokes on the bank and the grass. One merged draw.
-export function meadowInk(world:VillageWorld,field:VillageField){
+export function meadowInk(world:VillageWorld,field:VillageField,surface:T.PlaneGeometry){
  const scatter=seeded(world.seed+113);
  const river=watercourse(world);
  const p=new Paint();
+ addTurf(p,world,field,surface);
+ addBankDetails(p,world,surface);
  const grass:number[]=[];
  const [ox,oz]=gridToWorldXZ(0,0,world.width,world.height);
  for(let n=0;n<1150;n++){
@@ -398,7 +756,7 @@ export function meadowInk(world:VillageWorld,field:VillageField){
  if(!bank&&random()<.79)continue;
  for(let k=0;k<7;k++){
  const px=x+random()*.18-.09,pz=z+random()*.14-.07;
- const y=Math.max(.235,field.sampleHeight(px,pz));
+ const y=surfaceY(surface,px,pz);
  const h=(bank?.122:.076)*(.35+random());
  grass.push(px-.009,y-.005,pz,px+.009,y,pz,px+(k-3)*h*.23,y+h,pz-.015);
  }
@@ -407,33 +765,6 @@ export function meadowInk(world:VillageWorld,field:VillageField){
  blades.setAttribute("position",new T.Float32BufferAttribute(grass,3));
  p.add(blades,"#aaa46a");
 
- for(const b of Object.values(world.buildings)){
- if(b.kind!=="cottage")continue;
- const random=seeded(world.seed+b.gx*79+b.gz);
- // A short fence runs down the empty side of a doorstep, giving way
- // to any path, building, planting or wall the player draws there.
- const side=b.rotation>=2?1:-1;
- const clear=[1,2,3].every(i=>{
- const gx=b.gx+side*i,gz=b.gz+i+1;
- const t=getTileAt(world,gx,gz);
- return t.terrain==="meadow"&&!t.hasPath&&!t.hasWall&&t.foliage==="none"&&!Object.values(world.buildings).some(o=>o.gx===gx&&o.gz===gz);
- });
- if(!clear)continue;
- const [x,z]=gridToWorldXZ(b.gx,b.gz,world.width,world.height);
- let last:T.Vector3|undefined;
- for(let i=0;i<6;i++){
- const d=.91+.4*i;
- const a=new T.Vector3(x+side*d,0,z+d+1);
- a.y=field.sampleHeight(a.x,a.z);
- p.rod("#87664c",a.toArray(),[a.x+.012,a.y+.32+random()*.06,a.z],.036,.028,6);
- p.rod("#d8b886",[a.x+.024,a.y,a.z+.015],[a.x+.03,a.y+.32,a.z+.015],.011);
- if(last)for(const h of [.085,.246]){
- p.rod("#89664e",[a.x,a.y+h,a.z],[last.x,last.y+h,last.z],.021);
-  p.rod("#e3c59b",[a.x,a.y+h+.014,a.z],[last.x,last.y+h+.014,last.z],.012);
- }
- last=a;
- }
- }
  return p.finish();
 }
 
@@ -452,26 +783,25 @@ export interface RimWaterfallSpec {
  * matching `meadowSurface`'s 8.93 base radius plus any reclaimed outer land tiles.
  */
 function sampleIslandRimRadius(
-  world: VillageWorld,
   theta: number,
-  outerLand: Array<{ x: number; z: number; r: number }>
+  outerLand: Array<{ x: number; z: number }>,
+  mouth?: RimWaterfallSpec
 ): number {
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
-  const bx = cos * 8.93;
-  const bz = sin * 8.93;
+  const base = headland(theta, mouth);
+  const bx = cos * base;
+  const bz = sin * base;
   let r =
-    8.91 +
-    0.04 * Math.sin(bz * 8 + bx * 9) +
-    0.05 * Math.sin(bz * 4 - bx * 5) +
-    0.09 * Math.sin(theta * 5 + 0.6) +
-    0.05 * Math.cos(theta * 9 - 1.2);
+    base +
+    0.034 * Math.sin(bz * 8 + bx * 9) +
+    0.042 * Math.sin(bz * 4 - bx * 5);
   for (const tile of outerLand) {
     const proj = tile.x * cos + tile.z * sin;
     if (proj <= 0) continue;
     const perp = Math.abs(-tile.x * sin + tile.z * cos);
-    if (perp < 0.72) {
-      const bump = proj + Math.sqrt(Math.max(0, 0.52 - perp * perp * 0.9));
+    if (perp < 0.55) {
+      const bump = proj + Math.sqrt(Math.max(0, 0.55 ** 2 - perp * perp));
       if (bump > r) r = bump;
     }
   }
@@ -524,328 +854,136 @@ export function collectBrookCenterline(
   return rows.map((r) => [r.wx, r.wz]);
 }
 
-/**
- * Hand-sculpted Beatrix Potter watercolor floating island underside:
- * - Smooth recessed warm-umber rock core (deep crevice shadow, zero sky gaps)
- * - Two staggered tiers of chunky, rounded Lake District limestone cliff slabs
- *   with crisp sepia ink seams and warm cream-buff sunlit faces
- * - Soft overhanging mossy turf cushions along the top lip
- * - Delicate cascading leafy ivy garlands and tiny crooked crevice rootlets
- * - Cleanly notched where the downstream brook waterfall pours over the rim.
- */
+// Each column shares its two edges with the next. The beds dip together,
+// but fractures stop at bedding planes and restart at different bearings.
 export function floatingIslandUnderside(
   world: VillageWorld,
   field: VillageField
-): T.BufferGeometry {
-  const p = new Paint();
+) {
+  const count = 288;
+  const rim = collectIslandRimSamples(world, field, count);
   const random = seeded(world.seed + 4099);
-  const waterfalls = collectRimWaterfalls(world, field);
+  const phase = random() * Math.PI * 2;
+  const positions: number[] = [],
+    colors: number[] = [],
+    uv: number[] = [];
+  const indices: number[] = [];
+  // Depth, radius, brightness, bed. Recessed pairs make a dark ink seam
+  // and a narrow shelf below it, even without a loaded watercolor map.
+  const profile = [
+    [0, 0.995, 0.36, 0],
+    [0.24, 0.999, 0.55, 0],
+    [0.39, 1, 1, 0],
+    [1.28, 0.948, 0.93, 0],
+    [1.43, 0.916, 0.43, 0],
+    [1.49, 0.905, 0.28, 1],
+    [1.56, 0.934, 0.94, 1],
+    [2.53, 0.883, 0.76, 1],
+    [2.72, 0.84, 0.32, 1],
+    [2.81, 0.854, 0.68, 2],
+    [3.95, 0.736, 0.56, 2],
+    [5.01, 0.502, 0.42, 3],
+    [5.82, 0.25, 0.34, 3],
+  ] as const;
+  const stride = count + 1;
+  for (const [row, [depth, scale, light, bed]] of profile.entries()) {
+    for (let i = 0; i <= count; ++i) {
+      const s = rim[i % count]!;
+      const a = s.angle;
+      const dip =
+        0.23 * Math.sin(5 * a + phase) +
+        0.13 * Math.cos(9 * a - bed * 0.6) +
+        0.065 * Math.sin(17 * a + depth);
+      const joint =
+        a * (24 - 4 * bed) +
+        2.2 * Math.sin(5 * a + phase) +
+        0.9 * Math.cos(8 * a) +
+        bed * 3.7 +
+        depth * 0.58;
+      const crack = Math.pow(0.5 + 0.5 * Math.cos(joint), 7);
+      const relief = Math.min(1, depth * 0.86);
+      const y =
+        (s.nearWaterfall ? -0.09 : Math.max(.16, s.y - .06)) -
+        depth +
+        dip * relief * (1 + depth * 0.18);
+      const radius =
+        (Math.hypot(s.x, s.z) + 0.058) * scale +
+        relief *
+          (0.17 * Math.sin(6 * a + phase) +
+            0.13 * Math.cos(3 * a) -
+            0.32 * crack) -
+        (s.nearWaterfall ? 0.36 : 0);
+      const drift = (depth / 6) ** 2;
+      positions.push(
+        radius * Math.cos(a) + drift * 0.78,
+        y,
+        radius * Math.sin(a) + drift * 0.42
+      );
+      const wash =
+        light * (1 - 0.53 * crack) * (0.94 + 0.06 * Math.cos(11 * a + bed));
+      colors.push(wash, wash * 0.86, wash * 0.68);
+      // Duplicate the last meridian so no triangle spans a texture wrap.
+      uv.push((i / count) * 6, 0.87 + y * 0.164);
+      if (row && i) {
+        const k = row * stride + i;
+        indices.push(k - stride - 1, k - stride, k, k - stride - 1, k, k - 1);
+      }
+    }
+  }
+  const end = positions.length / 3;
+  for (let i = 0; i < count; ++i) {
+    positions.push(0.86, -6.45, 0.5);
+    colors.push(0.18, 0.16, 0.17);
+    uv.push(((i + 0.5) / count) * 6, -0.18);
+    indices.push(end - stride + i, end - stride + i + 1, end + i);
+  }
+  const shell = new T.BufferGeometry();
+  shell.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
+  shell.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
+  shell.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+  shell.setIndex(indices);
+  shell.computeVertexNormals();
+  return shell;
+}
 
-  const outerLand: Array<{ x: number; z: number; r: number }> = [];
+export interface IslandRimSample {
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  nearWaterfall: boolean;
+}
+
+/** Sample world-space perimeter points along the floating island's cliff crest. */
+export function collectIslandRimSamples(
+  world: VillageWorld,
+  field: VillageField,
+  count = 56,
+): IslandRimSample[] {
+  const waterfalls = collectRimWaterfalls(world);
+  const outerLand: Array<{ x: number; z: number }> = [];
   for (let gz = 0; gz < world.height; gz++) {
     for (let gx = 0; gx < world.width; gx++) {
       const tile = getTileAt(world, gx, gz);
       if (tile.terrain === "water" && !tile.hasPath) continue;
       const [wx, wz] = gridToWorldXZ(gx, gz, world.width, world.height);
       const r = Math.hypot(wx, wz);
-      if (r > 8.6) outerLand.push({ x: wx, z: wz, r });
+      if (r > 8.93) outerLand.push({ x: wx, z: wz });
     }
   }
-
-  // Helper: distance from a world `(x, z)` rim point to any brook waterfall mouth
-  const nearWaterfall = (x: number, z: number, pad: number): boolean =>
-    waterfalls.some((wf) => Math.hypot(x - wf.x, z - wf.z) < pad);
-
-  // 1. Smooth recessed warm-umber inner rock core (forms dark crevices between slabs, zero zigzags)
-  const coreSegs = 64;
-  const coreTiers = [
-    { rScale: 0.945, y: 0.14, col: "#9e8e79" },
-    { rScale: 0.905, y: -0.68, col: "#8d7e6f" },
-    { rScale: 0.78, y: -1.58, col: "#7e7168" },
-    { rScale: 0.52, y: -2.45, col: "#746a68" },
-    { rScale: 0.24, y: -3.08, col: "#6e6870" },
-  ];
-  const corePts: Array<Array<[number, number, number]>> = [];
-  const coreCols: Array<T.Color> = coreTiers.map((t) => new T.Color(t.col));
-
-  for (let tIdx = 0; tIdx < coreTiers.length; tIdx++) {
-    const tier = coreTiers[tIdx]!;
-    const pts: Array<[number, number, number]> = [];
-    for (let i = 0; i < coreSegs; i++) {
-      const a = (i / coreSegs) * Math.PI * 2;
-      const rimR = sampleIslandRimRadius(world, a, outerLand);
-      // Gentle broad organic lobes (frequency 2 & 3 only — never sawtooth!)
-      const gentle =
-        1 + 0.04 * Math.sin(a * 2 + 0.4) + 0.03 * Math.cos(a * 3 - 0.8);
-      const r = rimR * tier.rScale * gentle;
-      const drift = (tIdx / coreTiers.length) * (tIdx / coreTiers.length);
-      pts.push([
-        Math.cos(a) * r + drift * 0.45,
-        tier.y + Math.sin(a * 3 + 0.7) * 0.12 * (tIdx / coreTiers.length),
-        Math.sin(a) * r + drift * 0.22,
-      ]);
-    }
-    corePts.push(pts);
-  }
-
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const pushTri = (
-    a: [number, number, number],
-    b: [number, number, number],
-    c: [number, number, number],
-    ca: T.Color,
-    cb: T.Color,
-    cc: T.Color
-  ) => {
-    positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
-    colors.push(ca.r, ca.g, ca.b, cb.r, cb.g, cb.b, cc.r, cc.g, cc.b);
-  };
-
-  for (let tIdx = 0; tIdx < coreTiers.length - 1; tIdx++) {
-    const top = corePts[tIdx]!;
-    const bot = corePts[tIdx + 1]!;
-    const cTop = coreCols[tIdx]!;
-    const cBot = coreCols[tIdx + 1]!;
-    for (let i = 0; i < coreSegs; i++) {
-      const next = (i + 1) % coreSegs;
-      pushTri(top[i]!, bot[i]!, bot[next]!, cTop, cBot, cBot);
-      pushTri(top[i]!, bot[next]!, top[next]!, cTop, cBot, cTop);
-    }
-  }
-  const keelApex: [number, number, number] = [0.55, -3.42, 0.28];
-  const keelCol = new T.Color("#6c6773");
-  const lastCore = corePts[corePts.length - 1]!;
-  const lastCol = coreCols[coreCols.length - 1]!;
-  for (let i = 0; i < coreSegs; i++) {
-    const next = (i + 1) % coreSegs;
-    pushTri(lastCore[i]!, keelApex, lastCore[next]!, lastCol, keelCol, lastCol);
-  }
-
-  const coreGeo = new T.BufferGeometry();
-  coreGeo.setAttribute("position", new T.Float32BufferAttribute(positions, 3));
-  coreGeo.setAttribute("color", new T.Float32BufferAttribute(colors, 3));
-  coreGeo.computeVertexNormals();
-
-  // 2. Upper Tier: 30 craggy, stratified Lake District limestone cliff crags right under the turf
-  const upperCliffPalette = {
-    top: "#ecdcb9",
-    mid: "#d9bc8e",
-    side: "#b3845a",
-    shade: "#887e75",
-    moss: "#aec070",
-  };
-  const upperCount = 30;
-  for (let i = 0; i < upperCount; i++) {
-    const a = (i / upperCount) * Math.PI * 2 + (random() - 0.5) * 0.04;
-    const rimR = sampleIslandRimRadius(world, a, outerLand);
-    const rx = Math.cos(a) * (rimR - 0.48);
-    const rz = Math.sin(a) * (rimR - 0.48);
-    if (nearWaterfall(rx, rz, 0.95)) continue;
-
-    const topY = Math.max(0.18, field.sampleHeight(rx, rz));
-    const slabW = (1.65 + random() * 0.65) * 0.56;
-    const slabH = (1.25 + random() * 0.55) * 0.58;
-    const slabD = (1.15 + random() * 0.45) * 0.55;
-    const tiltIn = 0.12 + random() * 0.14;
-    const roll = (random() - 0.5) * 0.14;
-
-    const crag = buildSculptedRockGeometry(slabW, slabH, slabD, 500 + i * 17, {
-      detail: 1,
-      mossTop: i % 3 === 0,
-      flatBottom: false,
-      palette: upperCliffPalette,
-    });
-    crag.rotateZ(roll);
-    crag.rotateX(tiltIn);
-    crag.rotateY(-a + Math.PI / 2);
-    crag.translate(rx, topY - slabH * 0.88 - 0.08, rz);
-    p.raw(crag);
-
-    // Secondary stepped limestone shoulder ledge on alternating crags
-    if (i % 2 === 0) {
-      const subR = rimR - 0.34;
-      const ledge = buildSculptedRockGeometry(
-        slabW * 0.6,
-        slabH * 0.54,
-        slabD * 0.64,
-        900 + i * 23,
-        {
-          detail: 1,
-          mossTop: false,
-          flatBottom: false,
-          palette: upperCliffPalette,
-        }
-      );
-      ledge.rotateZ(-roll);
-      ledge.rotateX(tiltIn + 0.08);
-      ledge.rotateY(-a + Math.PI / 2 + 0.12);
-      ledge.translate(
-        Math.cos(a + 0.05) * subR,
-        topY - 0.52 - random() * 0.25,
-        Math.sin(a + 0.05) * subR
-      );
-      p.raw(ledge);
-    }
-  }
-
-  // 3. Lower Tier: 20 tapering weathered sandstone & slate-umber cliff crags toward the keel
-  const lowerCliffPalette = {
-    top: "#d6c09d",
-    mid: "#bda383",
-    side: "#9b7b60",
-    shade: "#7c7470",
-  };
-  const lowerCount = 20;
-  for (let i = 0; i < lowerCount; i++) {
-    const a = ((i + 0.5) / lowerCount) * Math.PI * 2 + (random() - 0.5) * 0.08;
-    const rimR = sampleIslandRimRadius(world, a, outerLand);
-    const rad = rimR * (0.68 + random() * 0.11);
-    const rx = Math.cos(a) * rad + 0.18;
-    const rz = Math.sin(a) * rad + 0.1;
-    if (nearWaterfall(rx, rz, 0.85)) continue;
-
-    const slabW = (1.45 + random() * 0.6) * 0.54;
-    const slabH = (1.05 + random() * 0.52) * 0.56;
-    const slabD = (1.15 + random() * 0.45) * 0.54;
-    const lowerCrag = buildSculptedRockGeometry(slabW, slabH, slabD, 1400 + i * 29, {
-      detail: 1,
-      flatBottom: false,
-      palette: lowerCliffPalette,
-    });
-    lowerCrag.rotateZ((random() - 0.5) * 0.18);
-    lowerCrag.rotateX(0.34 + random() * 0.16);
-    lowerCrag.rotateY(-a + Math.PI / 2);
-    lowerCrag.translate(rx, -1.65 - random() * 0.48, rz);
-    p.raw(lowerCrag);
-  }
-
-  // 4. Deep Keel Stones: 6 chunky weathered slate-umber underside boulders forming an asymmetric keel
-  const keelPalette = {
-    top: "#b6a48e",
-    mid: "#9e8e7e",
-    side: "#86776c",
-    shade: "#6f6a70",
-  };
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + 0.3;
-    const rad = 2.1 + random() * 1.1;
-    const keelStone = buildSculptedRockGeometry(
-      (1.6 + random() * 0.5) * 0.52,
-      (1.05 + random() * 0.4) * 0.54,
-      (1.4 + random() * 0.5) * 0.52,
-      1900 + i * 31,
-      {
-        detail: 1,
-        flatBottom: false,
-        palette: keelPalette,
-      }
+  const samples: IslandRimSample[] = [];
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2;
+    const rimR = sampleIslandRimRadius(angle, outerLand, waterfalls[0]);
+    const x = Math.cos(angle) * (rimR - 0.12);
+    const z = Math.sin(angle) * (rimR - 0.12);
+    const y = Math.max(0.14, field.sampleHeight(x, z));
+    const nearWaterfall = waterfalls.some(
+      (wf) => Math.hypot(x - wf.x, z - wf.z) < 1.15,
     );
-    keelStone.rotateZ((random() - 0.5) * 0.25);
-    keelStone.rotateX(0.42);
-    keelStone.rotateY(-a);
-    keelStone.translate(
-      Math.cos(a) * rad + 0.45,
-      -2.55 - random() * 0.45,
-      Math.sin(a) * rad + 0.2
-    );
-    p.raw(keelStone);
+    samples.push({ x, y, z, angle, nearWaterfall });
   }
-
-  // 5. Lush Overhanging Mossy Turf Cushions along the cliff crest (soft organic lip!)
-  const turfCols = ["#b8c582", "#a9ba75", "#c3cc8b", "#9eb16d"];
-  const turfCount = 46;
-  for (let i = 0; i < turfCount; i++) {
-    const a = (i / turfCount) * Math.PI * 2 + (random() - 0.5) * 0.04;
-    const rimR = sampleIslandRimRadius(world, a, outerLand);
-    const tx = Math.cos(a) * (rimR - 0.16);
-    const tz = Math.sin(a) * (rimR - 0.16);
-    if (nearWaterfall(tx, tz, 1.05)) continue;
-    const ty = Math.max(0.2, field.sampleHeight(tx, tz));
-    p.oval(
-      turfCols[i % turfCols.length]!,
-      [tx, ty - 0.12 - random() * 0.04, tz],
-      [0.52 + random() * 0.28, 0.16 + random() * 0.07, 0.36 + random() * 0.16],
-      [0.12, -a + Math.PI / 2, (random() - 0.5) * 0.12],
-      7
-    );
-  }
-
-  // 6. 4 Trailing Leafy Ivy Garlands draping gracefully down the front/side limestone crevices
-  const ivyCols = ["#8ea361", "#7c9455", "#a3b572", "#6e864b"];
-  const ivyAngles = [0.35, 0.92, 1.85, 2.75];
-  for (let g = 0; g < ivyAngles.length; g++) {
-    const a = ivyAngles[g]! + (random() - 0.5) * 0.18;
-    const rimR = sampleIslandRimRadius(world, a, outerLand);
-    const ix = Math.cos(a) * (rimR - 0.12);
-    const iz = Math.sin(a) * (rimR - 0.12);
-    if (nearWaterfall(ix, iz, 1.25)) continue;
-    const topY = Math.max(0.2, field.sampleHeight(ix, iz)) - 0.1;
-
-    // 2–3 graceful curved vine strands per garland with clustered watercolor leaves
-    for (let strand = 0; strand < 2; strand++) {
-      const sa = a + (strand - 0.5) * 0.07;
-      const sx = Math.cos(sa) * (rimR - 0.08);
-      const sz = Math.sin(sa) * (rimR - 0.08);
-      const len = 0.85 + random() * 0.85;
-      const pts: Array<[number, number, number]> = [];
-      const steps = 6;
-      for (let k = 0; k <= steps; k++) {
-        const u = k / steps;
-        const tuck = u * u * 0.42;
-        const wiggle = Math.sin(u * Math.PI * 2 + strand * 1.8) * 0.14;
-        const px = sx - Math.cos(sa) * tuck - Math.sin(sa) * wiggle;
-        const py = topY - u * len;
-        const pz = sz - Math.sin(sa) * tuck + Math.cos(sa) * wiggle;
-        pts.push([px, py, pz]);
-        if (k >= 1) {
-          p.oval(
-            ivyCols[(g + k + strand) % ivyCols.length]!,
-            [px + (random() - 0.5) * 0.06, py, pz + (random() - 0.5) * 0.06],
-            [0.095, 0.055, 0.075],
-            [0.3, sa, (random() - 0.5) * 0.6],
-            6
-          );
-        }
-      }
-      p.line("#6c7d4a", pts, 0.018, 6);
-    }
-  }
-
-  // 7. Tiny Crooked Forked Sepia Rootlets tucked naturally into lower rock crevices (never straight poles!)
-  const rootCol = "#6f5844";
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2 + 0.25 + (random() - 0.5) * 0.2;
-    const rimR = sampleIslandRimRadius(world, a, outerLand);
-    const rad = rimR * (0.76 + random() * 0.12);
-    const rx = Math.cos(a) * rad;
-    const rz = Math.sin(a) * rad;
-    if (nearWaterfall(rx, rz, 1.1)) continue;
-    const y0 = -1.25 - random() * 0.65;
-    const mid: [number, number, number] = [
-      rx + Math.cos(a) * 0.06 + (random() - 0.5) * 0.12,
-      y0 - 0.22 - random() * 0.14,
-      rz + Math.sin(a) * 0.06 + (random() - 0.5) * 0.12,
-    ];
-    const tipA: [number, number, number] = [
-      mid[0] - Math.cos(a) * 0.08 + (random() - 0.5) * 0.16,
-      mid[1] - 0.18 - random() * 0.14,
-      mid[2] - Math.sin(a) * 0.08 + (random() - 0.5) * 0.16,
-    ];
-    const tipB: [number, number, number] = [
-      mid[0] + (random() - 0.5) * 0.2,
-      mid[1] - 0.14 - random() * 0.12,
-      mid[2] + (random() - 0.5) * 0.2,
-    ];
-    p.line(rootCol, [[rx, y0, rz], mid, tipA], 0.017, 4);
-    p.line(rootCol, [mid, tipB], 0.012, 3);
-  }
-
-  const slabsGeo = p.finish();
-  const merged = mergeGeometries([coreGeo, slabsGeo], false);
-  coreGeo.dispose();
-  slabsGeo.dispose();
-  return merged;
+  return samples;
 }
 
 /**
@@ -853,10 +991,7 @@ export function floatingIslandUnderside(
  * (using the actual interior brook centerline, never outer ocean tiles)
  * so one hero watercolor waterfall pours gracefully into the clouds below.
  */
-export function collectRimWaterfalls(
-  world: VillageWorld,
-  field: VillageField
-): RimWaterfallSpec[] {
+export function collectRimWaterfalls(world: VillageWorld): RimWaterfallSpec[] {
   const centerline = collectBrookCenterline(world);
   if (centerline.length < 2) return [];
 
@@ -876,7 +1011,7 @@ export function collectRimWaterfalls(
   const rimR = 8.76;
   const x = (last[0] / radLen) * rimR;
   const z = (last[1] / radLen) * rimR;
-  const y = Math.min(-0.02, field.sampleHeight(x, z));
+  const y = BROOK_SURFACE_Y;
 
   return [
     {
@@ -886,7 +1021,7 @@ export function collectRimWaterfalls(
       z,
       outX,
       outZ,
-      width: 1.38,
+      width: 1.52,
     },
   ];
 }

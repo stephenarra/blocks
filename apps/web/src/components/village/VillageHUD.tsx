@@ -1,4 +1,3 @@
-import { StoryViewButton } from "./StoryViewButton";
 import {
   memo,
   useEffect,
@@ -17,6 +16,7 @@ import {
   Coins,
   Compass,
   Heart,
+  Grid2X2,
   Map,
   Moon,
   Pause,
@@ -338,8 +338,8 @@ export interface VillageHUDProps {
   onLocateBreach: (gx: number, gz: number) => void;
   onFocusJam: () => void;
   onRotateCamera: (deltaRadians: number) => void;
+  onPlanCamera: () => void;
   onResetCamera: () => void;
-  onStoryView?: () => void;
   world: VillageWorld;
   simState: VillageSimState;
   inspectedCell: GridCoord | null;
@@ -391,8 +391,8 @@ export const VillageHUD = memo(function VillageHUD({
   onLocateBreach,
   onFocusJam,
   onRotateCamera,
+  onPlanCamera,
   onResetCamera,
-  onStoryView,
   world,
   simState,
   inspectedCell,
@@ -538,19 +538,6 @@ export const VillageHUD = memo(function VillageHUD({
             >
               {painted ? "Switch to 3D models" : "Switch to watercolor"}
             </button>
-            <Link
-              href="/village/stories/first-crossing"
-              role="menuitem"
-              target="_blank"
-              rel="noopener"
-              className={cn(
-                "flex h-11 items-center rounded-xl px-3 text-sm font-semibold text-[#495f4d] hover:bg-white/80",
-                FOCUS
-              )}
-            >
-              The First Crossing{" "}
-              <span className="sr-only">(opens in a new tab)</span>
-            </Link>
             {ISLANDS.map((island) => (
               <button
                 key={island.preset}
@@ -867,8 +854,11 @@ export const VillageHUD = memo(function VillageHUD({
         ) : null}
       </div>
 
-      <div className="pb-safe mt-auto flex w-full items-end gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]">
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-2">
+      <div className={cn(
+        "pb-safe mt-auto flex w-full items-end gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]",
+        mode === "flow" && "max-sm:flex-col-reverse max-sm:gap-7"
+      )}>
+        <div className="flex w-full min-w-0 flex-1 flex-col items-center gap-2">
           {mode === "flow" && inspectedCell ? (
             <div className="w-full max-w-md">
               <VillageInspector
@@ -914,12 +904,27 @@ export const VillageHUD = memo(function VillageHUD({
         <div
           className={cn(
             GLASS,
-            "pointer-events-auto mb-0.5 flex shrink-0 items-center gap-0.5 rounded-full p-1"
+            "pointer-events-auto relative mb-0.5 flex shrink-0 items-center gap-0.5 rounded-full p-1"
           )}
           role="group"
           aria-label="Camera"
         >
-          {onStoryView && <StoryViewButton active={false} onClick={onStoryView} />}
+          <button
+            type="button"
+            title="Planning view"
+            aria-label="Planning view"
+            onClick={onPlanCamera}
+            className={cn(
+              CAMERA_NUDGE,
+              "min-h-11 w-auto gap-1.5 px-3 text-xs font-semibold",
+              mode === "flow"
+                ? "sm:absolute sm:bottom-full sm:right-0 sm:mb-2 sm:bg-[#fffaf0]/95"
+                : cn(GLASS, "absolute bottom-full right-0 mb-2")
+            )}
+          >
+            <Grid2X2 aria-hidden className="h-4 w-4" strokeWidth={1.75} />
+            Plan
+          </button>
           <button
             type="button"
             aria-label="Rotate camera left"
@@ -939,6 +944,7 @@ export const VillageHUD = memo(function VillageHUD({
           <button
             type="button"
             aria-label="Recenter camera"
+            title="Return to island view"
             onClick={onResetCamera}
             className={CAMERA_NUDGE}
           >

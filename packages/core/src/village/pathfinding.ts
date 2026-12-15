@@ -1,5 +1,11 @@
 import { planGardens, type KitchenGarden } from "./gardens";
-import { approach, laneStop, pedestrianSpace, type Stop } from "./visits";
+import {
+  approach,
+  buildingFrontage,
+  laneStop,
+  pedestrianSpace,
+  type Stop,
+} from "./visits";
 import {
   getTileAt,
   isInVillageBounds,
@@ -235,6 +241,14 @@ export const buildVillagePathGraph = (
       if (!nodes.has(tileKey(gx, gz))) continue;
       entries.push({ gx, gz });
     }
+    // Approach the front door before side or rear tiles when several touch.
+    const front = buildingFrontage(building, world.width, world.height);
+    const frontKey = tileKey(front.gx, front.gz);
+    entries.sort(
+      (a, b) =>
+        Number(tileKey(b.gx, b.gz) === frontKey) -
+        Number(tileKey(a.gx, a.gz) === frontKey)
+    );
     buildingEntries[building.id] = entries;
   }
 

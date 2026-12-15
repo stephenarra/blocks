@@ -1,3 +1,4 @@
+import { actingPose } from "./critterActing";
 import type * as T from "three";
 import type { CritterPoseInput, CritterRole, CritterTraits } from "./types";
 
@@ -15,13 +16,13 @@ export interface CritterRigPivots {
   baseHipY: number;
   role: CritterRole;
   traits: CritterTraits;
-  basket?: T.Mesh;
-  mallet?: T.Mesh;
-  lanternStaff?: T.Mesh;
+  basket?: T.Object3D;
+  mallet?: T.Object3D;
+  lanternStaff?: T.Object3D;
   lanternLight?: T.PointLight;
-  wateringCan?: T.Mesh;
-  waterStream?: T.Mesh;
-  wheelbarrowWheel?: T.Mesh;
+  wateringCan?: T.Object3D;
+  waterStream?: T.Object3D;
+  wheelbarrowWheel?: T.Object3D;
   fishingRig?: { update: (time: number, head: T.Object3D) => void };
 }
 
@@ -63,6 +64,7 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
     fishingRig,
   } = rig;
 
+  const act = actingPose(input, role, traits);
   const t = input.time;
   const phase = traits.phaseOffset;
   const breathe = Math.sin(t * 2.25 + phase);
@@ -85,7 +87,7 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
   // Resting ear cant + procedural spontaneous ear twitch
   const [elZ, erZ, elX, erX] = traits.earRest;
   const earTwitch = periodicPulse(t, phase * 1.7, traits.quirkPeriod, 0.28);
-  leftEarPivot.rotation.set(elX - earTwitch * 0.14, 0, elZ - earTwitch * 0.18);
+  leftEarPivot.rotation.set(elX - 0.24 * act.ear - earTwitch * 0.14, 0, elZ + 0.13 * act.ear - earTwitch * 0.18);
   rightEarPivot.rotation.set(erX, 0, erZ + earTwitch * 0.06);
 
   // Basket / produce crate visibility & handoff reach
@@ -110,6 +112,10 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
   // --- SPECIALIZED STATIONED ROLES: FISHER ---
   if (fishingRig) {
     fishingRig.update(t, headPivot);
+    headPivot.rotation.x += act.pitch;
+    headPivot.rotation.y += act.yaw;
+    headPivot.rotation.z = act.roll;
+    torsoPivot.rotation.set(act.lean, act.turn, 0);
     // Gentle otter tail counterbalance over the brook
     tailPivot.rotation.y = Math.sin(t * 1.4 + phase) * 0.22;
     tailPivot.rotation.x = -0.18 + Math.sin(t * 0.9 + phase) * 0.05;
@@ -123,9 +129,10 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
     const alert = input.dusk ? 1 : 0;
     hipPivot.position.y = baseHipY + 0.006 * breathe;
     torsoPivot.rotation.x = 0.04 + 0.06 * alert;
-    headPivot.rotation.y =
-      Math.sin(t * (alert ? 1.05 : 0.55) + phase) * (alert ? 0.34 : 0.18);
-    headPivot.rotation.x = alert ? 0.08 : 0.02 * breathe;
+    headPivot.rotation.y = act.yaw;
+    headPivot.rotation.z = act.roll;
+    torsoPivot.rotation.y = act.turn;
+    headPivot.rotation.x = act.pitch + (alert ? 0.08 : 0.02 * breathe);
     // Left arm rests on parapet; right arm raises crooked lantern staff high at Dusk!
     leftArmPivot.rotation.x = -0.35;
     rightArmPivot.rotation.x = alert
@@ -157,8 +164,8 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
     waterStream.scale.y = 0.75 + 0.08 * Math.sin(t * 17);
 
     torsoPivot.rotation.x = 0.48 * bend + 0.08 * pour + 0.1 * reach;
-    headPivot.rotation.x = 0.1 + 0.18 * (bend + pour + reach);
-    headPivot.rotation.y = 0.14 * Math.sin(t * 1.8 + phase);
+    headPivot.rotation.x = 0.1 + act.pitch + 0.18 * reach;
+    headPivot.rotation.y = act.yaw;
     leftArmPivot.rotation.x = -0.55 * pour - 0.72 * bend - 0.5 * reach;
     rightArmPivot.rotation.x = -0.68 * pour - 0.72 * bend - 0.5 * reach;
 
@@ -251,7 +258,6 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
     rightArmPivot.rotation.x = -0.78;
     leftArmPivot.rotation.z = 0.14;
     rightArmPivot.rotation.z = -0.14;
-    wheelbarrowWheel.rotation.x = input.distance / 0.145;
   } else if (role === "vendor") {
     // Friendly market stallholder leaning & handing over produce
     hipPivot.position.y = baseHipY + Math.abs(Math.sin(t * 1.5 + phase)) * 0.01;
@@ -274,8 +280,8 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
   } else if (input.activity === "chat") {
     // Expressive neighbor chat on the cobblestone lane!
     const talk = Math.sin(t * 4.4 + phase);
-    headPivot.rotation.x = 0.08 * Math.sin(t * 3.1 + phase);
-    headPivot.rotation.y = 0.14 * Math.sin(t * 1.3 + phase);
+    headPivot.rotation.x = 0;
+    headPivot.rotation.y = 0;
     rightArmPivot.rotation.x = -0.58 + 0.26 * talk;
     rightArmPivot.rotation.z = -0.12 - 0.08 * talk;
     leftArmPivot.rotation.x = -0.25 - 0.14 * talk;
@@ -301,22 +307,11 @@ export function applyCritterPose(rig: CritterRigPivots, input: CritterPoseInput)
   }
 
   // --- LAYER 3: PERSONALITY & PROCEDURAL SECONDARY LIFE ---
-  const curiousLook = periodicPulse(t, phase, traits.quirkPeriod * 1.4, 1.2);
-  const lookAmp =
-    traits.personality === "curious"
-      ? 0.34
-      : traits.personality === "cautious" && input.dusk
-        ? 0.3
-        : 0.16;
-
-  if (input.activity !== "chat" && role !== "vendor") {
-    headPivot.rotation.y += moving
-      ? Math.sin(t * 1.15 + phase) * 0.09 + curiousLook * lookAmp * 0.4
-      : Math.sin(t * 1.2 + phase) * lookAmp;
-    headPivot.rotation.x += moving
-      ? 0.03 * breathe
-      : 0.05 * Math.sin(t * 2.4 + phase) + 0.03 * breathe;
-  }
+  headPivot.rotation.x += act.pitch + 0.03 * breathe;
+  headPivot.rotation.y += act.yaw;
+  headPivot.rotation.z += act.roll;
+  torsoPivot.rotation.x += act.lean;
+  torsoPivot.rotation.y += act.turn;
 
   // Lantern warm glow scales up at Dusk with subtle organic flicker
   if (lanternLight) {

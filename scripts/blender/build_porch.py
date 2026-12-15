@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[2]
 out = root / "apps/web/public/models/village/hero/cottage.glb"
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
-atlas = bpy.data.images.load(str(Path(__file__).with_name("porch-atlas.png")))
+atlas = bpy.data.images.load(str(root / "docs/art-direction/sheets/materials.png"))
 def xyz(p):
     x,y,z = p
     return Vector((x,-z,y))
@@ -125,82 +125,6 @@ def roof(name,point,n,m,thickness):
     edge=obj.modifiers.new('Rolled lip','BEVEL')
     edge.width,edge.segments=thickness*.44,3
 
-def shingles(point, columns, rows, depth):
-    """Lay split shakes on the same curved roof as the backing boards.
-    The reveal, grain and patina follow the slope even around a window brow.
-    """
-    rng = Random(510 + columns)
-    verts, faces, uv, colors = [], [], [], []
-    def vertex(u,t,h,tint):
-        v = .5 + side*t*.5
-        p = Vector(point(u,v))
-        along = Vector(point(u+.001,v))-Vector(point(u-.001,v))
-        across = Vector(point(u,v+.001))-Vector(point(u,v-.001))
-        normal = along.cross(across).normalized()
-        verts.append(xyz(p + normal*h))
-        uv.append((u,1-t))
-        colors.append(tint)
-        return len(verts)-1
-
-    def panel(a,b,c,d):
-        faces.append((a,b,c,d) if side==1 else (d,c,b,a))
-
-    for side in (-1,1):
-        for row in range(rows):
-            # Start alternate courses with a half shake. Share boundaries
-            # so varying the widths never leaves daylight through a joint.
-            edges = [0] + [(i-.5*(row%2)+rng.uniform(-.13,.13))/columns
-                           for i in range(1,columns+row%2)] + [1]
-            for left,right in zip(edges,edges[1:]):
-                top = max(0,(row-.22)/rows)
-                toe = (row+1+rng.uniform(-.105,.105))/rows
-                lean = rng.uniform(-.09,.09)/rows
-                lift = rng.uniform(.83,1.17)*depth
-                value = rng.uniform(.78,1.02)
-                hue = rng.uniform(-.065,.06)
-                color = (value, value*(.93+hue*.5), value*(.88+hue))
-                last = None
-                if row in (3,4) and .25 < left < .34 and columns > 10:
-                    color = (1.13,1.06,.99)
-                profile = [(0,.14),(.13,.024),(.56,0),(.9,.028),(1,.12)]
-                # A few cedar ends have split with the grain or lost a corner.
-                damage = rng.random()
-                if damage < .125:
-                    profile[2:3] = [(.39,0),(.45,.27),(.49,.015)]
-                elif damage < .24:
-                    profile[:2] = [(0,.36),(.24,.055)]
-                for f,cut in profile:
-                    u = left+(right-left)*f
-                    t = toe + lean*f-cut/rows
-                    # Light-catching bevel followed by a dark cut end.
-                    strip = []
-                    for y,h,k in [(top,.003,.92),((top+t)*.5,lift*.58,.99),
-                                  (t-.02/rows,lift,1.04),(t,lift*.79,.80),
-                                  (t,lift*.09,.43)]:
-                        strip.append(vertex(u,y,h,tuple(c*k for c in color)))
-                    if last:
-                        for i in range(4):
-                            panel(last[i],strip[i],strip[i+1],last[i+1])
-                    # Close the exposed sides of lifted shakes against the deck.
-                    if f in (0,1):
-                        bottom = vertex(u,(top+t)*.5,0,tuple(c*.55 for c in color))
-                        rim = strip+[bottom]
-                        if f==1:
-                            rim.reverse()
-                        faces.append(tuple(rim if side==1 else rim[::-1]))
-                    last = strip
-    mesh=bpy.data.meshes.new("Split cedar")
-    mesh.from_pydata(verts,[],faces)
-    mesh.update()
-    obj=bpy.data.objects.new("Shakes",mesh)
-    scene.collection.objects.link(obj)
-    for face in mesh.polygons:
-        face.use_smooth = len(face.vertices)==4
-    finish(obj,'straw',cream,custom=uv)
-    pigment=mesh.color_attributes["Pigment"]
-    for loop in mesh.loops:
-        pigment.data[loop.index].color_srgb=(*colors[loop.vertex_index],1)
-
 door=.425
 def main(u,v):
     x=2.06*(u-.5)
@@ -208,15 +132,14 @@ def main(u,v):
     t=abs(2*v-1)
     brow=.125*exp(-((x+.46)/.29)**2)+.16*exp(-((x-door)/.235)**2)
     return (x,1.36-.58*t**1.45+.018*sin(5*x)-.032*sin(pi*u)**2*(1-t)+t**3*(brow+.011*sin(17*x)+.004*sin(41*x)),z)
-roof("Thatch",main,52,26,.053)
-shingles(main,17,8,.021)
-# Recess the fascia under the shingles and follow the wave of the eaves.
+roof("Thatch",main,42,22,.088)
+# Follow the cut edge with a narrow recessed oak fascia.
 for side in (-1,1):
     def fascia(u):
         x,y,z=main(u,.5+side*.486)
-        return (x,y-.058,z)
-    for i in range(36):
-        beam(fascia(i/36),fascia((i+1)/36),.036,(.67,.61,.56))
+        return (x,y-.078,z)
+    for i in range(24):
+        beam(fascia(i/24),fascia((i+1)/24),.036,(.67,.61,.56))
 # Side returns fill the gables up to the sloping soffit.
 # Split the walls around the openings to recess the glass.
 for sign, center in ((1,-.463),(-1,-.396)):
@@ -383,19 +306,23 @@ for face in list(mesh.polygons)[stone_faces:]:
 for i,c in enumerate(pigments):
     mesh.color_attributes["Pigment"].data[i].color_srgb=(*c,1)
 
-# Overlapping ridge caps settle with the rafters. The small rise at the
-# leading edge leaves a crescent of shadow on the neighbouring cap.
-for i in range(14):
-    def cap(u,v):
-        along=(i+1.07*u)/14
-        x,y,z=main(along,.5)
-        return (x,y+.019+.013*u+.007*sin(i*2.7)-.048*(2*v-1)**2,.096*(1-2*v))
-    roof("Ridge cap",cap,2,8,.016)
+# One tied ridge runs through both roof slopes. The binding threads
+# follow the straw instead of repeating a straight strip above the sag.
+def roll(u,v):
+    x,y,z=main(u,.5)
+    return (x,y+.041+.007*cos(17*u)-.064*(2*v-1)**2,.122*(1-2*v))
+roof("Ridge roll",roll,28,6,.023)
+for side in (-1,1):
+    for i in range(14):
+        def knot(u,d):
+            x,y,z=roll(u,.5+side*d)
+            return (x,y+.009,z)
+        beam(knot(i/14,.13),knot((i+1)/14,.39),.009,(.62,.46,.32))
+        beam(knot(i/14,.39),knot((i+1)/14,.13),.009,(.71,.52,.37))
 
 def porch(u,v):
     return (door+.355*(2*v-1),1.177-.302*abs(2*v-1)**1.32+.026*u-.025*sin(pi*u),.28+.65*u)
-roof("Porch",porch,18,36,.041)
-shingles(porch,6,4,.016)
+roof("Porch",porch,12,18,.059)
 for s in (-1,1):
     x=door+s*.258
     for course in range(3):

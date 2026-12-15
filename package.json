@@ -20,14 +20,21 @@
     "db:migrate": "turbo run db:migrate:deploy",
     "test": "npm run test:unit",
     "check": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module turbo run typecheck lint test:unit",
-    "check:village": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module sh -c 'npm --workspace=@blocks/core run build && npm --workspace=@blocks/core run test:unit -- src/village && npm --workspace=web run typecheck && npm --workspace=web run test:frontend -- src/test/critters.test.ts src/test/villageBuildings.test.ts src/test/villageKits.test.ts src/test/waterfront.test.ts src/test/gardenKit.test.ts src/test/doorsteps.test.ts src/test/cottageWear.test.ts'",
+    "check:village": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module sh -c 'npm --workspace=@blocks/core run build && npm --workspace=@blocks/core run test:unit -- src/village && npm --workspace=web run typecheck && npm --workspace=web run test:frontend -- src/test/critters.test.ts src/test/critterFace.test.ts src/test/villageBuildings.test.ts src/test/villageKits.test.ts src/test/waterfront.test.ts src/test/gardenKit.test.ts src/test/doorsteps.test.ts src/test/cottageWear.test.ts'",
+    "village:motion": "tsx scripts/blender/capture-runtime-critters.ts --motion",
+    "village:a100": "scripts/colab/run_a100.sh",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
   },
   "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@typescript/native-preview": "^7.0.0-dev.20260707.2",
     "eslint-config-custom": "*",
+    "meshoptimizer": "^1.1.1",
     "oxlint": "^1.16.0",
     "prettier": "^2.8.4",
+    "sharp": "^0.35.5",
     "tsdown": "^0.21.10",
     "turbo": "^2.3.3",
     "typescript": "^5.7.3"

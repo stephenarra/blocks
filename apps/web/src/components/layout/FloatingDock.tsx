@@ -328,7 +328,7 @@ const SwatchCluster = ({ revealMaterials }: { revealMaterials: boolean }) => {
               setColor(swatch.hex);
             }}
             className={cn(
-              "h-9 w-9 shrink-0 rounded-full border-2 p-0 shadow-sm transition-transform active:scale-95",
+              "h-11 w-11 shrink-0 rounded-full border-2 p-0 shadow-sm transition-transform active:scale-95",
               selected
                 ? "border-slate-900 ring-2 ring-slate-900/25"
                 : "border-white ring-1 ring-slate-300"
@@ -355,7 +355,7 @@ const SwatchCluster = ({ revealMaterials }: { revealMaterials: boolean }) => {
               onPointerUp={clearLongPress}
               onPointerLeave={clearLongPress}
               onPointerCancel={clearLongPress}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-none bg-slate-100 text-base font-semibold text-slate-500 hover:bg-slate-200"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border-none bg-slate-100 text-base font-semibold text-slate-500 hover:bg-slate-200"
             />
           }
         >

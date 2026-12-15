@@ -5,9 +5,11 @@ import {
   getBuildingCombatLimits,
   type VillageCombatState,
 } from "./combat";
+import { getLandmarkSummary } from "./landmarks";
 import { bestEntryPath, buildVillagePathGraph } from "./pathfinding";
 import { computeAutoRoadCells } from "./rules";
 import { evaluateBuildingSynergies } from "./synergies";
+import { bestBuildingRotation, buildingFrontage } from "./visits";
 import {
   VILLAGE_COLORS,
   getBuildingAt,
@@ -15,6 +17,7 @@ import {
   isInVillageBounds,
   tileKey,
   type GridCoord,
+  type VillageBuilding,
   type VillageBuildingKind,
   type VillageColorId,
   type VillageCommand,
@@ -210,6 +213,8 @@ export interface VillageDawnIncomeBreakdown {
   baseCoins: number;
   buildingCoins: number;
   synergyCoins: number;
+  landmarkCoins: number;
+  awakenedLandmarkCount: number;
   cleanDefenseBonus: number;
   connectedBuildingCount: number;
   unconnectedBuildingCount: number;
@@ -301,16 +306,26 @@ export const getDawnCoinBreakdown = (
   }
   const cleanDefenseBonus =
     breachesThisWave === 0 ? CLEAN_DEFENSE_COIN_BONUS : 0;
+  const landmarkSummary = getLandmarkSummary(world);
+  const landmarkCoins = landmarkSummary.bonusDawnCoins;
+  const awakenedLandmarkCount = landmarkSummary.awakenedCount;
   const baseCoins = DAWN_COIN_BONUS;
   return {
     baseCoins,
     buildingCoins,
     synergyCoins,
+    landmarkCoins,
+    awakenedLandmarkCount,
     cleanDefenseBonus,
     connectedBuildingCount,
     unconnectedBuildingCount,
     ruinedBuildingCount,
-    total: baseCoins + buildingCoins + synergyCoins + cleanDefenseBonus,
+    total:
+      baseCoins +
+      buildingCoins +
+      synergyCoins +
+      landmarkCoins +
+      cleanDefenseBonus,
   };
 };
 
@@ -660,29 +675,55 @@ export const isValidCardPlacement = (
   );
 };
 
-const placeCommand = (
+const withAutoRoad = (
+  world: VillageWorld,
+  at: GridCoord,
+  commands: VillageCommand[],
+  frontage?: GridCoord
+): VillageCommand[] => {
+  if (world.mode !== "flow") return commands;
+  const roadCells = computeAutoRoadCells(world, at, 10, frontage);
+  if (roadCells.length === 0) return commands;
+  return [...commands, { type: "draw_path", cells: roadCells }];
+};
+
+const placeCommands = (
+  world: VillageWorld,
   cell: GridCoord,
   kind: VillageBuildingKind,
   color: VillageColorId,
   floors?: 2
-): VillageCommand => ({
-  type: "place_building",
-  gx: cell.gx,
-  gz: cell.gz,
-  kind,
-  color,
-  ...(floors !== undefined ? { floors } : {}),
-});
-
-const withAutoRoad = (
-  world: VillageWorld,
-  at: GridCoord,
-  commands: VillageCommand[]
 ): VillageCommand[] => {
-  if (world.mode !== "flow") return commands;
-  const roadCells = computeAutoRoadCells(world, at);
-  if (roadCells.length === 0) return commands;
-  return [...commands, { type: "draw_path", cells: roadCells }];
+  // Face the nearest lane so the doorstep path leaves from the front of the
+  // building instead of circling around to a side or rear tile.
+  const rotation = bestBuildingRotation(world, kind, cell.gx, cell.gz);
+  const candidate: VillageBuilding = {
+    id: "_candidate",
+    gx: cell.gx,
+    gz: cell.gz,
+    kind,
+    color,
+    floors: floors ?? 1,
+    roofStyle: "gable",
+    rotation,
+  };
+  const frontage = buildingFrontage(candidate, world.width, world.height);
+  return withAutoRoad(
+    world,
+    cell,
+    [
+      {
+        type: "place_building",
+        gx: cell.gx,
+        gz: cell.gz,
+        kind,
+        color,
+        ...(floors !== undefined ? { floors } : {}),
+        rotation,
+      },
+    ],
+    frontage
+  );
 };
 
 export const buildCommandsForCardPlacement = (
@@ -699,30 +740,34 @@ export const buildCommandsForCardPlacement = (
     case "stone_bridge":
       return withAutoRoad(world, at, [{ type: "draw_path", cells: [at] }]);
     case "cottage":
-      return withAutoRoad(world, at, [
-        placeCommand(
-          at,
-          "cottage",
-          card.color ?? DEFAULT_BUILDING_COLOR.cottage
-        ),
-      ]);
+      return placeCommands(
+        world,
+        at,
+        "cottage",
+        card.color ?? DEFAULT_BUILDING_COLOR.cottage
+      );
     case "market":
-      return withAutoRoad(world, at, [
-        placeCommand(at, "market", card.color ?? DEFAULT_BUILDING_COLOR.market),
-      ]);
+      return placeCommands(
+        world,
+        at,
+        "market",
+        card.color ?? DEFAULT_BUILDING_COLOR.market
+      );
     case "windmill":
-      return withAutoRoad(world, at, [
-        placeCommand(at, "mill", card.color ?? DEFAULT_BUILDING_COLOR.windmill),
-      ]);
+      return placeCommands(
+        world,
+        at,
+        "mill",
+        card.color ?? DEFAULT_BUILDING_COLOR.windmill
+      );
     case "watchtower":
-      return withAutoRoad(world, at, [
-        placeCommand(
-          at,
-          "tower",
-          card.color ?? DEFAULT_BUILDING_COLOR.watchtower,
-          2
-        ),
-      ]);
+      return placeCommands(
+        world,
+        at,
+        "tower",
+        card.color ?? DEFAULT_BUILDING_COLOR.watchtower,
+        2
+      );
     case "stone_wall":
       return [{ type: "draw_wall", cells: [at] }];
     case "pine_grove":

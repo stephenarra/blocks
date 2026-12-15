@@ -513,6 +513,7 @@ describe("buildCommandsForCardPlacement", () => {
           gz: 8,
           kind: "cottage",
           color: "sage",
+          rotation: 2,
         },
       },
       {
@@ -524,6 +525,7 @@ describe("buildCommandsForCardPlacement", () => {
           gz: 10,
           kind: "market",
           color: "ochre",
+          rotation: 2,
         },
       },
       {
@@ -535,6 +537,7 @@ describe("buildCommandsForCardPlacement", () => {
           gz: 11,
           kind: "mill",
           color: "sage",
+          rotation: 2,
         },
       },
       {
@@ -548,6 +551,7 @@ describe("buildCommandsForCardPlacement", () => {
           kind: "tower",
           color: "ochre",
           floors: 2,
+          rotation: 2,
         },
       },
       {
@@ -949,6 +953,7 @@ describe("advanceDeckState", () => {
       clean.baseCoins +
         clean.buildingCoins +
         clean.synergyCoins +
+        clean.landmarkCoins +
         clean.cleanDefenseBonus
     );
 
