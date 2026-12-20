@@ -2,6 +2,10 @@ import { fromUint8Array, toUint8Array } from "js-base64";
 import * as Y from "yjs";
 import { applyVillageCommand, createStarterVillage } from "./rules";
 import {
+  PENTIMENTO_MAX_STAINS,
+  PentimentoStainSchema,
+  STORYBOOK_MAX_ENTRIES,
+  StorybookEntrySchema,
   VILLAGE_GRID_SIZE,
   VILLAGE_SCHEMA_VERSION,
   VillageBuildingSchema,
@@ -9,6 +13,8 @@ import {
   VillageWorldSchema,
   YJS_VILLAGE_ROOT,
   parseTileKey,
+  type PentimentoStain,
+  type StorybookEntry,
   type VillageBuilding,
   type VillageCommand,
   type VillagePresetId,
@@ -95,6 +101,30 @@ const readBuildingMap = (raw: unknown): Record<string, VillageBuilding> => {
   return buildings;
 };
 
+const readPentimentoStains = (raw: unknown): PentimentoStain[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const stains: PentimentoStain[] = [];
+  for (const value of raw) {
+    const parsed = PentimentoStainSchema.safeParse(value);
+    if (!parsed.success) continue;
+    stains.push(parsed.data);
+  }
+  if (stains.length === 0) return undefined;
+  return stains.slice(Math.max(0, stains.length - PENTIMENTO_MAX_STAINS));
+};
+
+const readStorybookEntries = (raw: unknown): StorybookEntry[] | undefined => {
+  if (!Array.isArray(raw)) return undefined;
+  const entries: StorybookEntry[] = [];
+  for (const value of raw) {
+    const parsed = StorybookEntrySchema.safeParse(value);
+    if (!parsed.success) continue;
+    entries.push(parsed.data);
+  }
+  if (entries.length === 0) return undefined;
+  return entries.slice(Math.max(0, entries.length - STORYBOOK_MAX_ENTRIES));
+};
+
 /**
  * Reads the village CRDT. Returns null when the `village` root has not been
  * initialized. Missing tiles are calm water and are omitted from the record.
@@ -104,6 +134,8 @@ export const readVillageWorldFromYDoc = (ydoc: Y.Doc): VillageWorld | null => {
   const root = ydoc.getMap<unknown>(YJS_VILLAGE_ROOT);
   if (root.size === 0) return null;
 
+  const pentimentoStains = readPentimentoStains(root.get("pentimentoStains"));
+  const storybookEntries = readStorybookEntries(root.get("storybookEntries"));
   const parsed = VillageWorldSchema.safeParse({
     version: root.get("version"),
     width: root.get("width"),
@@ -113,6 +145,8 @@ export const readVillageWorldFromYDoc = (ydoc: Y.Doc): VillageWorld | null => {
     mode: root.get("mode"),
     tiles: readTileMap(root.get("tiles")),
     buildings: readBuildingMap(root.get("buildings")),
+    ...(pentimentoStains ? { pentimentoStains } : {}),
+    ...(storybookEntries ? { storybookEntries } : {}),
   });
   return parsed.success ? parsed.data : null;
 };
@@ -201,6 +235,35 @@ const writeVillageDiff = (
     const parsed = VillageBuildingSchema.safeParse(building);
     if (!parsed.success) continue;
     syncBuilding(buildings, id, before?.buildings[id], parsed.data);
+  }
+
+  const previousStains = before?.pentimentoStains ?? [];
+  const nextStains = next.pentimentoStains ?? [];
+  if (JSON.stringify(previousStains) !== JSON.stringify(nextStains)) {
+    if (nextStains.length > 0) {
+      root.set(
+        "pentimentoStains",
+        nextStains.slice(-PENTIMENTO_MAX_STAINS).map((stain) => ({ ...stain }))
+      );
+    } else {
+      root.delete("pentimentoStains");
+    }
+  }
+
+  const previousEntries = before?.storybookEntries ?? [];
+  const nextEntries = next.storybookEntries ?? [];
+  if (JSON.stringify(previousEntries) !== JSON.stringify(nextEntries)) {
+    if (nextEntries.length > 0) {
+      root.set(
+        "storybookEntries",
+        nextEntries.slice(-STORYBOOK_MAX_ENTRIES).map((entry) => ({
+          ...entry,
+          lines: [entry.lines[0], entry.lines[1]] as [string, string],
+        }))
+      );
+    } else {
+      root.delete("storybookEntries");
+    }
   }
 };
 

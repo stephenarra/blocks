@@ -55,3 +55,14 @@ dbDir/
 # Local Blender and Colab execution artifacts
 scripts/**/__pycache__/
 scripts/colab/*_output.ipynb
+scripts/colab/*.zip
+scripts/blender/*.blend1
+scripts/perf-results/
+
+# Generated art dumps (keep curated sheets and turnarounds, not raw model output)
+docs/art-direction/generated/
+
+# Stray TypeScript output beside source configs
+packages/core/tsdown.config.js
+packages/core/tsdown.config.d.ts
+packages/core/tsdown.config.d.ts.map

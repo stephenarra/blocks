@@ -158,11 +158,15 @@ describe("pastoral threat labels", () => {
     expect(getThreatKindLabel("mist")).toBe("Twilight Mist");
     expect(getThreatKindLabel("bramble")).toBe("Bramble-Tumble");
     expect(getThreatKindLabel("crows")).toBe("Crow Flock");
-    expect(getThreatKindLabel("surge")).toBe("Brook Surge");
-    expect(getThreatKindHint("mist")).toBe("Follows roads · Blocked by walls");
-    expect(getThreatKindHint("bramble")).toBe("Heavy · Stalled by walls");
+    expect(getThreatKindLabel("surge")).toBe("River Surge");
+    expect(getThreatKindHint("mist")).toBe(
+      "Crosses open meadow · Stopped by cliffs and walls"
+    );
+    expect(getThreatKindHint("bramble")).toBe(
+      "Chews through walls · Cannot climb cliffs"
+    );
     expect(getThreatKindHint("crows")).toBe("Flies over walls · Targets mills");
-    expect(getThreatKindHint("surge")).toBe("Rushes brook · Watch riverbanks");
+    expect(getThreatKindHint("surge")).toBe("Rushes river · Watch riverbanks");
     expect(THREAT_SPEED_SCALE).toEqual({
       mist: 1,
       bramble: 0.72,

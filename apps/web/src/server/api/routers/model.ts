@@ -54,8 +54,8 @@ export const modelRouter = createTRPCRouter({
 
   get: publicProcedure
     .input(z.object({ id: z.string() }))
-    .query(({ input, ctx }) => {
-      return ctx.prisma.model.findUnique({
+    .query(async ({ input, ctx }) => {
+      const model = await ctx.prisma.model.findUnique({
         where: { id: input.id },
         include: {
           author: {
@@ -63,6 +63,13 @@ export const modelRouter = createTRPCRouter({
           },
         },
       });
+      if (!model) return null;
+      // Private saves are visible only to their owner. Public postcards stay
+      // readable without a session for zero-login sharing and remixing.
+      if (!model.published && model.authorId !== ctx.session?.user?.id) {
+        return null;
+      }
+      return model;
     }),
 
   getPublished: publicProcedure

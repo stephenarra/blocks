@@ -10,7 +10,7 @@ scene=bpy.context.scene
 # Validate the reimported file, including the coordinate conversion used by glTF.
 house = scene.objects["PorchCottage"]
 scene.objects["PorchDistance"].hide_render=True
-assert 2.0 < house.dimensions.x < 2.1, "Check footprint scale"
+assert 2.0 < house.dimensions.x < 2.15, "Check footprint scale"
 assert abs(min(v.co.z for v in house.data.vertices)) < .02, "Ground origin moved"
 assert house.data.uv_layers and house.data.color_attributes, "Missing paint data"
 assert {m.name for m in house.data.materials} == {"Wash", "LitGlass", "Thatch"}

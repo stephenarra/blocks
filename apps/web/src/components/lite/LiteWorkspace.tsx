@@ -74,7 +74,6 @@ import type {
 import { useWorkshopDrafts } from "@/components/workshop/WorkshopDrafts";
 import { WorkshopNavigation } from "@/components/workshop/WorkshopNavigation";
 import { FloatingDock } from "@/components/layout/FloatingDock";
-import { VariantsSheet } from "@/components/layout/VariantsSheet";
 import { HoldButton } from "@/components/shared/HoldButton";
 import { ToolbarSeparator } from "@ui-sdk/react/toolbar";
 import { api } from "@/utils/api";
@@ -665,7 +664,6 @@ export const LiteWorkspace: React.FC<{ initialSpaceflight?: boolean }> = ({
         >
           <div className="flex items-center gap-1.5">
             <WorkshopNavigation />
-            <VariantsSheet side="bottom" className="shrink-0" />
           </div>
 
           <div className={`flex min-w-0 items-center ${phase === "build" ? "justify-start" : "justify-center"}`}>

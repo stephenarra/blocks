@@ -77,10 +77,20 @@ describe("BuilderDock & StudioDrawer (ui-sdk)", () => {
     expect(screen.queryByTestId("dock-modifier-dot")).not.toBeInTheDocument();
     expect(screen.getByTestId("builder-dock")).toBeInTheDocument();
 
+    await agent.act({
+      steps: [{ ref: "Piece and proportion", action: "press" }],
+    });
+    for (const label of ["Block", "Slope", "Ball", "Cylinder", "Dome", "Plate"]) {
+      expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
+    }
+    expect(screen.queryByText("More shapes & kits")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gadgets")).not.toBeInTheDocument();
+    expect(screen.queryByText("Logic")).not.toBeInTheDocument();
+    expect(screen.queryByText("Kits")).not.toBeInTheDocument();
+
     const actResult = await agent.act({
       steps: [
         { ref: "Set brush color Warm Ochre", action: "press" },
-        { ref: "Piece and proportion", action: "press" },
         { ref: "Proportion", action: "setValue", args: ["Plate"] },
       ],
     });
@@ -91,20 +101,31 @@ describe("BuilderDock & StudioDrawer (ui-sdk)", () => {
     expect(state.proportionPresetId).toBe("plate");
   });
 
-  it("lets an agent toggle symmetry and scene settings inside StudioDrawer", async () => {
+  it("keeps StudioDrawer focused on essential settings", async () => {
     renderWithProviders(<BuilderHarness initialStudioOpen />);
 
     const components = agent
       .snapshot()
       .filter((entry) => !entry.offPage && entry.component !== "more");
     const labels = components.map((entry) => entry.label);
+    for (const label of ["Mirror X", "Scene lighting"]) {
+      expect(labels, `${label} is missing from StudioDrawer snapshot`).toContain(
+        label
+      );
+    }
     for (const label of [
-      "Mirror X",
       "4× Radial",
       "Drag gesture style",
-      "Scene lighting",
+      "Workplane Height (Y)",
+      "Postcard Cover View",
+      "Canvas Size",
+      "Horizon Lock",
+      "Toybox Sounds",
+      "Experimental Tools",
+      "Wire parts",
+      "Perf HUD",
     ]) {
-      expect(labels, `${label} is missing from StudioDrawer snapshot`).toContain(
+      expect(labels, `${label} should not clutter StudioDrawer`).not.toContain(
         label
       );
     }
@@ -113,7 +134,6 @@ describe("BuilderDock & StudioDrawer (ui-sdk)", () => {
       steps: [
         { ref: "Mirror X", action: "toggle" },
         { ref: "Scene lighting", action: "setValue", args: ["Neon Night"] },
-        { ref: "Drag gesture style", action: "setValue", args: ["Box"] },
       ],
     });
     expect(actResult.ok, actResult.error?.message).toBe(true);
@@ -121,7 +141,6 @@ describe("BuilderDock & StudioDrawer (ui-sdk)", () => {
     const state = JSON.parse(screen.getByTestId("state-summary").textContent ?? "{}");
     expect(state.mirrorX).toBe(true);
     expect(state.environment).toBe("night");
-    expect(state.buildDragStyle).toBe("box");
     expect(screen.getByTestId("dock-modifier-dot")).toBeInTheDocument();
   });
 });

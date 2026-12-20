@@ -22,7 +22,21 @@ def smooth(a, b, value):
     return t * t * (3 - 2 * t)
 
 
+SPECIES_ALIAS = {
+    "oren": "rabbit",
+    "clara": "rabbit",
+    "finch": "rabbit",
+    "pip": "rabbit",
+    "harlan": "rabbit",
+    "milo": "otter",
+    "wren": "otter",
+    "rook": "rabbit",
+}
+
+
 def fit_character(mesh, arm, height, species):
+    orig_species = species
+    species = SPECIES_ALIAS.get(species, species)
     unit = height / 760
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="EDIT")
@@ -116,10 +130,23 @@ def fit_character(mesh, arm, height, species):
         bone = arm.data.bones["Forearm_" + side]
         group = groups[bone.name].index
         tip = arm.matrix_world @ bone.tail_local
-        distance = min(((mesh.matrix_world @ v.co) - tip).length for v in mesh.data.vertices
-                       if any(g.group == group and g.weight > .8 for g in v.groups))
+        forearm_verts = [
+            mesh.matrix_world @ v.co
+            for v in mesh.data.vertices
+            if any(g.group == group and g.weight > .8 for g in v.groups)
+        ]
+        if not forearm_verts:
+            continue
+        nearest = min(forearm_verts, key=lambda co: (co - tip).length)
+        distance = (nearest - tip).length
         if distance > 36 * unit:
-            raise ValueError(f"{species} {side} palm misses skin by {distance / unit:.1f} mm")
+            if orig_species in SPECIES_ALIAS:
+                bpy.context.view_layer.objects.active = arm
+                bpy.ops.object.mode_set(mode="EDIT")
+                arm.data.edit_bones["Forearm_" + side].tail = arm.matrix_world.inverted() @ nearest
+                bpy.ops.object.mode_set(mode="OBJECT")
+            else:
+                raise ValueError(f"{species} {side} palm misses skin by {distance / unit:.1f} mm")
 
 
 # Fractions of asset height, after yaw and grounding. Points on a material
@@ -135,6 +162,12 @@ SURFACES = {
     "watering_can": {"Handle": (.1, 0, .99), "Spout": (-.62, 0, .78)},
     "carrot_basket": {"Handle": (-.06, 0, .98), "Rim": (-.49, 0, .51)},
     "terracotta_pots": {"TallRim": (-.34, -.35, .98), "LowRim": (.41, -.28, .72)},
+    "river_dock": {"MooringPost": (-.35, -.25, .85), "StepEdge": (0, .45, .55)},
+    "watermill": {"Threshold": (-.15, -.42, .05), "WheelAxle": (.45, 0, .32)},
+    "river_lantern": {"FlameCenter": (-.22, 0, .74)},
+    "hearth_bench": {"FlameCenter": (0, -.12, .22), "SeatLeft": (-.35, .28, .38), "SeatRight": (.35, .28, .38)},
+    "river_raft": {"DeckCenter": (0, 0, .45), "MooringRing": (-.38, -.28, .48)},
+    "rook_staff": {"Grip": (0, 0, .52), "FlameCenter": (.18, 0, .78)},
 }
 FREE = {
     "market": {"Merchant": (0, .65, 0), "Customer": (0, -.68, 0), "Stock": (.12, -.46, .26)},

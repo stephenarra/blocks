@@ -73,21 +73,39 @@ describe("building facing and doorstep approaches", () => {
   ])(
     "turns a newly placed cottage toward the lane at $lane",
     ({ lane, rotation }) => {
-      const world = applyVillageCommand(meadow("sandbox", [lane]), {
+      const world = meadow("sandbox", [lane]);
+      const chosen = bestBuildingRotation(world, "cottage", 8, 8);
+      expect(chosen).toBe(rotation);
+      const built = applyVillageCommand(world, {
         type: "place_building",
         gx: 8,
         gz: 8,
         kind: "cottage",
         color: "sage",
+        rotation: chosen,
       });
-      const cottage = getBuildingAt(world, 8, 8)!;
+      const cottage = getBuildingAt(built, 8, 8)!;
       expect(cottage.rotation).toBe(rotation);
-      expect(buildingFrontage(cottage, world.width, world.height)).toEqual({
+      expect(buildingFrontage(cottage, built.width, built.height)).toEqual({
         gx: lane[0],
         gz: lane[1],
       });
     }
   );
+
+  it("applies place_building literally when rotation is omitted", () => {
+    const authored = meadow("sandbox", [[9, 8]]);
+    const other = meadow("sandbox", [[7, 8]]);
+    const command = {
+      type: "place_building" as const,
+      gx: 8,
+      gz: 8,
+      kind: "cottage" as const,
+      color: "sage" as const,
+    };
+    expect(getBuildingAt(applyVillageCommand(authored, command), 8, 8)?.rotation).toBe(0);
+    expect(getBuildingAt(applyVillageCommand(other, command), 8, 8)?.rotation).toBe(0);
+  });
 
   it("avoids facing a blocked frontage when another side is open", () => {
     const world = meadow("sandbox", [[10, 8]]);
@@ -95,20 +113,21 @@ describe("building facing and doorstep approaches", () => {
     expect(bestBuildingRotation(world, "cottage", 8, 8)).not.toBe(1);
   });
 
-  it("connects the auto road from the frontage cell to the existing lane", () => {
+  it("places a building on open meadow without stamping a cobble road", () => {
     const world = meadow("flow", [[10, 8]]);
     const commands = buildCommandsForCardPlacement(world, cottageCard, {
       gx: 8,
       gz: 8,
     });
     const place = commands.find((command) => command.type === "place_building");
-    const road = commands.find((command) => command.type === "draw_path");
     expect(place).toMatchObject({ rotation: 1 });
-    expect(road).toMatchObject({ cells: [{ gx: 9, gz: 8 }] });
+    expect(commands.some((command) => command.type === "draw_path")).toBe(
+      false
+    );
 
     const built = commands.reduce(applyVillageCommand, world);
     expect(getBuildingAt(built, 8, 8)?.rotation).toBe(1);
-    expect(getTileAt(built, 9, 8).hasPath).toBe(true);
+    expect(getTileAt(built, 9, 8).hasPath).toBe(false);
     expect(getTileAt(built, 10, 8).hasPath).toBe(true);
   });
 

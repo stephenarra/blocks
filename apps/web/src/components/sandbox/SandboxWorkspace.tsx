@@ -2,15 +2,10 @@
 
 import * as Y from "yjs";
 import React, { useEffect, useMemo, useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/router";
 import { useSession } from "next-auth/react";
-import { api } from "@/utils/api";
-import { signInApp } from "@/lib/auth-client";
 import { type Model } from "database";
 import {
   Bot,
-  ChevronLeft,
   CircleDot,
   Pause,
   Play,
@@ -35,92 +30,13 @@ import { cn } from "@/lib/utils";
 import {
   StoreProvider,
   useActions,
-  useConnectionStatus,
   useLocalState,
   useStore,
-  useUsers,
   useUndoStack,
 } from "@/stores/editor/useStore";
 
-const SANDBOX_DRAFT_KEY = "blocks:sandboxDraft";
-
-const createStarterSandboxModel = (): Model => {
-  let draft: string | null = null;
-  try {
-    draft = window.sessionStorage.getItem(SANDBOX_DRAFT_KEY);
-  } catch {
-    // The solo sandbox also works when browser storage is disabled.
-  }
-  return {
-    id: "sandbox-local",
-    name: LIVE_SANDBOX_NAME,
-    data: draft ?? encodeSceneState(createStarterSandboxScene()),
-    published: false,
-    authorId: "local-sandbox",
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-};
-
-const SandboxInner = ({
-  shared,
-  partyBar,
-}: {
-  shared: boolean;
-  partyBar?: React.ReactNode;
-}) => {
-  const router = useRouter();
-  const { data: session, status: authStatus } = useSession();
-  const createModel = api.model.create.useMutation();
-  const utils = api.useContext();
-  const { ydoc } = useStore();
-  const connection = useConnectionStatus();
-  const users = useUsers();
-  const [shareStatus, setShareStatus] = useState("");
-
-  const shareRoom = async () => {
-    setShareStatus("");
-    try {
-      if (!shared) {
-        const data = encodeYDoc(ydoc);
-        if (!session?.user) {
-          window.sessionStorage.setItem(SANDBOX_DRAFT_KEY, data);
-          await signInApp({ callbackUrl: "/sandbox" });
-          return;
-        }
-
-        const model = await createModel.mutateAsync({
-          name: LIVE_SANDBOX_NAME,
-          data,
-        });
-        utils.model.get.setData(
-          { id: model.id },
-          {
-            ...model,
-            author: {
-              id: session.user.id,
-              name: session.user.name ?? null,
-              image: session.user.image ?? null,
-            },
-          }
-        );
-        const url = `/sandbox?room=${encodeURIComponent(model.id)}`;
-        if (!(await router.replace(url))) return;
-        window.sessionStorage.removeItem(SANDBOX_DRAFT_KEY);
-        return;
-      }
-
-      await navigator.clipboard.writeText(window.location.href);
-      setShareStatus("Link copied");
-    } catch {
-      setShareStatus(
-        shared
-          ? "Copy the room URL from your address bar."
-          : "Couldn’t start the room. Try again."
-      );
-    }
-  };
-
+const SandboxInner = ({ partyBar }: { partyBar: React.ReactNode }) => {
+  const { data: session } = useSession();
   const [studioOpen, setStudioOpen] = useState(false);
   const { executionMode, symmetry, workplaneY, buildDragStyle } =
     useLocalState();
@@ -152,30 +68,9 @@ const SandboxInner = ({
     <div data-touch-chrome="" className="relative h-[100dvh] w-screen overflow-hidden bg-slate-100">
       <Scene />
 
-      {/* Floating Top Bar: Back + Live Status + Pause/Play + Live Spawners */}
+      {/* Floating Top Bar: Party + Live Status + Pause/Play + Live Spawners */}
       <header className="pointer-events-none absolute inset-x-0 top-3 z-20 flex flex-wrap items-center justify-between gap-2 px-3">
-        {partyBar ? (
-          <div className="pointer-events-auto w-full lg:w-auto">{partyBar}</div>
-        ) : (
-          <div className="bg-white/92 pointer-events-auto flex items-center gap-1.5 rounded-full border border-slate-200/90 p-1 pr-3 shadow-lg backdrop-blur-xl">
-            <Link
-              href="/games"
-              aria-label="Back to games"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-slate-600 transition-colors hover:bg-slate-100"
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            </Link>
-            <span
-              className={cn(
-                "h-2 w-2 rounded-full",
-                isRunning ? "animate-pulse bg-amber-500" : "bg-slate-400"
-              )}
-            />
-            <span className="text-xs font-bold text-slate-900 sm:text-sm">
-              {LIVE_SANDBOX_NAME}
-            </span>
-          </div>
-        )}
+        <div className="pointer-events-auto w-full lg:w-auto">{partyBar}</div>
 
         {/* Center: Live Physics Transport + 1-Tap Spawners */}
         <div className="bg-white/92 pointer-events-auto flex items-center gap-1 rounded-full border border-slate-200/90 p-1 shadow-lg backdrop-blur-xl">
@@ -270,34 +165,6 @@ const SandboxInner = ({
         </div>
       </header>
 
-      {!partyBar && (
-        <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center">
-          <div className="pointer-events-auto flex max-w-[95vw] flex-wrap items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-2 py-1 text-xs text-slate-700 shadow-sm">
-            {shared && (
-              <span role="status">
-                {connection === "connected"
-                  ? `${Math.max(users.size, 1)} online`
-                  : connection === "connecting"
-                  ? "Connecting…"
-                  : "Disconnected"}
-              </span>
-            )}
-            <Button
-              className="min-h-8 rounded-lg bg-slate-900 px-3 font-semibold text-white hover:bg-slate-800"
-              disabled={!shared && authStatus === "loading"}
-              onClick={shareRoom}
-            >
-              {shared
-                ? "Copy room link"
-                : session?.user
-                ? "Start shared room"
-                : "Sign in to share"}
-            </Button>
-            <span role="status">{shareStatus}</span>
-          </div>
-        </div>
-      )}
-
       <PartInspector />
       <BuilderDock
         onOpenStudio={() => setStudioOpen(true)}
@@ -305,53 +172,6 @@ const SandboxInner = ({
       />
       <StudioDrawer open={studioOpen} onOpenChange={setStudioOpen} />
     </div>
-  );
-};
-
-export const SandboxWorkspace = () => {
-  const router = useRouter();
-  const room = typeof router.query.room === "string" ? router.query.room : "";
-  const localModel = useMemo(createStarterSandboxModel, []);
-  const {
-    data: model,
-    isError,
-    isLoading,
-  } = api.model.get.useQuery(
-    { id: room },
-    { enabled: router.isReady && Boolean(room), refetchOnWindowFocus: false }
-  );
-
-  if (!router.isReady || (room && isLoading)) {
-    return (
-      <p className="p-4" role="status">
-        Opening sandbox…
-      </p>
-    );
-  }
-  if (room && !model) {
-    return (
-      <div className="space-y-2 p-4">
-        <p>
-          {isError
-            ? "Couldn’t load this sandbox room."
-            : "Sandbox room not found."}
-        </p>
-        <Link href="/sandbox" className="underline">
-          Open a new sandbox
-        </Link>
-      </div>
-    );
-  }
-
-  return (
-    <StoreProvider
-      key={room}
-      model={model ?? localModel}
-      sandbox
-      offline={!room}
-    >
-      <SandboxInner shared={Boolean(room)} />
-    </StoreProvider>
   );
 };
 
@@ -388,7 +208,7 @@ export function PartySandboxWorkspace({
   return (
     <StoreProvider model={model} sandbox offline={offline}>
       {offline ? (
-        <SandboxInner shared={false} partyBar={partyBar} />
+        <SandboxInner partyBar={partyBar} />
       ) : (
         <PartySandboxSync partyBar={partyBar} />
       )}
@@ -410,7 +230,7 @@ function PartySandboxSync({ partyBar }: { partyBar: React.ReactNode }) {
   }, [provider]);
 
   return ready ? (
-    <SandboxInner shared partyBar={partyBar} />
+    <SandboxInner partyBar={partyBar} />
   ) : (
     <div className="min-h-screen bg-slate-950 p-4 text-white">
       {partyBar}

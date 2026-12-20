@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { KeyRound } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,10 +9,12 @@ import {
 import { Button } from "@/lib/ui/button";
 import { signOut, useSession } from "next-auth/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/lib/ui/avatar";
-import { DEV_PERSONAS, isDevAuthEnabled, signInApp } from "@/lib/auth-client";
+import { signInApp } from "@/lib/auth-client";
+import { McpKeysDialog } from "@/components/shared/McpKeysDialog";
 
 export function UserDropdown() {
   const { data: sessionData } = useSession();
+  const [mcpKeysOpen, setMcpKeysOpen] = useState(false);
 
   if (!sessionData) {
     return (
@@ -21,28 +25,25 @@ export function UserDropdown() {
   }
 
   const user = sessionData.user;
-  const otherDevPersona = isDevAuthEnabled
-    ? DEV_PERSONAS.find((p) => p.email !== user.email)
-    : undefined;
 
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger aria-label="Account" data-testid="user-dropdown">
-        <Avatar className="h-8 w-8">
-          <AvatarImage src={user.image || undefined} />
-          <AvatarFallback>{user.name?.charAt(0)}</AvatarFallback>
-        </Avatar>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent sideOffset={14}>
-        {otherDevPersona && (
-          <DropdownMenuItem
-            onClick={() => void signInApp({ devUser: otherDevPersona })}
-          >
-            Switch to {otherDevPersona.name}
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger aria-label="Account" data-testid="user-dropdown">
+          <Avatar className="h-8 w-8">
+            <AvatarImage src={user.image || undefined} />
+            <AvatarFallback>{user.name?.charAt(0)}</AvatarFallback>
+          </Avatar>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent sideOffset={14}>
+          <DropdownMenuItem onClick={() => setMcpKeysOpen(true)}>
+            <KeyRound className="mr-2 h-4 w-4" aria-hidden="true" />
+            AI / MCP Keys
           </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onClick={() => signOut()}>Sign out</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          <DropdownMenuItem onClick={() => signOut()}>Sign out</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <McpKeysDialog open={mcpKeysOpen} onOpenChange={setMcpKeysOpen} />
+    </>
   );
 }

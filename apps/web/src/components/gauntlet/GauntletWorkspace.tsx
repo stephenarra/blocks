@@ -28,7 +28,6 @@ import {
   type GauntletOpponent,
 } from "@blocks/core";
 import { FloatingDock } from "@/components/layout/FloatingDock";
-import { VariantsSheet } from "@/components/layout/VariantsSheet";
 import { api } from "@/utils/api";
 import type { GauntletFighterInput, GauntletSimSnapshot } from "@/simulation/gauntletSim";
 import GauntletCanvas from "./GauntletCanvas";
@@ -234,7 +233,6 @@ export default function GauntletWorkspace() {
                 <Trophy className="mr-1 inline h-3 w-3" />
                 {record.wins}W–{record.losses}L
               </span>
-              <VariantsSheet side="bottom" className="shrink-0" />
             </div>
             <h1 className="mt-1 text-lg font-black tracking-tight text-white">
               {challenge.title}

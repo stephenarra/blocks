@@ -2,24 +2,21 @@ import { describe, expect, it } from "vitest";
 import {
   BOLT_FLIGHT_SEC,
   BRIDGE_MAX_HP,
-  CYCLES_PER_DAWN,
-  DAWN_BOONS,
   DUSK_CLEAR_SETTLE_SEC,
   DUSK_MAX_DURATION_SEC,
   GATE_MAX_HP,
-  MAX_STORED_CYCLES,
-  STARTING_COINS,
   TOWER_BASE_COOLDOWN,
   TOWER_BASE_RANGE,
   TOWER_LV2_COOLDOWN,
   TOWER_LV2_RANGE,
   WALL_MAX_HP,
-  applyDawnBoon,
+  applyVillageCommand,
+  buildCommandsForCardPlacement,
   createFoundingVillage,
   createInitialDeckState,
   createVillageCombatState,
   createVillageSimState,
-  getDawnBoonChoices,
+  isDuskThreatStalled,
   isDuskWaveCleared,
   planWaveBuoys,
   stepVillageCombat,
@@ -205,6 +202,92 @@ describe("dusk wave clear", () => {
       })
     ).toBe(false);
   });
+
+  it("stalls only when ashore raiders can neither move nor bite and the hall still stands", () => {
+    const tiles = fillMeadow();
+    for (let gx = 0; gx < 20; gx += 1) {
+      tiles[tileKey(gx, 10)] = tile({ terrain: "hill", elevation: 2 });
+    }
+    const sealed = makeWorld({
+      tiles,
+      timeOfDay: "dusk",
+      buildings: { hall: building("hall", 8, 8, "town_center") },
+    });
+    const stuck = {
+      ...createVillageCombatState(),
+      buoys: [threatBuoy("ashore", 1, 1)],
+      raiders: [raiderAt("mist", 8, 12, sealed, { threatKind: "mist" })],
+    };
+    expect(isDuskThreatStalled(stuck, sealed)).toBe(true);
+    expect(
+      isDuskThreatStalled(
+        { ...stuck, buoys: [threatBuoy("waiting", 0, 1)] },
+        sealed
+      )
+    ).toBe(false);
+    expect(
+      isDuskThreatStalled({ ...stuck, gameOver: true, villageHearts: 0 }, sealed)
+    ).toBe(false);
+
+    const open = makeWorld({
+      tiles: fillMeadow(),
+      timeOfDay: "dusk",
+      buildings: { hall: building("hall", 8, 8, "town_center") },
+    });
+    expect(
+      isDuskThreatStalled(
+        {
+          ...createVillageCombatState(),
+          buoys: [threatBuoy("ashore", 1, 1)],
+          raiders: [raiderAt("walking", 8, 12, open, { threatKind: "mist" })],
+        },
+        open
+      )
+    ).toBe(false);
+
+    const walledTiles = fillMeadow();
+    walledTiles[tileKey(8, 10)] = tile({ hasWall: true });
+    const walled = makeWorld({
+      tiles: walledTiles,
+      timeOfDay: "dusk",
+      buildings: { hall: building("hall", 8, 8, "town_center") },
+    });
+    const chewing = syncVillageCombatState(walled, {
+      ...createVillageCombatState(),
+      buoys: [threatBuoy("ashore", 1, 1)],
+      raiders: [raiderAt("bramble", 8, 11, walled, { threatKind: "bramble" })],
+    });
+    expect(isDuskThreatStalled(chewing, walled)).toBe(false);
+  });
+
+  it("stalls the founding cove once the gap is walled and the mist is ashore", () => {
+    let world = createFoundingVillage();
+    for (const command of buildCommandsForCardPlacement(
+      world,
+      { id: "kit_stone_wall", kind: "stone_wall", charges: 1, maxCharges: 1 },
+      { gx: 7, gz: 11 }
+    )) {
+      world = applyVillageCommand(world, command);
+    }
+    const dusk = { ...world, timeOfDay: "dusk" as const, mode: "flow" as const };
+    let combat = syncVillageCombatState(dusk, {
+      ...createVillageCombatState(),
+      wasDusk: true,
+      buoys: planWaveBuoys(dusk, 1),
+      wave: 1,
+    });
+    let stalledAt = -1;
+    const dt = 0.25;
+    for (let t = 0; t < 20 && stalledAt < 0 && !combat.gameOver; t += dt) {
+      combat = stepVillageCombat(combat, dusk, dt, t).combat;
+      if (isDuskThreatStalled(combat, dusk)) stalledAt = t;
+    }
+    expect(stalledAt).toBeGreaterThan(0);
+    expect(stalledAt).toBeLessThan(DUSK_MAX_DURATION_SEC);
+    expect(combat.villageHearts).toBe(10);
+    expect(combat.raiders.length).toBeGreaterThan(0);
+    expect(combat.gameOver).toBe(false);
+  });
 });
 
 describe("shoreline threat buoys", () => {
@@ -339,15 +422,16 @@ describe("walls, gates, and watchtowers", () => {
     const source = {
       ...createVillageCombatState(),
       wasDusk: true,
-      raiders: [raiderAt("r1", 8, 10, world)],
+      raiders: [raiderAt("r1", 8, 10, world, { threatKind: "bramble" })],
     };
     const first = stepVillageCombat(source, world, 0.25, 0);
     expect(source.raiders[0]?.gx).toBe(8);
-    expect(first.combat.wallHp[tileKey(9, 10)]).toBe(WALL_MAX_HP - 1);
+    expect(first.combat.wallHp[tileKey(9, 10)]).toBe(WALL_MAX_HP - 2);
     expect(first.combat.raiders[0]?.gx).toBe(8);
 
     let combat = first.combat;
-    for (let step = 0; step < 3; step += 1) {
+    for (let step = 0; (combat.wallHp[tileKey(9, 10)] ?? 0) > 0 && step < 6; step += 1) {
+      expect(combat.raiders[0]?.gx).toBe(8);
       combat = stepVillageCombat(combat, world, 1, step + 1).combat;
     }
     expect(combat.wallHp[tileKey(9, 10)]).toBe(0);
@@ -601,124 +685,6 @@ describe("dawn", () => {
     expect(stayed.combat.wave).toBe(3);
     expect(stayed.combat.raiders).toEqual([]);
   });
-
-  it("offers two distinct dawn boons and applies each gift", () => {
-    expect(DAWN_BOONS.map((boon) => [boon.id, boon.label, boon.description])).toEqual(
-      [
-        [
-          "fortify_heal",
-          "Mason's Grace",
-          "Repair all walls & +1 Heart (or +1 Max Heart if full)",
-        ],
-        ["coin_chest", "Harbor Chest", "Gain +8 Coins right away"],
-        [
-          "watch_supply",
-          "Lantern Quivers",
-          "Reload all Watchtowers & gain +4 Coins",
-        ],
-        [
-          "master_builder",
-          "Master Builder",
-          "Gain +5 Coins & repair all walls",
-        ],
-      ]
-    );
-
-    const first = getDawnBoonChoices(7, 2);
-    const again = getDawnBoonChoices(7, 2);
-    expect(first.map((boon) => boon.id)).toEqual(again.map((boon) => boon.id));
-    expect(new Set(first.map((boon) => boon.id)).size).toBe(2);
-    expect(DAWN_BOONS).toContain(first[0]);
-    expect(DAWN_BOONS).toContain(first[1]);
-
-    const seen = new Set<string>();
-    for (let cycle = 0; cycle < 16; cycle += 1) {
-      for (const boon of getDawnBoonChoices(cycle * 17 + 3, cycle)) {
-        seen.add(boon.id);
-      }
-    }
-    expect([...seen].sort()).toEqual(DAWN_BOONS.map((boon) => boon.id).sort());
-
-    const tiles = fillMeadow();
-    tiles[tileKey(3, 3)] = tile({ hasWall: true });
-    tiles[tileKey(4, 3)] = tile({ hasWall: true, hasPath: true });
-    const world = makeWorld({
-      tiles,
-      buildings: {
-        tower: building("tower", 6, 6, "tower", "harbor"),
-        tall: building("tall", 8, 6, "tower", "ochre", 2),
-      },
-    });
-    const deck = createInitialDeckState(4);
-    const combat = {
-      ...createVillageCombatState(),
-      villageHearts: 1,
-      maxHearts: 3,
-      wallHp: {
-        [tileKey(3, 3)]: 1,
-        [tileKey(4, 3)]: 2,
-      },
-      towerAmmo: { tower: 0, tall: 1 },
-    };
-
-    const fortified = applyDawnBoon(deck, combat, world, "fortify_heal");
-    expect(deck.coins).toBe(STARTING_COINS);
-    expect(combat.villageHearts).toBe(1);
-    expect(combat.maxHearts).toBe(3);
-    expect(combat.wallHp[tileKey(3, 3)]).toBe(1);
-    expect(fortified.combat.villageHearts).toBe(2);
-    expect(fortified.combat.maxHearts).toBe(3);
-    expect(fortified.combat.wallHp[tileKey(3, 3)]).toBe(WALL_MAX_HP);
-    expect(fortified.combat.wallHp[tileKey(4, 3)]).toBe(GATE_MAX_HP);
-    const fullHearts = applyDawnBoon(
-      deck,
-      { ...combat, villageHearts: 3, maxHearts: 3 },
-      world,
-      "fortify_heal"
-    );
-    expect(fullHearts.combat.villageHearts).toBe(4);
-    expect(fullHearts.combat.maxHearts).toBe(4);
-    expect(fullHearts.combat.wallHp[tileKey(3, 3)]).toBe(WALL_MAX_HP);
-    expect(fullHearts.deck.coins).toBe(STARTING_COINS);
-
-    const chest = applyDawnBoon(deck, combat, world, "coin_chest");
-    expect(chest.deck.coins).toBe(STARTING_COINS + 8);
-    expect(chest.combat.villageHearts).toBe(1);
-    expect(deck.coins).toBe(STARTING_COINS);
-
-    expect(deck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
-    const supplied = applyDawnBoon(deck, combat, world, "watch_supply");
-    expect(supplied.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
-    expect(supplied.deck.coins).toBe(STARTING_COINS + 4);
-    expect(supplied.combat.towerAmmo.tower).toBe(3);
-    expect(supplied.combat.towerAmmo.tall).toBe(5);
-    expect(combat.towerAmmo.tower).toBe(0);
-    expect(deck.coins).toBe(STARTING_COINS);
-    const fullQuiver = applyDawnBoon(
-      { ...deck, cyclesRemaining: MAX_STORED_CYCLES },
-      combat,
-      world,
-      "watch_supply"
-    );
-    expect(fullQuiver.deck.cyclesRemaining).toBe(MAX_STORED_CYCLES);
-    expect(fullQuiver.deck.coins).toBe(STARTING_COINS + 4);
-
-    const built = applyDawnBoon(deck, combat, world, "master_builder");
-    expect(built.deck.coins).toBe(STARTING_COINS + 5);
-    expect(built.deck.cyclesRemaining).toBe(CYCLES_PER_DAWN);
-    expect(built.combat.wallHp[tileKey(3, 3)]).toBe(WALL_MAX_HP);
-    expect(built.combat.wallHp[tileKey(4, 3)]).toBe(GATE_MAX_HP);
-    expect(combat.wallHp[tileKey(3, 3)]).toBe(1);
-    const builtCap = applyDawnBoon(
-      { ...deck, cyclesRemaining: MAX_STORED_CYCLES, coins: 4 },
-      combat,
-      world,
-      "master_builder"
-    );
-    expect(builtCap.deck.cyclesRemaining).toBe(MAX_STORED_CYCLES);
-    expect(builtCap.deck.coins).toBe(9);
-    expect(builtCap.combat.wallHp[tileKey(4, 3)]).toBe(GATE_MAX_HP);
-  });
 });
 
 describe("town hall, destructible structures, and landscape approaches", () => {
@@ -786,6 +752,156 @@ describe("town hall, destructible structures, and landscape approaches", () => {
       1
     ).combat;
     expect(dawn.bridgeHp[tileKey(10, 10)]).toBe(BRIDGE_MAX_HP);
+  });
+
+  it("stops mist at a wall in the cliff gap, and ignores a cottage across the brook", () => {
+    const play = (
+      world: VillageWorld,
+      kind: "stone_wall" | "flower_bed",
+      gx: number,
+      gz: number
+    ) => {
+      let next = world;
+      const card = {
+        id: `kit_${kind}`,
+        kind,
+        charges: 1,
+        maxCharges: 1,
+      };
+      for (const command of buildCommandsForCardPlacement(next, card, { gx, gz })) {
+        next = applyVillageCommand(next, command);
+      }
+      return next;
+    };
+
+    const run = (world: VillageWorld, seconds = 30) => {
+      const dusk = { ...world, timeOfDay: "dusk" as const, mode: "flow" as const };
+      let combat = syncVillageCombatState(dusk, {
+        ...createVillageCombatState(),
+        wasDusk: true,
+        buoys: planWaveBuoys(dusk, 1),
+        wave: 1,
+      });
+      const dt = 0.25;
+      for (let t = 0; t < seconds && !combat.gameOver; t += dt) {
+        combat = stepVillageCombat(combat, dusk, dt, t).combat;
+      }
+      return combat;
+    };
+
+    const founding = createFoundingVillage();
+    const neck = [];
+    for (let gx = 0; gx < founding.width; gx += 1) {
+      const tile = getTileAt(founding, gx, 11);
+      if (tile.terrain !== "water" && tile.elevation < 2) neck.push(gx);
+    }
+    expect(neck.filter((gx) => gx < 9)).toEqual([7]);
+    expect(getTileAt(founding, 9, 11).terrain).toBe("water");
+    expect(getTileAt(founding, 7, 11).terrain).toBe("meadow");
+
+    const open = run(founding);
+    expect(open.gameOver).toBe(true);
+    expect(open.villageHearts).toBe(0);
+
+    const walled = play(createFoundingVillage(), "stone_wall", 7, 11);
+    expect(getTileAt(walled, 7, 11)).toMatchObject({
+      hasWall: true,
+      elevation: 1,
+    });
+    const held = run(walled);
+    expect(held.gameOver).toBe(false);
+    expect(held.villageHearts).toBe(10);
+    expect(held.wallHp[tileKey(7, 11)]).toBe(WALL_MAX_HP);
+
+    let south = walled;
+    for (const command of buildCommandsForCardPlacement(
+      south,
+      {
+        id: "kit_cottage",
+        kind: "cottage",
+        color: "sage",
+        charges: 1,
+        maxCharges: 1,
+      },
+      { gx: 4, gz: 13 }
+    )) {
+      south = applyVillageCommand(south, command);
+    }
+    const cottageId = Object.keys(south.buildings).find(
+      (id) => south.buildings[id]?.kind === "cottage"
+    );
+    const cove = run(south);
+    expect(cove.gameOver).toBe(false);
+    expect(cove.villageHearts).toBe(10);
+    expect(cottageId).toBeTruthy();
+    expect(cove.buildingHp[cottageId ?? ""]).toBe(0);
+
+    const planted = play(createFoundingVillage(), "flower_bed", 7, 11);
+    expect(getTileAt(planted, 7, 11)).toMatchObject({
+      foliage: "flowers",
+      hasWall: false,
+      elevation: 1,
+    });
+    const bed = run(planted);
+    expect(bed.gameOver).toBe(true);
+    expect(bed.villageHearts).toBe(0);
+
+    const aside = run(play(createFoundingVillage(), "stone_wall", 4, 12));
+    expect(aside.gameOver).toBe(true);
+
+    const far = createFoundingVillage();
+    far.buildings.far = {
+      id: "far",
+      gx: 9,
+      gz: 12,
+      kind: "cottage",
+      color: "sage",
+      floors: 1,
+      roofStyle: "gable",
+      rotation: 0,
+    };
+    const crossed = run(far, 20);
+    expect(crossed.raiders.every((raider) => raider.gx <= 8)).toBe(true);
+    expect(crossed.buildingHp.town_center).toBeLessThan(10);
+    expect(crossed.buildingHp.far).toBe(3);
+  });
+
+  it("sends crows to an open roof and leaves the hall under the trees", () => {
+    const world = createFoundingVillage();
+    world.buildings.open = {
+      id: "open",
+      gx: 4,
+      gz: 12,
+      kind: "cottage",
+      color: "harbor",
+      floors: 1,
+      roofStyle: "gable",
+      rotation: 0,
+    };
+    const dusk = { ...world, timeOfDay: "dusk" as const };
+    let combat = syncVillageCombatState(dusk, {
+      ...createVillageCombatState(),
+      wasDusk: true,
+      raiders: [
+        raiderAt("flock", 4, 12, dusk, {
+          threatKind: "crows",
+          speed: 0,
+          hp: 2,
+          maxHp: 2,
+        }),
+      ],
+    });
+    combat = stepVillageCombat(combat, dusk, 0.25, 0).combat;
+    expect(combat.raiders[0]?.targetId).toBe("open");
+    for (let step = 0; step < 4 && (combat.buildingHp.open ?? 3) > 0; step += 1) {
+      combat = stepVillageCombat(combat, dusk, 1, step + 1).combat;
+    }
+    expect(combat.buildingHp.open).toBe(0);
+    expect(combat.buildingHp.town_center).toBe(10);
+    expect(combat.gameOver).toBe(false);
+    combat = stepVillageCombat(combat, dusk, 1, 8).combat;
+    expect(combat.buildingHp.town_center).toBe(10);
+    expect(combat.raiders[0]?.targetId).toBeNull();
   });
 
   it("funnels Founding island buoys into lowland meadow coves, avoiding coastal bluffs", () => {

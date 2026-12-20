@@ -1,9 +1,9 @@
 """Run Blender -b --factory-startup -P scripts/blender/build_porch.py.
 Coordinates are game units (right, up, towards the lane)."""
 import bpy
-from math import sin, cos, pi, exp
+import bmesh
+from math import sin, cos, pi, exp, radians
 from mathutils import Vector
-from mathutils.bvhtree import BVHTree
 from pathlib import Path
 from random import Random
 
@@ -27,7 +27,7 @@ def paint(name):
 
 surface, glass, straw = paint("Wash"), paint("LitGlass"), paint("Thatch")
 # Work in separate editable parts, join only for the runtime export.
-def finish(obj, tile, tint, bevel=0, custom=None):
+def finish(obj, tile, tint, bevel=0, custom=None, segments=None):
     mesh = obj.data
     obj.data.materials.append({'glass':glass, 'straw':straw}.get(tile, surface))
     uv = mesh.uv_layers.active or mesh.uv_layers.new()
@@ -51,44 +51,185 @@ def finish(obj, tile, tint, bevel=0, custom=None):
             color.data[i].color_srgb = (*tint,1)
     if bevel:
         mod = obj.modifiers.new("Worn edges","BEVEL")
-        mod.width, mod.segments = bevel, 1 if bevel < .009 else 3
+        mod.width, mod.segments = bevel, (1 if bevel < .009 else 3) if segments is None else segments
         mod.harden_normals = True
     return obj
 
 cream=(1,1,1)
 oak=(.81,.78,.76)
 ink=(.30,.27,.25)
-def box(name,p,d,tile='wood',tint=oak,b=.004):
+
+def recalc_normals(mesh):
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.to_mesh(mesh)
+    bm.free()
+    mesh.update()
+
+def mesh_part(name, local, faces, center, tile, tint, bevel=0, segments=None, custom=None):
+    # Local coordinates use the builder's game axes (right, up, towards lane).
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([xyz(v) for v in local], [], faces)
+    mesh.update()
+    recalc_normals(mesh)
+    obj = bpy.data.objects.new(name, mesh)
+    scene.collection.objects.link(obj)
+    obj.location = xyz(center)
+    return finish(obj, tile, tint, bevel, custom=custom, segments=segments)
+
+def box(name,p,d,tile='wood',tint=oak,b=.004,segments=None):
     bpy.ops.mesh.primitive_cube_add(size=1,location=xyz(p))
     obj=bpy.context.object
     obj.name=name
     obj.dimensions=(d[0],d[2],d[1])
     bpy.ops.object.transform_apply(location=False,rotation=False,scale=True)
-    if name in ("Tread", "Landing", "Sill"):
-        for vert in obj.data.vertices:
-            vert.co.z += rand(-.004,.004)
-            vert.co.y += rand(-.008,.008)
-    finish(obj,tile,tint,b)
-    # Provide interior samples for the baked shadow of the eave and windows.
-    if name in ("Limewash", "Return", "Side wall", "Landing", "Tread", "Sage"):
+    finish(obj,tile,tint,b,segments=segments)
+    # Keep the quiet wall tessellation around the openings; flat door boards
+    # need no interior vertices now that vertex lighting is not baked.
+    if name in ("Limewash", "Return", "Side wall"):
         grid = obj.modifiers.new("Wash samples","SUBSURF")
         grid.subdivision_type = "SIMPLE"
-        grid.levels = grid.render_levels = {
-            "Sage": 1, "Landing": 2, "Tread": 1,
-        }.get(name, 3)
+        grid.levels = grid.render_levels = 3
     return obj
 
-def beam(a,b,w,tint=oak):
+def beam(a,b,w,tint=oak,bow=None,segments=None):
     p,q=Vector(a),Vector(b)
-    obj=box("Timber",(p+q)/2,(w,(p-q).length,w),'wood',tint,w*.13)
-    if w >= .03:
-        # Hewn edges stay seated at the joint but taper toward one end.
-        for vert in obj.data.vertices:
-            vert.co.x *= 1 + .09*sin(37*p.x + 23*p.y + 5*vert.co.z)
-            vert.co.y *= 1 + .08*sin(23*q.x + 13*vert.co.z)
+    L=(p-q).length
+    if bow and any(abs(v) > 1e-7 for v in bow):
+        # A load-bearing member can settle along a gentle bow while both
+        # ends remain square to their joints. Bow is given in game axes.
+        rot=xyz(q-p).to_track_quat('Z','Y')
+        offset=rot.inverted() @ xyz(bow)
+        rings=7
+        half=w/2
+        verts,faces=[],[]
+        for j in range(rings):
+            t=j/(rings-1)
+            k=sin(pi*t)
+            cx,cy=offset.x*k,offset.y*k
+            z=(t-.5)*L
+            for sx,sz in ((-1,-1),(1,-1),(1,1),(-1,1)):
+                verts.append((cx+sx*half,cy+sz*half,z))
+        for j in range(rings-1):
+            a0,b0=j*4,(j+1)*4
+            for i in range(4):
+                faces.append((a0+i,a0+(i+1)%4,b0+(i+1)%4,b0+i))
+        faces.append((3,2,1,0))
+        faces.append(((rings-1)*4,(rings-1)*4+1,(rings-1)*4+2,(rings-1)*4+3))
+        mesh=bpy.data.meshes.new("Timber")
+        mesh.from_pydata(verts,[],faces)
+        mesh.update()
+        recalc_normals(mesh)
+        obj=bpy.data.objects.new("Timber",mesh)
+        scene.collection.objects.link(obj)
+        obj.location=xyz((p+q)/2)
+        obj.rotation_euler=rot.to_euler()
+        finish(obj,'wood',tint,w*.13,segments=segments)
+    else:
+        obj=box("Timber",(p+q)/2,(w,L,w),'wood',tint,w*.13,segments=segments)
+        obj.rotation_euler=xyz(q-p).to_track_quat('Z','Y').to_euler()
     if w >= .017:
         obj.name = "Standing oak" if abs(p.y-q.y) > abs(p.x-q.x)+abs(p.z-q.z) else "Cross rail"
-    obj.rotation_euler=xyz(q-p).to_track_quat('Z','Y').to_euler()
+    return obj
+
+def rounded_outline(width, depth, inset, radii, arc):
+    hx=max(width/2-inset,.002)
+    hz=max(depth/2-inset,.002)
+    corners=(
+        ( 1, 1, radii[0], 0, pi/2),
+        (-1, 1, radii[1], pi/2, pi),
+        (-1,-1, radii[2], pi, 3*pi/2),
+        ( 1,-1, radii[3], 3*pi/2, 2*pi),
+    )
+    points=[]
+    for sx,sz,r0,a0,a1 in corners:
+        r=max(min(r0-inset,hx,hz),.0015)
+        cx,cz=sx*(hx-r),sz*(hz-r)
+        for k in range(arc+1):
+            a=a0+(a1-a0)*k/arc
+            points.append((cx+r*cos(a),cz+r*sin(a)))
+    return points
+
+def worn_slab(name,p,d,tile,tint,bevel_top=.010,bevel_bottom=.005,
+              radii=(.014,.012,.010,.013),wear=.003,wear_center=(0,0),
+              arc=4,top_steps=2,inner_rings=2):
+    # A hand-dressed slab: eased plan corners, rolled top nosing and a shallow
+    # worn hollow in the top face. Its outer extents match the old box.
+    width,height,depth=d
+    top=height/2
+    bottom=-height/2
+    boundary=rounded_outline(width,depth,bevel_top,radii,arc)
+    rings=[]
+    def add_ring(pts,y):
+        rings.append([(x,y,z) for x,z in pts])
+    # Lower eased edge.
+    add_ring(rounded_outline(width,depth,bevel_bottom,radii,arc),bottom)
+    add_ring(rounded_outline(width,depth,0,radii,arc),bottom+bevel_bottom)
+    # Vertical side up to the start of the rolled top nosing.
+    add_ring(rounded_outline(width,depth,0,radii,arc),top-bevel_top)
+    for k in range(1,top_steps+1):
+        a=(pi/2)*k/top_steps
+        inset=bevel_top*(1-cos(a))
+        y=top-bevel_top+bevel_top*sin(a)
+        add_ring(rounded_outline(width,depth,inset,radii,arc),y)
+    center=None
+    if wear > 1e-6 and inner_rings > 0:
+        wx,wz=wear_center
+        for k in range(1,inner_rings+1):
+            s=k/(inner_rings+1)
+            y=top-wear*(s*s*(3-2*s))
+            rings.append([(wx+(x-wx)*(1-s),y,wz+(z-wz)*(1-s)) for x,z in boundary])
+        center=(wx,top-wear,wz)
+    n=len(rings[0])
+    verts=[v for ring in rings for v in ring]
+    faces=[]
+    # Bottom cap.
+    faces.append(tuple(reversed(range(n))))
+    for j in range(len(rings)-1):
+        a0,b0=j*n,(j+1)*n
+        for i in range(n):
+            faces.append((a0+i,a0+(i+1)%n,b0+(i+1)%n,b0+i))
+    if center is not None:
+        ci=len(verts)
+        verts.append(center)
+        last=(len(rings)-1)*n
+        for i in range(n):
+            faces.append((last+i,last+(i+1)%n,ci))
+    else:
+        faces.append(tuple(range((len(rings)-1)*n,len(rings)*n)))
+    return mesh_part(name,verts,faces,p,tile,tint)
+
+def swept_trim(name,points,w,tint,chamfer=.006):
+    # Continuous hand-hewn fascia following the curved thatch cut edge.
+    pts=[Vector(p) for p in points]
+    h=w/2
+    c=min(chamfer,h*.45)
+    profile=[(h,-h+c),(h,h-c),(h-c,h),(-h+c,h),(-h,h-c),(-h,-h+c),(-h+c,-h),(h-c,-h)]
+    verts,faces=[],[]
+    for i,pt in enumerate(pts):
+        if i==0: tangent=pts[1]-pts[0]
+        elif i==len(pts)-1: tangent=pts[-1]-pts[-2]
+        else: tangent=pts[i+1]-pts[i-1]
+        tangent.normalize()
+        side=tangent.cross(Vector((0,1,0)))
+        if side.length < 1e-5:
+            side=Vector((0,0,1))
+        side.normalize()
+        up=side.cross(tangent).normalized()
+        for sx,sy in profile:
+            p=pt+side*sx+up*sy
+            verts.append(tuple(p))
+    n=len(profile)
+    for j in range(len(pts)-1):
+        a0,b0=j*n,(j+1)*n
+        for i in range(n):
+            faces.append((a0+i,a0+(i+1)%n,b0+(i+1)%n,b0+i))
+    faces.append(tuple(reversed(range(n))))
+    faces.append(tuple(range((len(pts)-1)*n,len(pts)*n)))
+    center=tuple(sum(p[i] for p in pts)/len(pts) for i in range(3))
+    local=[(p[0]-center[0],p[1]-center[1],p[2]-center[2]) for p in verts]
+    return mesh_part(name,local,faces,center,'wood',tint)
 
 def anchor(name,p):
     obj=bpy.data.objects.new(name,None)
@@ -114,13 +255,15 @@ def roof(name,point,n,m,thickness):
         f.use_smooth=True
     obj=bpy.data.objects.new(name,mesh)
     scene.collection.objects.link(obj)
-    finish(obj,'straw',(.86,.88,.92),custom=uvs)
-    # A darker cut edge under a sunlit roll, painted into the outer course.
+    finish(obj,'straw',(.95,.95,.93),custom=uvs)
+    # Muted honey-ochre straw over a darker cut edge, painted into the outer course.
     for loop in mesh.loops:
         u,v=uvs[loop.vertex_index]
         edge=exp(-v*14)
-        tint=.92+.05*sin(18*u+v*4)-.25*edge
-        mesh.color_attributes["Pigment"].data[loop.index].color_srgb=(tint,tint,tint,1)
+        shade=.97+.03*sin(18*u+v*4)
+        cut=min(1.0,edge*1.12)
+        colour=tuple(shade*(1-cut)*c+cut*d for c,d in zip((.95,.95,.93),(.49,.40,.30)))
+        mesh.color_attributes["Pigment"].data[loop.index].color_srgb=(*colour,1)
     obj.modifiers.new('Deep soffit','SOLIDIFY').thickness=thickness
     edge=obj.modifiers.new('Rolled lip','BEVEL')
     edge.width,edge.segments=thickness*.44,3
@@ -133,13 +276,12 @@ def main(u,v):
     brow=.125*exp(-((x+.46)/.29)**2)+.16*exp(-((x-door)/.235)**2)
     return (x,1.36-.58*t**1.45+.018*sin(5*x)-.032*sin(pi*u)**2*(1-t)+t**3*(brow+.011*sin(17*x)+.004*sin(41*x)),z)
 roof("Thatch",main,42,22,.088)
-# Follow the cut edge with a narrow recessed oak fascia.
+# Follow the cut edge with one continuous, chamfered oak fascia.
 for side in (-1,1):
     def fascia(u):
         x,y,z=main(u,.5+side*.486)
-        return (x,y-.078,z)
-    for i in range(24):
-        beam(fascia(i/24),fascia((i+1)/24),.036,(.67,.61,.56))
+        return (x,y-.056,z)
+    swept_trim("Cross rail",[fascia(i/24) for i in range(25)],.036,(.67,.61,.56))
 # Side returns fill the gables up to the sloping soffit.
 # Split the walls around the openings to recess the glass.
 for sign, center in ((1,-.463),(-1,-.396)):
@@ -185,8 +327,9 @@ def patch(points, tint, shade=None):
     faces.append(indices)
 
 def rubble(side, facing, extent, depth):
-    # Each course shares the undulating seam of the one below. Corners
-    # alternate between long and short returns as in a bonded wall.
+    # Each course shares the undulating seam of the one below. Larger stones
+    # settle at the footing and smaller ones finish the top course.
+    row_sizes=((.108,.205),(.090,.175),(.078,.150))
     def seam(row, t):
         return (-.005,.069,.139,.211)[row]+.008*sin(11*t+row)+.005*sin(23*t+row)
     def point(t, h, d):
@@ -195,25 +338,45 @@ def rubble(side, facing, extent, depth):
         end=extent+(.034 if facing == (row%2==0) else -.001)
         left=-end
         while left<end:
-            right=min(end,left+rand(.084,.206))
-            if end-right<.068:
+            lo,hi=row_sizes[row]
+            right=min(end,left+rand(lo,hi))
+            if end-right<.062:
                 right=end
             tint=rng.choice([(.72,.71,.73),(.69,.68,.64),(.81,.78,.71),
                              (.64,.66,.68),(.74,.68,.61),(.84,.82,.79)])
             width=right-left
-            proud=depth+rand(.021,.049)
-            # Broken corners, occasional chip and a worn, inset rim.
-            outline=[(.02,.22), (rand(.08,.26),.02), (.85,.04),(.99,.17),
-                     (.98,.79), (rand(.75,.93),.97),(.22,.99),(.01,.81)]
-            if rng.random()<.32:
-                outline[6:6]=[(.62,.99),(.53,.79),(.44,.96)]
+            proud=depth+rand(.021,.047)
+            # Each stone is set on its own shallow tilt and projection; the
+            # face stays planar rather than carrying per-vertex jitter.
+            slope_u=rand(-.0045,.0045)
+            slope_v=rand(-.0035,.0035)
+            inset=rand(.010,.017)
+            bl,br=rand(.07,.16),rand(.07,.16)
+            tl,tr=rand(.07,.16),rand(.07,.16)
+            outline=[
+                (rand(.006,.026),rand(.15,.24)),
+                (bl,rand(.012,.034)),
+                (rand(.38,.46),rand(0,.010)),
+                (1-br,rand(.012,.034)),
+                (1-rand(.006,.026),rand(.17,.26)),
+                (1-rand(.004,.022),rand(.73,.84)),
+                (1-tr,rand(.966,.990)),
+                (rand(.54,.62),1.0),
+                (tl,rand(.966,.990)),
+                (rand(.004,.024),rand(.72,.84)),
+            ]
+            if rng.random()<.22:
+                # An occasional split stone has a wedge missing from its top bed.
+                notch=[(.62,1.0),(.54,rand(.82,.90)),(.46,1.0)]
+                outline[7:8]=notch
             rings=[[],[],[]]
             for u,v in outline:
                 t=left+width*u
-                h=seam(row,t)*(1-v)+seam(row+1,t)*v+rand(-.003,.003)
+                h=seam(row,t)*(1-v)+seam(row+1,t)*v
+                face_depth=proud+slope_u*(u-.5)+slope_v*(v-.5)
                 rings[0].append(point(t,h,depth-.004))
-                rings[1].append(point(t,h,proud-.009+rand(-.003,.003)))
-                rings[2].append(point(t+(.5-u)*.014,h+(.5-v)*.015,proud+rand(-.004,.004)))
+                rings[1].append(point(t,h,face_depth-.010))
+                rings[2].append(point(t+(.5-u)*inset,h+(.5-v)*(inset+.002),face_depth))
             for a,b in zip(rings,rings[1:]):
                 for k in range(len(a)):
                     patch([a[k-1],a[k],b[k],b[k-1]],tint,[.8,.8,1,1])
@@ -326,13 +489,14 @@ roof("Porch",porch,12,18,.059)
 for s in (-1,1):
     x=door+s*.258
     for course in range(3):
-        shift=.004*sin(9*course+s)
-        block=box("Pier",(x+shift,.039+.078*course,.842+shift),
+        radii=((.017,.012,.010,.015),(.012,.017,.013,.010),(.010,.013,.016,.011))[course]
+        worn_slab("Pier",(x,.039+.078*course,.842),
                   (.122-.009*course,.076,.122-.007*course),'stone',
-                  (.81+shift*15,.81+shift*12,.78+shift*7),.009)
-        block.rotation_euler.z=shift*12
-    beam((x,.216,.842),(x,.889,.842),.054)
-    beam((x,.875,.842),(x,.875,.538),.052)
+                  (.81-.003*course,.81-.004*course,.78-.005*course),
+                  bevel_top=.011,bevel_bottom=.005,radii=radii,wear=0,
+                  arc=3,top_steps=2,inner_rings=0)
+    beam((x,.216,.842),(x,.889,.842),.054,bow=(s*.0038,0,.0018),segments=2)
+    beam((x,.875,.842),(x,.875,.538),.052,bow=(0,-.0045,0),segments=2)
     # Curved corner brackets and dark pegs set into the post.
     def bracket(t):
         return (x-s*.16*(1-cos(t)),.66+.219*sin(t),.842)
@@ -340,11 +504,17 @@ for s in (-1,1):
         beam(bracket(k*pi/12),bracket((k+1)*pi/12),.034)
     for y in (.704,.869):
         box("Peg",(x,y,.871),(.012,.012,.007),'wood',ink,.002)
-    beam((door,.1+1.002,.883),(door+s*.332,.828,.883),.045)
-beam((door-.268,.879,.848),(door+.268,.879,.848),.044)
-beam((door,.88,.843),(door,1.092,.843),.04)
-box("Landing",(door,.081,.72),(.55,.162,.36),'lime',(.75,.76,.8),.014)
-box("Tread",(door,.045,.949),(.477,.09,.142),'lime',(.85,.86,.89),.014)
+    beam((door,.1+1.002,.883),(door+s*.332,.828,.883),.045,
+         bow=(0,-.0028,0),segments=2)
+beam((door-.268,.879,.848),(door+.268,.879,.848),.044,
+     bow=(0,.0036,0),segments=2)
+beam((door,.88,.843),(door,1.092,.843),.04,bow=(.0026,0,0),segments=2)
+worn_slab("Landing",(door,.081,.72),(.55,.162,.36),'lime',(.75,.76,.8),
+          bevel_top=.015,bevel_bottom=.006,radii=(.030,.024,.014,.019),
+          wear=.0022,wear_center=(0,.02),arc=5,top_steps=3,inner_rings=2)
+worn_slab("Tread",(door,.045,.949),(.477,.09,.142),'lime',(.85,.86,.89),
+          bevel_top=.017,bevel_bottom=.006,radii=(.024,.028,.012,.016),
+          wear=.011,wear_center=(0,.008),arc=5,top_steps=3,inner_rings=2)
 box("Door reveal",(door,.452,.56),(.344,.59,.038),'wood',ink)
 for i in range(7):
     box("Sage",(door+(i-3)*.042,.444,.582),(.041,.55,.024),'lime',(.49,.62,.49),.002)
@@ -384,12 +554,16 @@ def window(x,z,s):
     for dx in (-.17,.17):
         beam((x+dx,.3,z),(x+dx,.681,z),.038,(.96,.96,1))
     beam((x-.192,.674,z),(x+.192,.674,z),.04,(.96,.96,1))
-    box("Sill",(x,.288,z+s*.043),(.405,.035,.104),'wood',(.95,.96,1))
+    worn_slab("Sill",(x,.288,z+s*.043),(.405,.035,.104),'wood',(.95,.96,1),
+              bevel_top=.010,bevel_bottom=.004,radii=(.013,.011,.009,.012),
+              wear=.003,wear_center=(0,.006),arc=3,top_steps=2,inner_rings=2)
 window(-.463,.553,1)
 window(-.396,-.553,-1)
 # Seat and slatted back.
 anchor("Seat",(-.064,.19,.652))
-box("Seat boards",(-.064,.173,.657),(.35,.03,.142))
+worn_slab("Seat boards",(-.064,.173,.657),(.35,.03,.142),'wood',oak,
+          bevel_top=.009,bevel_bottom=.004,radii=(.012,.010,.008,.011),
+          wear=.0025,wear_center=(0,.010),arc=3,top_steps=2,inner_rings=1)
 for x in (-.213,.085):
     for z in (.609,.707):
         beam((x,.01,z),(x,.26 if z>.65 else .36,z),.024)
@@ -450,7 +624,7 @@ for y,r1,r2,h in ((.206,.044,.062,.092),(.251,.066,.066,.016)):
     bpy.ops.mesh.primitive_cone_add(vertices=28,radius1=r1,radius2=r2,depth=h,location=xyz((px,y,pz)))
     finish(bpy.context.object,'lime',(.76,.42,.28),.003)
 def petal(p,scale,angle,tint):
-    bpy.ops.mesh.primitive_uv_sphere_add(segments=8,ring_count=4,location=xyz(p))
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=1,location=xyz(p))
     o=bpy.context.object
     o.scale=scale
     o.rotation_euler=(0,-.36,angle)
@@ -469,21 +643,141 @@ for k in range(6):
         t=2*pi*i/5
         petal((x+.012*cos(t),y+.009*sin(t),z-.008*sin(t)),(.011,.008,.007),t,cream)
     petal((x,y+.004,z+.005),(.008,.008,.008),0,(1,.68,.1))
+# Willow Brook plate. The lane chooses the door facing, so the first cottage
+# seen past the arbor needs a lit room on the gable and on the brook side.
+def casement(point, width, height, side=False):
+    def panel(name,x,y,z,w,h,d,tile='wood',colour=oak,b=.003):
+        box(name,point(x,y,z),(d,h,w) if side else (w,h,d),tile,colour,b)
+    panel("Rebate",0,0,0,width+.064,height+.064,.036,'wood',ink)
+    panel("Panes",0,0,.022,width,height,.01,'glass',cream,b=0)
+    for i in (-1,0,1):
+        thick,depth=(.025,.024) if i else (.015,.017)
+        panel("Mullion",i*width/2,0,.035 if i else .031,
+              thick,height+.04,depth)
+        thick,depth=(.025,.024) if i else (.014,.017)
+        panel("Rail",0,i*height/2,.036 if i else .032,
+              width+.04,thick,depth)
+    c=point(0,-height/2-.036,.042)
+    worn_slab("Sill",c,(.103 if side else width+.12,.042,width+.12 if side else .103),
+              'wood',oak,bevel_top=.009,bevel_bottom=.004,
+              radii=(.014,.011,.010,.013),wear=.0025,wear_center=(0,.006),
+              arc=3,top_steps=2,inner_rings=2)
+
+def shutters(point, width, side=False, seed=0):
+    gap=.003
+    total=3*.047+2*gap
+    for sign in (-1,1):
+        x=sign*(width/2+.113)
+        patterns=((.047,.049,.045),(.045,.050,.046))
+        boards=patterns[(seed+(1 if sign>0 else 0))%2]
+        cursor=-total/2
+        for j,w in enumerate(boards):
+            cx=cursor+w/2
+            cursor+=w+gap
+            k=j-1
+            dims=(w,.398,.036)
+            box("Shutter",point(x+cx,0,.014),dims[::-1] if side else dims,
+                'lime',(.39+.04*k,.56+.035*k,.37),.003)
+        for y in (-.126,.126):
+            beam(point(x-.076,y,.039),point(x+.076,y,.039),.021,(.57,.56,.39))
+
+casement(lambda u,v,d:(.92+d,.535+v,u),.406,.355,True)
+shutters(lambda u,v,d:(.92+d,.535+v,u),.406,True,seed=1)
+# The chimney runs up the other gable. Leave its brickwork exposed.
+for sign,cx in ((-1,.117),(1,-.36)):
+    shutters(lambda u,v,d:((-.463 if sign==1 else -.396)+u,.494+v,sign*(.561+d)),.33,seed=sign+2)
+    # The dormer cheeks disappear into the slope. Shape the hood from the
+    # same atlas as the main roof, with a swept kick at both corners.
+    def hood(u,v):
+        t=2*v-1
+        return (cx+.315*t,1.427+.055*u-.273*abs(t)**1.37-.035*sin(pi*u),
+                sign*(.108+.61*u))
+    # Reverse the longitudinal parameter to preserve outward winding.
+    roof("Eyebrow",lambda u,v:hood(u if sign==1 else 1-u,v),10,14,.052)
+    # Fit the plaster under the hood at each section, including the sag
+    # halfway up the roof. A rectangular return pierces the pitched thatch.
+    verts,faces,uvs=[],[],[]
+    for j in range(5):
+        u=.45+.117*j
+        for i in range(9):
+            x,y,z=hood(u,.18+.08*i)
+            k=len(verts)
+            verts.extend([xyz((x,1.015,z)),xyz((x,y-.022,z))])
+            uvs.extend([(i/8,0),(i/8,1)])
+            if i and j in (0,4):
+                faces.append((k-2,k,k+1,k-1)[::sign if j else -sign])
+            if j and i in (0,8):
+                faces.append((k-18,k,k+1,k-17)[::-sign if i else sign])
+    mesh=bpy.data.meshes.new("Loft")
+    mesh.from_pydata(verts,[],faces)
+    mesh.update()
+    loft=bpy.data.objects.new("Loft",mesh)
+    scene.collection.objects.link(loft)
+    finish(loft,'lime',cream,custom=uvs)
+    casement(lambda u,v,d:(cx+u,1.183+v,sign*(.683+d)),.247,.214)
+    for s in (-1,1):
+        beam((cx+s*.194,1.026,sign*.672),(cx+s*.194,1.264,sign*.672),.034)
+        for j in range(5):
+            def rake(t):
+                x,y,z=hood(1,.5+s*.5*t)
+                return (x,y-.048,z)
+            beam(rake(j/5),rake((j+1)/5),.029,(.53,.41,.31))
+
+# A box of rambling roses breaks across the sill. Keep the sprigs in one
+# pigment stream so changing the planting never reshuffles the chimney.
+flowers=Random(473)
+def roses(point, length, count):
+    for j in range(count):
+        u=length*((j+.5)/count-.5)
+        v=flowers.uniform(.005,.08)
+        for s in (-1,1):
+            petal(point(u+s*.023,v-.035,.025),(.056,.032,.024),j+s,
+                  (.29+.1*s,.46+.08*s,.19))
+        petal(point(u,v,.05),(.038,.035,.035),j,(.83,.19,.23))
+        petal(point(u,v+.017,.063),(.025,.024,.023),j,(1,.61,.51))
+box("Rose box",(.99,.267,0),(.154,.112,.59),'wood',oak,.010,segments=2)
+roses(lambda u,v,d:(1.011+d,.319+v,u),.574,8)
+box("Rose box",(-.396,.221,-.624),(.503,.104,.139),'wood',oak,.010,segments=2)
+roses(lambda u,v,d:(-.396+u,.273+v,-.652-d),.491,7)
+
+# A fan-trained climber on the blank return, clear of both shutters.
+for x,dx,h in ((.51,-.35,.74),(.53,.18,.69),(.52,-.16,.49)):
+    last=(x,.09,-.605)
+    for j in range(1,8):
+        t=j/7
+        tip=(x+dx*t*t+.04*sin(j*2),.09+h*t,-.575-.024*cos(j*3))
+        beam(last,tip,.014,(.38,.41,.22))
+        for side in (-1,1):
+            petal((tip[0]+side*.039,tip[1],-.61),(.064,.03,.031),j,
+                  (.35,.49+.09*side,.22))
+        if j in (3,5,7):
+            petal((tip[0],tip[1],-.642),(.049,.038,.045),j,(.87,.23,.32))
+            petal((tip[0],tip[1]+.015,-.661),(.035,.029,.026),j,(1,.65,.62))
+        last=tip
+
 # Staggered chimney courses, cap and pot.
 box("Mortar",(-.91,.847,.032),(.166,1.694,.189),'lime',(.76,.69,.64))
 for i in range(30):
     for s in (-1,1):
         p=(-.91+s*.044 if i%2 else -.91,.211+.05*i,.032 if i%2 else .032+s*.05)
-        brick=box("Brick",p,(.086,.047,.2) if i%2 else (.176,.047,.098),'lime',(.66+.045*sin(i+2*s),.43+.054*cos(i+s),.34+.033*sin(i)),rand(.002,.006))
-        brick.location += Vector((rand(-.004,.004),rand(-.004,.004),rand(-.002,.002)))
-        brick.rotation_euler=(rand(-.028,.028),rand(-.044,.044),rand(-.048,.048))
-        if rng.random()<.33:
-            corner=rng.choice(list(brick.data.vertices))
-            corner.co *= .92
+        brick=box("Brick",p,(.086,.047,.2) if i%2 else (.176,.047,.098),'lime',
+                  (.66+.045*sin(i+2*s),.43+.054*cos(i+s),.34+.033*sin(i)),
+                  .003+.001*(i%3))
+        # Hand-set bond: courses settle by a fraction of a degree, never
+        # tumbling brick by brick. Selected exposed corners are worn back.
+        yaw=.011*(1 if s>0 else -1)*sin(i*1.1+s*.7)
+        tilt=.012*sin(i*.83+(0 if s>0 else 1.9))
+        brick.rotation_euler=(tilt*.55,tilt,yaw)
+        if (i*7+(3 if s>0 else 0))%5==0:
+            corner=min(brick.data.vertices,
+                       key=lambda v: v.co.z*2+v.co.x*s-v.co.y)
+            corner.co *= .93
 box("Cap",(-.91,1.715,.032),(.215,.056,.242),'lime',(.64,.38,.29))
 for y,r,h in [(1.79,.062,.109),(1.84,.073,.026)]:
     bpy.ops.mesh.primitive_cylinder_add(vertices=24,radius=r,depth=h,location=xyz((-.91,y,.032)))
     finish(bpy.context.object,'lime',(.72,.42,.27),.005)
+bpy.ops.mesh.primitive_cylinder_add(vertices=16,radius=.052,depth=.004,location=xyz((-.91,1.854,.032)))
+finish(bpy.context.object,'wood',ink)
 anchor("Flue",(-.91,1.858,.032))
 
 bpy.ops.object.select_all(action='DESELECT')
@@ -492,6 +786,26 @@ for obj in scene.objects:
         obj.select_set(True)
 bpy.context.view_layer.objects.active=next(iter(bpy.context.selected_objects))
 bpy.ops.object.convert(target='MESH')
+
+# Group normals by surface family after modifiers are applied. The runtime
+# steps a four-band lit sphere; flat faces stay flat, curved roof/cloth/round
+# forms share one smooth normal field, and cut edges stay crisp.
+smooth_groups = {"Thatch", "Ridge roll", "Porch", "Eyebrow", "Gable return",
+                 "Loft", "Gathered linen", "Wool throw", "Icosphere",
+                 "Tread", "Landing", "Sill", "Seat boards"}
+sharp_roofs = {"Thatch", "Ridge roll", "Porch", "Eyebrow", "Gable return", "Loft",
+               "Tread", "Landing", "Sill", "Seat boards"}
+round_groups = {"Cone", "Cylinder", "Torus"}
+for part in bpy.context.selected_objects:
+    name = part.name.split(".")[0]
+    mesh = part.data
+    if name in smooth_groups:
+        mesh.shade_smooth()
+        if name in sharp_roofs:
+            mesh.set_sharp_from_angle(angle=radians(55))
+    elif name in round_groups:
+        mesh.shade_smooth()
+        mesh.set_sharp_from_angle(angle=radians(65))
 # Tag surfaces before joining them. One scalar per vertex lets the runtime
 # vary painted finishes without splitting the Wash material into more draws.
 roles = {"Limewash": 1, "Return": 1, "Side wall": 1, "Gable return": 1,
@@ -512,47 +826,12 @@ bpy.ops.object.join()
 obj=bpy.context.object
 obj.name='PorchCottage'
 bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
-# Bake occlusion into the existing pigments. Rays use model units so the
-# result follows the cottage through placement and needs no runtime shadow map.
+# The runtime owns continuous light and crevice shade. Keep only painted
+# contact pigment authored above (thatch cut lip, stone joint rims, moss, ivy,
+# wood scuffs and role-tagged weather), without a second baked AO layer.
 mesh=obj.data
-# The center of the stone tread wears down under repeated foot traffic.
-for vertex in mesh.vertices:
-    p=vertex.co
-    if -.0 < p.z < .17 and p.y < -.90 and abs(p.x-door)<.236:
-        depression=exp(-((p.x-door)/.132)**2)
-        p.z-=.014*depression*min(1,p.z/.08)
-        p.y+=.011*depression
 mesh.update()
-tree=BVHTree.FromPolygons([v.co for v in mesh.vertices],[p.vertices[:] for p in mesh.polygons])
-pigment=mesh.color_attributes["Pigment"]
-normals=[v.normal.copy() for v in mesh.vertices]
-cache={}
-directions=[]
-for i in range(64):
-    h=(i+.5)/32-1
-    r=(1-h*h)**.5
-    directions.append(Vector((r*cos(i*2.4),r*sin(i*2.4),h)))
-for face in mesh.polygons:
-    if obj.material_slots[face.material_index].material == glass:
-        continue
-    for idx in face.loop_indices:
-        v=mesh.vertices[mesh.loops[idx].vertex_index]
-        if v.index not in cache:
-            n=normals[v.index]
-            origin=v.co+.003*n
-            weight=occluded=0
-            for d in directions:
-                w=n.dot(d)
-                if w<=0: continue
-                weight+=w
-                hit=tree.ray_cast(origin,d,.46)[3]
-                if hit is not None:
-                    occluded+=w*(1-hit/.46)**.65
-            cache[v.index]=min(.88,occluded/max(.01,weight))
-        a=cache[v.index]
-        r,g,b,_=pigment.data[idx].color
-        pigment.data[idx].color=(r*(1-.89*a),g*(1-.87*a),b*(1-.76*a),1)
-# Simplify once offline after baking. Preserve disconnected material islands
+# Simplify once offline. Preserve disconnected material islands
 # and the original local coordinates for all the procedural washes.
 far=obj.copy()
 far.data=obj.data.copy()
@@ -560,7 +839,7 @@ far.name="PorchDistance"
 scene.collection.objects.link(far)
 bpy.context.view_layer.objects.active=far
 mod=far.modifiers.new("Distant silhouette","DECIMATE")
-mod.ratio=.19
+mod.ratio=.165
 mod.use_collapse_triangulate=True
 bpy.ops.object.modifier_apply(modifier=mod.name)
 far.data.validate()

@@ -3,18 +3,13 @@
 import { useEffect } from "react";
 import {
   Box,
-  FlipHorizontal2,
-  Orbit,
   Play,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Square,
-  Stamp,
-  Sun,
 } from "lucide-react";
-import { listPartDefinitions, listStampDefinitions } from "@blocks/core";
+import { listPartDefinitions } from "@blocks/core";
 import {
   Command,
   CommandEmpty,
@@ -32,19 +27,13 @@ import {
   DialogContent,
   DialogTitle,
 } from "@ui-sdk/react/dialog";
-import { toast } from "@ui-sdk/react/toast";
-import {
-  ENVIRONMENT_LIST,
-  isEnvironmentPresetId,
-} from "@/components/editor/environments";
-import { DRAW_MODE, STAMP_MODE } from "@/stores/editor/store";
+import { DRAW_MODE } from "@/stores/editor/store";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
+import { STUDIO_SHAPE_KINDS } from "./studioCatalog";
 
-const SHAPE_PARTS = listPartDefinitions("shape");
-const KITBASH_STAMPS = listStampDefinitions().filter(
-  (s) => s.category !== "kit"
+const SHAPE_PARTS = listPartDefinitions("shape").filter((part) =>
+  (STUDIO_SHAPE_KINDS as readonly string[]).includes(part.kind)
 );
-const STARTER_CHASSIS = listStampDefinitions("kit");
 
 interface CommandPaletteProps {
   open: boolean;
@@ -60,13 +49,8 @@ export const CommandPalette = ({
   const {
     setMode,
     setPartKind,
-    setStampId,
-    placeStamp,
-    focusCamera,
     recenterCamera,
     togglePlayMode,
-    toggleSymmetry,
-    setEnvironment,
   } = useActions();
   const { playMode } = useLocalState();
 
@@ -86,27 +70,10 @@ export const CommandPalette = ({
       const kind = value.slice("shape:".length);
       setPartKind(kind as Parameters<typeof setPartKind>[0]);
       setMode(DRAW_MODE);
-    } else if (value.startsWith("stamp:")) {
-      const id = value.slice("stamp:".length);
-      setStampId(id);
-      setMode(STAMP_MODE);
-    } else if (value.startsWith("chassis:")) {
-      const id = value.slice("chassis:".length);
-      const chassis = STARTER_CHASSIS.find((c) => c.id === id);
-      placeStamp([0, 0, 0], id);
-      focusCamera([0, 1, 0]);
-      if (chassis) toast.success(`Spawned ${chassis.label}`);
-    } else if (value.startsWith("env:")) {
-      const id = value.slice("env:".length);
-      if (isEnvironmentPresetId(id)) setEnvironment(id);
     } else if (value === "action:play") {
       togglePlayMode();
     } else if (value === "action:recenter") {
       recenterCamera();
-    } else if (value === "action:mirror-x") {
-      toggleSymmetry("x");
-    } else if (value === "action:radial-4") {
-      toggleSymmetry("radial4");
     } else if (value === "action:studio") {
       onOpenStudio();
     }
@@ -125,8 +92,8 @@ export const CommandPalette = ({
           <div className="flex items-center gap-2 border-b border-slate-100 px-3.5 py-2.5">
             <Search className="h-4 w-4 text-slate-400" aria-hidden="true" />
             <CommandInput
-              aria-label="Search shapes, stamps, and actions"
-              placeholder="Jump to shape, starter, symmetry, lighting…"
+              aria-label="Search shapes and actions"
+              placeholder="Jump to a shape or action…"
               className="h-8 flex-1 border-none bg-transparent text-sm outline-none"
             />
           </div>
@@ -148,18 +115,6 @@ export const CommandPalette = ({
                 </CommandItemIcon>
                 <span>{playMode ? "Stop Physics Play" : "Play with Physics"}</span>
               </CommandItem>
-              <CommandItem value="action:mirror-x">
-                <CommandItemIcon>
-                  <FlipHorizontal2 className="h-3.5 w-3.5" aria-hidden="true" />
-                </CommandItemIcon>
-                <span>Toggle Mirror X Symmetry</span>
-              </CommandItem>
-              <CommandItem value="action:radial-4">
-                <CommandItemIcon>
-                  <Orbit className="h-3.5 w-3.5" aria-hidden="true" />
-                </CommandItemIcon>
-                <span>Toggle 4× Radial Symmetry</span>
-              </CommandItem>
               <CommandItem value="action:recenter">
                 <CommandItemIcon>
                   <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -170,24 +125,8 @@ export const CommandPalette = ({
                 <CommandItemIcon>
                   <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
                 </CommandItemIcon>
-                <span>Open Studio &amp; More Drawer</span>
+                <span>Open Studio Drawer</span>
               </CommandItem>
-            </CommandGroup>
-
-            <CommandSeparator />
-
-            <CommandGroup>
-              <CommandGroupLabel className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Starter Chassis
-              </CommandGroupLabel>
-              {STARTER_CHASSIS.map((chassis) => (
-                <CommandItem key={chassis.id} value={`chassis:${chassis.id}`}>
-                  <CommandItemIcon>
-                    <Sparkles className="h-3.5 w-3.5 text-indigo-500" aria-hidden="true" />
-                  </CommandItemIcon>
-                  <span>Spawn {chassis.label}</span>
-                </CommandItem>
-              ))}
             </CommandGroup>
 
             <CommandSeparator />
@@ -202,38 +141,6 @@ export const CommandPalette = ({
                     <Box className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
                   </CommandItemIcon>
                   <span>Shape: {part.label}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-
-            <CommandSeparator />
-
-            <CommandGroup>
-              <CommandGroupLabel className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Kitbash Stamps
-              </CommandGroupLabel>
-              {KITBASH_STAMPS.map((stamp) => (
-                <CommandItem key={stamp.id} value={`stamp:${stamp.id}`}>
-                  <CommandItemIcon>
-                    <Stamp className="h-3.5 w-3.5 text-purple-500" aria-hidden="true" />
-                  </CommandItemIcon>
-                  <span>Stamp: {stamp.label}</span>
-                </CommandItem>
-              ))}
-            </CommandGroup>
-
-            <CommandSeparator />
-
-            <CommandGroup>
-              <CommandGroupLabel className="px-2 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                Lighting
-              </CommandGroupLabel>
-              {ENVIRONMENT_LIST.map((env) => (
-                <CommandItem key={env.id} value={`env:${env.id}`}>
-                  <CommandItemIcon>
-                    <Sun className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-                  </CommandItemIcon>
-                  <span>Lighting: {env.label}</span>
                 </CommandItem>
               ))}
             </CommandGroup>

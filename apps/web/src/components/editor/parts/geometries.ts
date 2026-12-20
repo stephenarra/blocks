@@ -858,6 +858,90 @@ const createBoosterXlGeometry = (): THREE.BufferGeometry => {
   return geo;
 };
 
+const createFeederGeometry = (): THREE.BufferGeometry => {
+  // Hopper box with a sloped front lip (-Z) that feeds items forward.
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.45, -0.48);
+  shape.lineTo(0.42, -0.48);
+  shape.lineTo(0.48, -0.14);
+  shape.lineTo(0.28, 0.46);
+  shape.lineTo(-0.28, 0.46);
+  shape.lineTo(-0.48, -0.1);
+  shape.closePath();
+  return finishBeveled(extrudeBeveled(shape, 0.84, 1));
+};
+
+const createConveyorGeometry = (): THREE.BufferGeometry => {
+  // Low U-channel belt running along Z with raised side guide rails.
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, -0.5);
+  shape.lineTo(0.5, -0.5);
+  shape.lineTo(0.5, 0.02);
+  shape.lineTo(0.38, 0.02);
+  shape.lineTo(0.38, -0.28);
+  shape.lineTo(-0.38, -0.28);
+  shape.lineTo(-0.38, 0.02);
+  shape.lineTo(-0.5, 0.02);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.9,
+    bevelEnabled: true,
+    bevelThickness: 0.025,
+    bevelSize: 0.025,
+    bevelSegments: 1,
+    steps: 1,
+  });
+  geo.translate(0, 0, -0.45);
+  geo.computeVertexNormals();
+  return finishBeveled(geo);
+};
+
+const createSensorGeometry = (): THREE.BufferGeometry => {
+  // Pedestal sensor with a forward-facing lens hood.
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.4, -0.48);
+  shape.lineTo(0.4, -0.48);
+  shape.lineTo(0.32, -0.1);
+  shape.lineTo(0.16, 0.02);
+  shape.lineTo(0.22, 0.34);
+  shape.lineTo(0.08, 0.48);
+  shape.lineTo(-0.08, 0.48);
+  shape.lineTo(-0.22, 0.34);
+  shape.lineTo(-0.16, 0.02);
+  shape.lineTo(-0.32, -0.1);
+  shape.closePath();
+  return finishBeveled(extrudeBeveled(shape, 0.56, 1));
+};
+
+const createPusherGeometry = (): THREE.BufferGeometry => {
+  // Side-profile pusher arm extending forward along -Z.
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.44, -0.5);
+  shape.lineTo(0.44, -0.5);
+  shape.lineTo(0.44, -0.16);
+  shape.lineTo(0.12, -0.16);
+  shape.lineTo(0.12, 0.14);
+  shape.lineTo(-0.28, 0.14);
+  shape.lineTo(-0.44, -0.12);
+  shape.closePath();
+  const geo = extrudeBeveled(shape, 0.72, 1);
+  geo.rotateY(HALF_PI);
+  return finishBeveled(geo);
+};
+
+const createCollectorGeometry = (): THREE.BufferGeometry => {
+  // Wide receiving funnel bin with a tapered base.
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.5, 0.44);
+  shape.lineTo(0.5, 0.44);
+  shape.lineTo(0.34, -0.4);
+  shape.lineTo(0.24, -0.5);
+  shape.lineTo(-0.24, -0.5);
+  shape.lineTo(-0.34, -0.4);
+  shape.closePath();
+  return finishBeveled(extrudeBeveled(shape, 0.86, 1));
+};
+
 const geometryFactories = new Map<string, GeometryFactory>([
   ["cube", createCubeGeometry],
   ["sphere", createSphereGeometry],
@@ -915,6 +999,11 @@ const geometryFactories = new Map<string, GeometryFactory>([
   ["flipper_arm", createFlipperArmGeometry],
   ["drill_cone", createDrillConeGeometry],
   ["booster_xl", createBoosterXlGeometry],
+  ["feeder", createFeederGeometry],
+  ["conveyor", createConveyorGeometry],
+  ["sensor", createSensorGeometry],
+  ["pusher", createPusherGeometry],
+  ["collector", createCollectorGeometry],
 ]);
 
 const geometryCache = new Map<string, THREE.BufferGeometry>();

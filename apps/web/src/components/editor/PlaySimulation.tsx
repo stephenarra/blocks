@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { type ThreeEvent, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
-import type { SceneState } from "@blocks/core";
+import { type SceneState } from "@blocks/core";
 import {
   collectNewRemoteActions,
   createSimulationRuntime,

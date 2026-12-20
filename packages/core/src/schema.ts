@@ -8,7 +8,7 @@ import {
   DEFAULT_ROTATION,
   QuarterTurnSchema,
 } from "./parts";
-import { StampPartSchema } from "./stamps";
+import { StampPartSchema } from "./stampPart";
 import { WireConditionSchema } from "./wiring";
 
 export const SCENE_SCHEMA_VERSION = 3 as const;

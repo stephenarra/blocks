@@ -1,3 +1,14 @@
 {
-  "available": ["cottage", "hall", "bridge", "market"]
+  "available": [
+    "cottage",
+    "hall",
+    "bridge",
+    "market",
+    "mill",
+    "riverDock",
+    "riverLantern",
+    "hearthBench",
+    "riverRaft",
+    "rookStaff"
+  ]
 }

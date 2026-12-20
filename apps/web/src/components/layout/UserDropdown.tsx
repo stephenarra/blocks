@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { KeyRound } from "lucide-react";
 import { useActions } from "@/stores/editor/useStore";
 import {
   DropdownMenu,
@@ -9,14 +10,12 @@ import {
 import { Button } from "@/lib/ui/button";
 import { signOut, useSession } from "next-auth/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/lib/ui/avatar";
-import {
-  DEV_PERSONAS,
-  isDevAuthEnabled,
-  signInApp,
-} from "@/lib/auth-client";
+import { signInApp } from "@/lib/auth-client";
+import { McpKeysDialog } from "@/components/shared/McpKeysDialog";
 
 export function UserDropdown() {
   const { data: sessionData } = useSession();
+  const [mcpKeysOpen, setMcpKeysOpen] = useState(false);
   const { setUser } = useActions();
 
   // sync session to websocket presence, should be moved.
@@ -32,9 +31,6 @@ export function UserDropdown() {
     );
   }
   const user = sessionData.user;
-  const otherDevPersona = isDevAuthEnabled
-    ? DEV_PERSONAS.find((p) => p.email !== user.email)
-    : undefined;
 
   return (
     <>
@@ -46,16 +42,14 @@ export function UserDropdown() {
           </Avatar>
         </DropdownMenuTrigger>
         <DropdownMenuContent sideOffset={14}>
-          {otherDevPersona && (
-            <DropdownMenuItem
-              onClick={() => void signInApp({ devUser: otherDevPersona })}
-            >
-              Switch to {otherDevPersona.name}
-            </DropdownMenuItem>
-          )}
+          <DropdownMenuItem onClick={() => setMcpKeysOpen(true)}>
+            <KeyRound className="mr-2 h-4 w-4" aria-hidden="true" />
+            AI / MCP Keys
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => signOut()}>Log out</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      <McpKeysDialog open={mcpKeysOpen} onOpenChange={setMcpKeysOpen} />
     </>
   );
 }

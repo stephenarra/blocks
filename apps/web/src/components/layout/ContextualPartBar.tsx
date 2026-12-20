@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import {
-  BookmarkPlus,
   Copy,
   Paintbrush,
   Pipette,
@@ -22,7 +21,6 @@ import {
 } from "@ui-sdk/react/popover";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { Toolbar, ToolbarSeparator } from "@ui-sdk/react/toolbar";
-import { toast } from "@ui-sdk/react/toast";
 import {
   useActions,
   useLocalState,
@@ -48,7 +46,6 @@ export const ContextualPartBar = ({
     rotatePart,
     stretchSelected,
     duplicateSelected,
-    saveSelectionAsStamp,
     pickFromSelected,
     removeSelected,
     selectCubes,
@@ -137,22 +134,6 @@ export const ContextualPartBar = ({
             >
               <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               Duplicate
-            </Button>
-            <Button
-              aria-label="Save selection as reusable stamp"
-              onClick={() => {
-                const saved = saveSelectionAsStamp();
-                if (saved) {
-                  toast({
-                    title: `Saved "${saved.label}" to Stamps`,
-                    description: "Tap anywhere to drop copies of it.",
-                  });
-                }
-              }}
-              className="flex h-8 items-center gap-1 rounded-full border border-purple-200 bg-white px-2.5 text-[11px] font-semibold text-purple-700 hover:bg-purple-50"
-            >
-              <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              Save
             </Button>
             <Button
               aria-label="Match color, material and shape"

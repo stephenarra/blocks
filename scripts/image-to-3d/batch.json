@@ -423,6 +423,360 @@
         "dried mud"
       ],
       "dynamic": []
+    },
+    {
+      "name": "oren",
+      "image": "critters/oren_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/oren.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.8,
+      "baseline": "apps/web/public/models/village/hero/oren.glb"
+    },
+    {
+      "name": "clara",
+      "image": "critters/clara_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/clara.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.78,
+      "baseline": "apps/web/public/models/village/hero/clara.glb"
+    },
+    {
+      "name": "finch",
+      "image": "critters/finch_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/finch.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.74,
+      "baseline": "apps/web/public/models/village/hero/finch.glb"
+    },
+    {
+      "name": "pip",
+      "image": "critters/pip_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/pip.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.54,
+      "baseline": "apps/web/public/models/village/hero/pip.glb"
+    },
+    {
+      "name": "harlan",
+      "image": "critters/harlan_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/harlan.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "faded dye"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.84,
+      "baseline": "apps/web/public/models/village/hero/harlan.glb"
+    },
+    {
+      "name": "milo",
+      "image": "critters/milo_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/milo.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "salt wear"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.68,
+      "baseline": "apps/web/public/models/village/hero/milo.glb"
+    },
+    {
+      "name": "wren",
+      "image": "critters/wren_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/wren.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "salt wear"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.6,
+      "baseline": "apps/web/public/models/village/hero/wren.glb"
+    },
+    {
+      "name": "rook",
+      "image": "critters/rook_apose.jpg",
+      "faces": 40000,
+      "gamePath": "apps/web/public/models/village/hero/rook.glb",
+      "rig": true,
+      "lod": [
+        14000,
+        3500,
+        1166
+      ],
+      "profile": "cloth",
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "wear": [
+        "mist stain"
+      ],
+      "dynamic": [
+        "idle",
+        "walk",
+        "work"
+      ],
+      "targetHeight": 0.82,
+      "baseline": "apps/web/public/models/village/hero/rook.glb"
+    },
+    {
+      "name": "river_dock",
+      "image": "inputs/river_dock.jpg",
+      "faces": 24000,
+      "gamePath": "apps/web/public/models/village/hero/river-dock.glb",
+      "rig": false,
+      "lod": [
+        9000,
+        2400,
+        800
+      ],
+      "profile": "oak",
+      "anchors": [
+        "MooringPost",
+        "StepEdge"
+      ],
+      "wear": [
+        "waterline moss"
+      ],
+      "dynamic": [],
+      "targetHeight": 1.15,
+      "baseline": "apps/web/public/models/village/hero/river-dock.glb"
+    },
+    {
+      "name": "watermill",
+      "image": "inputs/watermill.jpg",
+      "faces": 36000,
+      "gamePath": "apps/web/public/models/village/hero/watermill.glb",
+      "rig": false,
+      "lod": [
+        14000,
+        3800,
+        1200
+      ],
+      "profile": "stone",
+      "anchors": [
+        "Threshold",
+        "WheelAxle"
+      ],
+      "wear": [
+        "waterline moss"
+      ],
+      "dynamic": [],
+      "targetHeight": 2.8,
+      "baseline": "apps/web/public/models/village/hero/watermill.glb"
+    },
+    {
+      "name": "river_lantern",
+      "image": "inputs/river_lantern.jpg",
+      "faces": 12000,
+      "gamePath": "apps/web/public/models/village/hero/river-lantern.glb",
+      "rig": false,
+      "lod": [
+        3600,
+        1000,
+        350
+      ],
+      "profile": "oak",
+      "anchors": [
+        "FlameCenter"
+      ],
+      "wear": [
+        "verdigris"
+      ],
+      "dynamic": [],
+      "targetHeight": 1.45,
+      "baseline": "apps/web/public/models/village/hero/river-lantern.glb"
+    },
+    {
+      "name": "hearth_bench",
+      "image": "inputs/hearth_bench.jpg",
+      "faces": 16000,
+      "gamePath": "apps/web/public/models/village/hero/hearth-bench.glb",
+      "rig": false,
+      "lod": [
+        5000,
+        1400,
+        450
+      ],
+      "profile": "stone",
+      "anchors": [
+        "FlameCenter",
+        "SeatLeft",
+        "SeatRight"
+      ],
+      "wear": [
+        "soot"
+      ],
+      "dynamic": [],
+      "targetHeight": 0.95,
+      "baseline": "apps/web/public/models/village/hero/hearth-bench.glb"
+    },
+    {
+      "name": "river_raft",
+      "image": "inputs/river_raft.jpg",
+      "faces": 16000,
+      "gamePath": "apps/web/public/models/village/hero/river-raft.glb",
+      "rig": false,
+      "lod": [
+        5000,
+        1400,
+        450
+      ],
+      "profile": "oak",
+      "anchors": [
+        "DeckCenter",
+        "MooringRing"
+      ],
+      "wear": [
+        "waterline moss"
+      ],
+      "dynamic": [],
+      "targetHeight": 0.45,
+      "baseline": "apps/web/public/models/village/hero/river-raft.glb"
+    },
+    {
+      "name": "rook_staff",
+      "image": "inputs/rook_staff.jpg",
+      "faces": 12000,
+      "gamePath": "apps/web/public/models/village/hero/rook-staff.glb",
+      "rig": false,
+      "lod": [
+        3200,
+        900,
+        300
+      ],
+      "profile": "oak",
+      "anchors": [
+        "Grip",
+        "FlameCenter"
+      ],
+      "wear": [
+        "mist stain"
+      ],
+      "dynamic": [],
+      "targetHeight": 0.92,
+      "baseline": "apps/web/public/models/village/hero/rook-staff.glb"
     }
   ],
   "batches": {
@@ -455,6 +809,40 @@
       "blossom_trunk",
       "rock_c",
       "muddy_boots"
+    ],
+    "chapter1_cast": [
+      "oren",
+      "clara",
+      "finch",
+      "pip",
+      "harlan",
+      "milo",
+      "wren",
+      "rook"
+    ],
+    "chapter1_structures": [
+      "river_dock",
+      "watermill",
+      "river_lantern",
+      "hearth_bench",
+      "river_raft",
+      "rook_staff"
+    ],
+    "chapter1": [
+      "oren",
+      "clara",
+      "finch",
+      "pip",
+      "harlan",
+      "milo",
+      "wren",
+      "rook",
+      "river_dock",
+      "watermill",
+      "river_lantern",
+      "hearth_bench",
+      "river_raft",
+      "rook_staff"
     ]
   },
   "version": 2

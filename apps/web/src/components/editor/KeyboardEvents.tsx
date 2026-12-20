@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
+import { STAMP_MODE, WIRE_MODE } from "@blocks/core";
 import { useActions, useLocalState } from "@/stores/editor/useStore";
 import { getVisibleTools } from "./tools/registry";
 
@@ -69,10 +70,9 @@ export default function KeyboardEvents() {
   // Drive tool shortcuts directly from visible tools (respects Labs toggle)
   useEffect(() => {
     const shortcutMap = new Map(
-      getVisibleTools(showExperimentalTools).map((tool) => [
-        tool.shortcut.toLowerCase(),
-        tool.id,
-      ])
+      getVisibleTools(showExperimentalTools)
+        .filter((tool) => tool.id !== STAMP_MODE && tool.id !== WIRE_MODE)
+        .map((tool) => [tool.shortcut.toLowerCase(), tool.id])
     );
 
     const handleKeyDown = (event: KeyboardEvent) => {

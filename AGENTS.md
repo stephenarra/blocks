@@ -44,15 +44,15 @@ All scene data and mutations flow through `packages/core`:
 - **Yjs Codec (`src/yjs.ts`)**: `createEmptyYDoc`, `createEmptyEncodedDocument`, `encodeYDoc`, `decodeYDoc`, `readSceneStateFromYDoc`, `decodeSceneState`, `encodeSceneState`.
   - Persisted models in Postgres (`Model.data`) are base64-encoded Yjs updates whose root map is `YJS_ROOT_MAP` (`"scene"`, schema `version: 2`).
 
-## Village Engine (`@blocks/core/village` & `apps/web/src/components/village/`)
+## Village (`/village`)
 
-The playable watercolor village lives alongside the voxel editor:
-- **Core domain (`packages/core/src/village/`)**: Zero-UI simulation & rules (`schema.ts`, `catalog.ts`, `rules.ts`, `economy.ts`, `visits.ts`, `combat.ts`, `cards.ts`, `synergies.ts`, `pathfinding.ts`, `gardens.ts`). Play mode uses a pre-placed `town_center` (game over only when its HP reaches 0), landscape-dictated approach coves, auto-woven cobble roads, and cozy Dawn auto-repair for ruined buildings/bridges.
-- **3D Watercolor Renderer (`apps/web/src/components/village/`)**:
-  - **Art direction (non-negotiable)**: True 360° 3D **Beatrix Potter × Redwall** storybook watercolor craft using `Paint` (`crossing/paint.ts`) vertex-colored geometries + sepia inverted-hull ink outlines (`watercolor3D.ts`). **Never use 2.5D rotating standees or flat wallpapered boxes.**
-  - **Woodland Critters (`critters/`)**: Clothed woodland villagers (Rabbit, Badger, Hedgehog, Otter) with deterministic procedural traits (`critterTraits.ts`), cached 4-species × 3-outfit geometry kit (`critterKit.ts`), articulated rigs (`critterRig.ts`), and 3-layer procedural animation (`critterAnimator.ts`). Wild meadow animals in `LivingNature3D.tsx` remain unclothed for scale contrast.
-  - **Cached Kit Pattern**: Build procedural `Paint` geometries once per scene inside kit builders (`storybook3DKit.ts`, `critters/critterKit.ts`, `treeKit.ts`, `riverBridge.ts`, `townHallKit.ts`) and expose `dispose()`. Never allocate `new Paint()` per villager or per frame.
-  - Before editing 3D village kits or critters, read `.agents/skills/village-craft/SKILL.md`.
+`/village` is a single local sandbox: a watercolor settlement builder driven by a deterministic territory/personality simulation. Follow [`docs/village/WORKFLOW.md`](docs/village/WORKFLOW.md), [`docs/VILLAGE.md`](docs/VILLAGE.md) and [`.agents/skills/village-craft/SKILL.md`](.agents/skills/village-craft/SKILL.md) before editing. The retired Play/Sandbox storybook implementation and its docs are archived in [`docs/village/archive/legacy-storybook/`](docs/village/archive/legacy-storybook/); do not recreate `apps/web/src/components/village/` or the old routes. Shared village rooms and public village visits are not available for now (`/village/<roomId>` redirects to `/village`).
+
+- **Core domain (`packages/core/src/village/`)**: Zero-UI simulation and rules. The live engine steps `worldSim.ts`, `personalities.ts` and related deterministic modules; keep outcomes here, not in the renderer.
+- **Renderer (`apps/web/src/village-engine/`)**: Plain Three.js controller (`scene.ts`), React shell (`VillageSandbox.tsx`), terrain world (`world.ts`, `resolve.ts`), architecture/critter layers and layers for fabric, roads, high water, ambient details, seasons and post-processing. Hero Studio lives at `/village?studio=<id>`.
+- **Persistence** is local (`localStorage` key `blocks.village.v1` via `storage.ts`). Build tools are Build/Land/Water/Trees; camera orbit/pan/zoom, undo/redo, cohort presets, 1×/2×/4× speed, Day/Dusk, mute and Postcard capture live in the HUD.
+- **Visual craft**: Shared material kit, modular parts, static batching, lifecycle states and hero assets follow [`docs/village/HERO_CRAFT.md`](docs/village/HERO_CRAFT.md), [`.agents/skills/village-craft/SKILL.md`](.agents/skills/village-craft/SKILL.md), and the reference drawings in [`docs/art-direction/`](docs/art-direction/README.md). Authored GLBs live under `apps/web/public/models/village/hero/`.
+- Keep simulation outcomes in core; keep rendering, input, audio and disposal in `village-engine`. Every scene layer must expose and call `dispose()`.
 
 ## Verification Commands
 

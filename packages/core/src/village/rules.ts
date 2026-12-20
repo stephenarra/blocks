@@ -1,4 +1,9 @@
 import {
+  addPentimentoStain,
+  clearPentimentoStainsAt,
+  createFoundingPentimentoStains,
+} from "./pentimento";
+import {
   VILLAGE_GRID_SIZE,
   VILLAGE_SCHEMA_VERSION,
   createDefaultWaterTile,
@@ -19,7 +24,6 @@ import {
   type VillageTile,
   type VillageWorld,
 } from "./schema";
-import { bestBuildingRotation } from "./visits";
 
 /**
  * Hand-authored Cozy Village rules.
@@ -184,6 +188,18 @@ const cloneWorld = (world: VillageWorld): VillageWorld => {
     buildings[id] = cloneBuilding(building);
   }
   return {
+    ...(world.timberSites?.length ? { timberSites: world.timberSites.map(site => ({ ...site })) } : {}),
+    ...(world.pentimentoStains?.length
+      ? { pentimentoStains: world.pentimentoStains.map((stain) => ({ ...stain })) }
+      : {}),
+    ...(world.storybookEntries?.length
+      ? {
+          storybookEntries: world.storybookEntries.map((entry) => ({
+            ...entry,
+            lines: [entry.lines[0], entry.lines[1]] as [string, string],
+          })),
+        }
+      : {}),
     version: world.version,
     width: world.width,
     height: world.height,
@@ -735,7 +751,7 @@ const buildHarborCove = (world: VillageWorld) => {
   ]);
 };
 
-/** A terraced motte, an open curtain wall, a summit watchtower, valley cottages. */
+/** A terraced motte, an open curtain wall, a summit stone tower, valley cottages. */
 const buildHilltopKeep = (world: VillageWorld) => {
   for (let gz = 0; gz < VILLAGE_GRID_SIZE; gz += 1) {
     for (let gx = 0; gx < VILLAGE_GRID_SIZE; gx += 1) {
@@ -846,12 +862,10 @@ const STARTER_BUILDERS: Record<VillagePresetId, (world: VillageWorld) => void> =
   };
 
 /**
- * True Day-1 Founding meadow for Play mode:
+ * Founding meadow for local Play:
  * Same winding brook, east ridge, weeping willow, and blossom trees as Willow Bend,
  * anchored by a pre-placed Town Hall on the west meadow. Natural coastal bluffs
- * (`elevation: 2`) shield the north-west and far-west rims, funneling Dusk threats
- * through 3 readable lowland approach coves (Southwest Meadow, Southeast Brook,
- * and Northeast Shore) so walling chokepoints and guarding bridges genuinely pays off.
+ * (`elevation: 2`) frame three lowland coves for lanes, cottages and a crossing.
  */
 export const createFoundingVillage = (seed = 42): VillageWorld => {
   const world = createEmptyVillage(seed);
@@ -873,6 +887,14 @@ export const createFoundingVillage = (seed = 42): VillageWorld => {
         setLand(world, gx, gz, "meadow", 1);
       }
     }
+  }
+  // The southwest cove meets the hall through one meadow tile at (7, 11).
+  // Cliffs and the brook hold every other tile on that row. A wall there
+  // closes the night-1 approach. A wall anywhere else does not.
+  for (const gx of [3, 4, 5, 6, 8]) {
+    const tile = world.tiles[tileKey(gx, 11)];
+    if (!tile || tile.terrain === "water") continue;
+    setLand(world, gx, 11, "hill", 2);
   }
   stampPaths(world, [
     [5, 8],
@@ -918,6 +940,9 @@ export const createFoundingVillage = (seed = 42): VillageWorld => {
   return {
     ...world,
     mode: "flow",
+    // Day 1 begins in media res: the riverbank still remembers the shed
+    // lost to the Washing, leaving Rook's far bank in sepia ink.
+    pentimentoStains: createFoundingPentimentoStains(),
   };
 };
 
@@ -949,6 +974,11 @@ export const computeAutoRoadCells = (
     }
   }
 
+  // An automatic access road must not clear a reserved tree or cross an unfinished site.
+  for (const site of world.timberSites ?? []) {
+    buildingAtCell.add(tileKey(site.gx, site.gz));
+    if (site.source) buildingAtCell.add(tileKey(site.source.gx, site.source.gz));
+  }
   const originKey = tileKey(origin.gx, origin.gz);
   const adjacentToAnchor = (cell: GridCoord): boolean =>
     anchor !== null &&
@@ -1059,13 +1089,29 @@ export const createStarterVillage = (
   return world;
 };
 
+const recordRemovedBuildingStain = (
+  world: VillageWorld,
+  building: VillageBuilding
+) => {
+  const nextStains = addPentimentoStain(world.pentimentoStains ?? [], {
+    x: building.gx,
+    z: building.gz,
+    kind: building.kind,
+  });
+  world.pentimentoStains = nextStains;
+};
+
 const removeBuildingsAt = (
   buildings: Record<string, VillageBuilding>,
   gx: number,
-  gz: number
+  gz: number,
+  world?: VillageWorld
 ) => {
   for (const [id, building] of Object.entries(buildings)) {
-    if (building.gx === gx && building.gz === gz) delete buildings[id];
+    if (building.gx === gx && building.gz === gz) {
+      delete buildings[id];
+      if (world) recordRemovedBuildingStain(world, building);
+    }
   }
 };
 
@@ -1107,7 +1153,7 @@ const paintTerrain = (
       tile.elevation = 0;
       tile.foliage = "none";
       tile.hasWall = false;
-      removeBuildingsAt(next.buildings, gx, gz);
+      removeBuildingsAt(next.buildings, gx, gz, next);
     } else {
       tile.terrain = command.terrain;
       tile.elevation = clampLandElevation(
@@ -1168,6 +1214,13 @@ const placeBuilding = (
   const id = command.id ?? nextBuildingId(next.buildings, gx, gz);
   if (Object.hasOwn(next.buildings, id)) delete next.buildings[id];
 
+  // A new building stands on fresh paper: it covers any old ghost-stain here.
+  if (next.pentimentoStains) {
+    const remaining = clearPentimentoStainsAt(next.pentimentoStains, gx, gz);
+    if (remaining.length > 0) next.pentimentoStains = remaining;
+    else delete next.pentimentoStains;
+  }
+
   next.buildings[id] = {
     id,
     gx,
@@ -1176,8 +1229,7 @@ const placeBuilding = (
     color: command.color,
     floors: command.floors ?? 1,
     roofStyle: command.roofStyle ?? defaultRoof(command.kind),
-    rotation:
-      command.rotation ?? bestBuildingRotation(next, command.kind, gx, gz),
+    rotation: command.rotation ?? 0,
   };
   const tile = cloneTile(getTileAt(next, gx, gz));
   tile.foliage = "none";
@@ -1211,7 +1263,9 @@ const removeBuilding = (
   command: Extract<VillageCommand, { type: "remove_building" }>
 ): VillageWorld => {
   const next = cloneWorld(world);
+  const existing = next.buildings[command.id];
   delete next.buildings[command.id];
+  if (existing) recordRemovedBuildingStain(next, existing);
   return next;
 };
 
@@ -1379,9 +1433,52 @@ const compareGrid = (
   b: { gx: number; gz: number }
 ): number => a.gz - b.gz || a.gx - b.gx;
 
+const villageFeaturesCache = new WeakMap<
+  VillageWorld,
+  { fingerprint: string; features: DerivedVillageFeatures }
+>();
+
+const villageFeaturesFingerprint = (world: VillageWorld): string => {
+  let h1 = 2166136261;
+  let tileCount = 0;
+  for (const key in world.tiles) {
+    const t = world.tiles[key];
+    if (!t) continue;
+    tileCount += 1;
+    for (let i = 0; i < key.length; i += 1) {
+      h1 ^= key.charCodeAt(i);
+      h1 = Math.imul(h1, 16777619);
+    }
+    const flags =
+      (t.hasPath ? 1 : 0) |
+      (t.hasWall ? 2 : 0) |
+      (t.terrain === "water" ? 4 : 0) |
+      (t.foliage === "trees" ? 8 : t.foliage === "flowers" ? 16 : 0) |
+      ((t.elevation & 7) << 5);
+    h1 ^= flags;
+    h1 = Math.imul(h1, 16777619);
+  }
+  let buildingCount = 0;
+  for (const id in world.buildings) {
+    const b = world.buildings[id];
+    if (!b) continue;
+    buildingCount += 1;
+    for (let i = 0; i < id.length; i += 1) {
+      h1 ^= id.charCodeAt(i);
+      h1 = Math.imul(h1, 16777619);
+    }
+    h1 ^= (b.gx << 8) ^ b.gz;
+    h1 = Math.imul(h1, 16777619);
+  }
+  return `${world.width}x${world.height}:${tileCount}:${buildingCount}:${h1 >>> 0}`;
+};
+
 export const deriveVillageFeatures = (
   world: VillageWorld
 ): DerivedVillageFeatures => {
+  const fingerprint = villageFeaturesFingerprint(world);
+  const cached = villageFeaturesCache.get(world);
+  if (cached && cached.fingerprint === fingerprint) return cached.features;
   const buildingsByCell = new Map<string, VillageBuilding>();
   for (const building of Object.values(world.buildings)) {
     buildingsByCell.set(tileKey(building.gx, building.gz), building);
@@ -1538,7 +1635,7 @@ export const deriveVillageFeatures = (
   shorelines.sort(compareGrid);
   const lanterns = [...lanternsByCell.values()].sort(compareGrid);
 
-  return {
+  const features: DerivedVillageFeatures = {
     bridges,
     gates,
     pathMasks,
@@ -1547,4 +1644,6 @@ export const deriveVillageFeatures = (
     shorelines,
     lanterns,
   };
+  villageFeaturesCache.set(world, { fingerprint, features });
+  return features;
 };

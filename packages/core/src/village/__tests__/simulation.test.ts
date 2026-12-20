@@ -626,17 +626,28 @@ describe("village flow simulation", () => {
     );
   });
 
-  it("scores a harmony bonus when the cottage matches the destination", () => {
+  it("awards one point when the cottage matches the destination", () => {
     const sim = firstDelivery(flowWorld("terracotta"));
-    expect(sim.servedCount).toBe(2);
+    expect(sim.servedCount).toBe(1);
     expect(sim.recentDeliveries[0]).toMatchObject({
       gx: 5,
       gz: 2,
       color: "terracotta",
-      points: 2,
-      harmony: true,
+      points: 1,
+      harmony: false,
       plaza: false,
     });
+  });
+
+  it("does not send a household whose frontage tile holds flowers", () => {
+    const world = flowWorld("terracotta");
+    world.tiles[tileKey(1, 3)] = tile({ foliage: "flowers" });
+    let sim = createVillageSimState();
+    for (let step = 0; step < 80; step += 1) {
+      sim = stepVillageSim(sim, world, 0.25);
+    }
+    expect(sim.agents).toEqual([]);
+    expect(sim.servedCount).toBe(0);
   });
 
   it("keeps at most two villagers per cottage and waits out the cooldown", () => {
@@ -732,28 +743,28 @@ describe("village flow simulation", () => {
     });
   };
 
-  it("adds a plaza bonus when a destination opens onto a three-way path", () => {
+  it("awards one point even when a destination opens onto a three-way path", () => {
     const matched = firstDelivery(plazaWorld("terracotta"));
-    expect(matched.servedCount).toBe(3);
+    expect(matched.servedCount).toBe(1);
     expect(matched.recentDeliveries[0]).toMatchObject({
-      points: 3,
-      harmony: true,
-      plaza: true,
+      points: 1,
+      harmony: false,
+      plaza: false,
       color: "terracotta",
       gx: 5,
       gz: 2,
     });
 
     const mismatched = firstDelivery(plazaWorld("sage"));
-    expect(mismatched.servedCount).toBe(2);
+    expect(mismatched.servedCount).toBe(1);
     expect(mismatched.recentDeliveries[0]).toMatchObject({
-      points: 2,
+      points: 1,
       harmony: false,
-      plaza: true,
+      plaza: false,
     });
   });
 
-  it("houses a third villager when pines stand beside the cottage", () => {
+  it("keeps the base capacity when pines stand beside the cottage", () => {
     const tiles: Record<string, VillageTile> = {};
     for (let gx = 1; gx <= 16; gx += 1) {
       tiles[tileKey(gx, 2)] = tile({ hasPath: true });
@@ -769,7 +780,7 @@ describe("village flow simulation", () => {
         market: building("market", 17, 2, "market"),
       },
     });
-    expect(getCottageCapacity(world, cottage)).toBe(3);
+    expect(getCottageCapacity(world, cottage)).toBe(2);
 
     const diagonalOnly = makeWorld({
       mode: "flow",
@@ -796,9 +807,9 @@ describe("village flow simulation", () => {
     };
     for (let step = 0; step < 12; step += 1) {
       sim = stepVillageSim(sim, world, 0.25);
-      expect(sim.agents.length).toBeLessThanOrEqual(3);
+      expect(sim.agents.length).toBeLessThanOrEqual(2);
     }
-    expect(sim.agents).toHaveLength(3);
+    expect(sim.agents).toHaveLength(2);
     expect(sim.agents.every((agent) => agent.homeId === "cottage")).toBe(true);
   });
 
@@ -998,7 +1009,7 @@ describe("village diagnostics", () => {
     expect(splitDiagnostics.summary).toContain("no bottlenecks");
   });
 
-  it("counts pine capacity, mill auras, and plaza hubs", () => {
+  it("reports base cottage capacity, no mill auras, and plaza hubs", () => {
     const tiles: Record<string, VillageTile> = {};
     tiles[tileKey(0, 1)] = tile({ foliage: "trees" });
     paintPath(tiles, [
@@ -1020,22 +1031,22 @@ describe("village diagnostics", () => {
       },
     });
     const diagnostics = inspectVillageDiagnostics(world);
-    expect(getCottageCapacity(world, pineCottage)).toBe(3);
+    expect(getCottageCapacity(world, pineCottage)).toBe(2);
     expect(getCottageCapacity(world, plainCottage)).toBe(2);
-    expect(isNearWindmill(world, pineCottage.gx, pineCottage.gz)).toBe(true);
+    expect(isNearWindmill(world, pineCottage.gx, pineCottage.gz)).toBe(false);
     expect(isNearWindmill(world, plainCottage.gx, plainCottage.gz)).toBe(false);
     expect(isNearWindmill(world, 4, 4)).toBe(false);
     expect(diagnostics).toMatchObject({
-      cottageCapacity: 5,
-      pineBoostedCottages: 1,
-      millBoostedCottages: 1,
+      cottageCapacity: 4,
+      pineBoostedCottages: 0,
+      millBoostedCottages: 0,
       plazaDestinations: 1,
     });
   });
 });
 
-describe("village movement auras", () => {
-  it("walks 35% faster from a mill cottage or while standing in the aura", () => {
+describe("village movement speed", () => {
+  it("walks at the same pace near a mill as anywhere else", () => {
     const tiles: Record<string, VillageTile> = {};
     paintPath(tiles, [
       [10, 10],
@@ -1053,8 +1064,8 @@ describe("village movement auras", () => {
         market: building("market", 18, 18, "market", "ochre"),
       },
     });
-    expect(isNearWindmill(sentFromMill, 0, 0)).toBe(true);
-    expect(isNearWindmill(sentFromMill, 2, 3)).toBe(true);
+    expect(isNearWindmill(sentFromMill, 0, 0)).toBe(false);
+    expect(isNearWindmill(sentFromMill, 2, 3)).toBe(false);
     expect(isNearWindmill(sentFromMill, 4, 1)).toBe(false);
     expect(isNearWindmill(sentFromMill, 10, 10)).toBe(false);
 
@@ -1080,7 +1091,7 @@ describe("village movement auras", () => {
     );
     expect(
       dispatched.agents.find((agent) => agent.id === "near")?.segmentT
-    ).toBeCloseTo(1.05 * 0.25 * MILL_SPEED_MULTIPLIER, 5);
+    ).toBeCloseTo(1.05 * 0.25, 5);
     expect(
       dispatched.agents.find((agent) => agent.id === "far")?.segmentT
     ).toBeCloseTo(1.05 * 0.25, 5);
@@ -1112,7 +1123,7 @@ describe("village movement auras", () => {
       0.25
     );
     expect(walked.agents.find((agent) => agent.id === "aura")?.segmentT).toBeCloseTo(
-      1.05 * 0.25 * MILL_SPEED_MULTIPLIER,
+      1.05 * 0.25,
       5
     );
     expect(
@@ -1170,7 +1181,7 @@ describe("village movement auras", () => {
     expect(onPath.bottlenecks[0]?.isBridge).toBe(false);
   });
 
-  it("widens a second-story windmill aura and speeds villagers by half", () => {
+  it("does not widen a second-story windmill aura or speed villagers", () => {
     const tiles: Record<string, VillageTile> = {};
     paintPath(tiles, [
       [10, 10],
@@ -1184,7 +1195,7 @@ describe("village movement auras", () => {
         mill: building("mill", 1, 1, "mill", "sage", 2),
       },
     });
-    expect(isNearWindmill(world, 4, 1)).toBe(true);
+    expect(isNearWindmill(world, 4, 1)).toBe(false);
     expect(isNearWindmill(world, 5, 1)).toBe(false);
     const walked = stepVillageSim(
       {
@@ -1200,7 +1211,7 @@ describe("village movement auras", () => {
       world,
       0.25
     );
-    expect(walked.agents[0]?.segmentT).toBeCloseTo(1.05 * 0.25 * 1.5, 5);
+    expect(walked.agents[0]?.segmentT).toBeCloseTo(1.05 * 0.25, 5);
   });
 });
 
@@ -1309,7 +1320,7 @@ describe("watchtower ammo and carried cargo", () => {
 });
 
 describe("level 2 building upgrades", () => {
-  it("houses one more villager in a second-story cottage", () => {
+  it("keeps catalog capacity on second-story and pine-side cottages", () => {
     const tiles: Record<string, VillageTile> = {};
     tiles[tileKey(0, 1)] = tile({ foliage: "trees" });
     const plain = building("plain", 5, 5, "cottage", "sage", 2);
@@ -1318,12 +1329,12 @@ describe("level 2 building upgrades", () => {
       tiles,
       buildings: { plain, pine },
     });
-    expect(getCottageCapacity(world, plain)).toBe(3);
-    expect(getCottageCapacity(world, pine)).toBe(4);
+    expect(getCottageCapacity(world, plain)).toBe(2);
+    expect(getCottageCapacity(world, pine)).toBe(2);
     expect(getCottageCapacity(world, { ...plain, floors: 1 })).toBe(2);
   });
 
-  it("scores an extra coin when the market has a second floor", () => {
+  it("awards one point when the market has a second floor", () => {
     const tiles: Record<string, VillageTile> = {};
     paintPath(tiles, [
       [2, 2],
@@ -1354,9 +1365,9 @@ describe("level 2 building upgrades", () => {
     for (let step = 0; step < 80 && sim.servedCount === 0; step += 1) {
       sim = stepVillageSim(sim, world, 0.25);
     }
-    expect(sim.servedCount).toBe(2);
+    expect(sim.servedCount).toBe(1);
     expect(sim.recentDeliveries[0]).toMatchObject({
-      points: 2,
+      points: 1,
       harmony: false,
       plaza: false,
       cargo: "coins",

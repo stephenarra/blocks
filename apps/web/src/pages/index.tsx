@@ -13,18 +13,24 @@ export default function Home() {
             Build with Blocks
           </h1>
           <p className="mt-4 max-w-md text-lg text-slate-600">
-            Shape a sunlit village diorama by hand, then share a link so friends
-            can co-build the same island.
+            Build in Studio, jump into a game solo, or start a party with
+            friends and play together.
           </p>
           <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Link href="/village" className={buttonVariants({ size: "lg" })}>
-              Play Village
+            <Link href="/dashboard" className={buttonVariants({ size: "lg" })}>
+              Block Studio
             </Link>
             <Link
-              href="/dashboard"
+              href="/games"
               className={buttonVariants({ variant: "outline", size: "lg" })}
             >
-              Block Studio
+              Play Games
+            </Link>
+            <Link
+              href="/village"
+              className={buttonVariants({ variant: "outline", size: "lg" })}
+            >
+              Play Village
             </Link>
           </div>
         </div>

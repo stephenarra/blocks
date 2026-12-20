@@ -1,8 +1,33 @@
 # Blocks Core Primitives & Modular Architecture
 
-This document defines the canonical, zero-legacy abstractions in **Blocks** (`SceneState` schema `version: 3`, `YJS_ROOT_MAP = "scene"`). Every feature, experience profile, physics behavior, wire/logic graph, game mode, and third-party integration plugs into typed registries rather than hardcoding into a single editor.
+Blocks has two document families. Construction profiles share the editor scene. Cozy Village has its own local world model on `/village` and steps deterministic `WorldSim` rules from core. Both use headless domain code and explicit mutation paths.
 
 > **Golden Rule**: All domain schemas, commands, spatial math, capability profiles, and registries live in [`packages/core`](../packages/core) (zero-UI, runtime-agnostic). `apps/web` composes headless behaviors into thin UI shells and simulates them; `apps/ws-server` synchronizes and orchestrates rooms.
+
+---
+
+## Experience boundaries
+
+**Package location and scope are separate decisions.** A rule belongs in `@blocks/core` when it must run without the UI. Promote it to a shared primitive when independent consumers need the same semantics. Start with a concrete mechanic in its owning domain and test it there.
+
+| Owner | Contract | Examples |
+| --- | --- | --- |
+| Shared infrastructure | Runtime-independent operations with no knowledge of a game's goals | Registries, validation, deterministic math, serialization helpers |
+| Construction editor | [SceneState](../packages/core/src/schema.ts) v3, Yjs root `scene`, `Command` | Parts, assemblies, bounds, sockets, wires and profile capabilities |
+| Cozy Village | Local terrain world ([world.ts](../apps/web/src/village-engine/world.ts), `localStorage` key `blocks.village.v1`) + `WorldSim` ([worldSim.ts](../packages/core/src/village/worldSim.ts), [personalities.ts](../packages/core/src/village/personalities.ts)) | Terrain painting, building stacks, critter life, species territories, personalities, seasons, trade, raids and tension |
+| Web interfaces | Render state and dispatch domain actions | Village build tools, camera, HUD and Hero Studio; block tools and selection inspector in Studio |
+
+Switching construction profiles preserves the source scene, including wires hidden by a simpler interface. The village sandbox is local-only and does not use editor commands or Yjs rooms for now; never project its residents into editor parts or route Village mutations through editor commands.
+
+### Rules for extending the platform
+
+- **Inspection.** A domain detects its own stalls. For example, pathfinding can identify an unreachable market and circuit evaluation can identify a missing input. If both need a common inspection API, share a stable code, subject ID, severity and optional related IDs. Keep detection, recovery actions and wording local. Derive transient observations from simulation state so stale warnings do not survive a reload.
+- **Space.** Construction bounds constrain placement. Village owns clearing discovery, access conditions and rewards. Share deterministic region queries only when coordinate and boundary semantics agree. An existing world must remain usable when progression is introduced.
+- **Settings.** Each experience defines defaults, accepted values and migration behavior. Keep personal display preferences local. Settings that affect a shared simulation require an authoritative synchronized value. A room change must respect session permissions.
+- **Content.** A pack loader can validate manifest identity, version and dependencies. The receiving domain validates entries before registration. Reject incompatible data without partially installing it. Treat community content as data, never executable code.
+- **Portability.** Use an explicit adapter for each supported source and destination. Check access, validate the payload and create a copy through the destination's commands. A playable Lab remix must preserve its functional connections. Shared village visits and cross-player transfers are not implemented yet and need their own access checks when added.
+
+For the [product roadmap](VISION.md#delivery-order), test each loop independently. Include stalled and recovered states, save round trips, and checks that a Studio feature leaves other construction profiles unchanged. For adapters, also test invalid input and source preservation.
 
 ---
 
@@ -17,7 +42,7 @@ Every catalog in Blocks uses `createRegistry<T>(initialItems, getKey, defaultKey
 - **`Behavior`** (`packages/core/src/behaviors.ts`): Attachable runtime mechanic on any `Part` or `Assembly` (`patrol`, `spinner`, `thruster`, `wheel`, `bumper`, `turret`, `path_follow`, `health`, `sensor`, `switch`, `logic_gate`, `clock`, `delay`, `piston`, `spawner`).
 - **`Rig`** (`packages/core/src/rigs.ts`): Procedural visual joint animation (`spin`, `swing`, `bob`, `tilt`).
 - **`Capability`** (`packages/core/src/experiences.ts`): Workspace tools, camera rigs, and engine systems enabled by an experience (`face_snap`, `socket_snap`, `wire_connect`, `rapier_physics`, `environment_forces`, `yjs_cobuild`, `two_channel_arena`).
-- **`Experience`** (`packages/core/src/modes/experiences.ts`): A declarative `ExperienceProfile` (`lite`, `shipyard`, `gauntlet`, `defense`, `party`, `scrapyard_rumble`, `toybox`, `studio`, `engineering`) grouped by `family` (`design`, `strategy`, `learning`) and `variant`. `dockPolicy(profile)` projects the shared dock. Capability catalogs and part allow-lists are planned, not implemented.
+- **`Experience`** (`packages/core/src/modes/experiences.ts`): A declarative `ExperienceProfile` (`lite`, `shipyard`, `gauntlet`, `defense`, `party`, `scrapyard_rumble`, `toybox`, `studio`) grouped by `family` (`design`, `strategy`, `learning`) and `variant`. `dockPolicy(profile)` projects the shared dock. Capability catalogs and part allow-lists are planned, not implemented.
 
 ---
 
@@ -33,7 +58,7 @@ Inspired by `@ui-sdk/core` and Unity's component model, Blocks cleanly separates
 3. **Layer 3 — Stage (Optional)**: World course/arena, launchpad, moving hazards, goals, camera presets (`Focus Pad` ↔ `Scout Course`), and multiplayer rules (`GameMode`).
 4. **Layer 4 — Shell (`ShellMode`: `"studio" | "workshop" | "spectator"`)**: The UI chrome around the canvas — full Studio dock (no artificial Lite/Studio toggle), constrained Workshop dock driven by a Stage's part budget, or Play-only/Broadcast HUD.
 
-Each of the 9 experiences is a declarative `ExperienceProfile` in `experienceProfileRegistry` (`packages/core/src/modes/experiences.ts`). Ids and routes stay stable. `family` and `variant` group them into three shells over the same scene primitives:
+Each of the 8 experiences is a declarative `ExperienceProfile` in `experienceProfileRegistry` (`packages/core/src/modes/experiences.ts`). Ids and routes stay stable. `family` and `variant` group them into three shells over the same scene primitives:
 
 | Family | Variant | Profile ids | Routes |
 | :--- | :--- | :--- | :--- |
@@ -41,7 +66,6 @@ Each of the 9 experiences is a declarative `ExperienceProfile` in `experiencePro
 | `strategy` | `trials` | `lite` | `/workshop` |
 | `strategy` | `ship` | `shipyard` | `/workshop?mode=shipyard` |
 | `strategy` | `arena` | `party`, `defense`, `scrapyard_rumble` | `/games`, `/defense`, `/games` |
-| `learning` | `circuits` | `engineering` | `/dashboard` |
 | `learning` | `mechanics` | `gauntlet` | `/gauntlet` |
 
 ```ts
@@ -52,10 +76,9 @@ export type ExperienceVariant =
   | "trials"
   | "ship"
   | "arena"
-  | "circuits"
   | "mechanics";
 
-export type DockPieceSet = "shapes" | "trial" | "ship" | "circuit" | "mechanic";
+export type DockPieceSet = "shapes" | "trial" | "ship" | "mechanic";
 
 export interface DockPolicy {
   swatches: boolean;
@@ -95,7 +118,7 @@ export interface ExperienceProfile {
 
 - `swatches` and `reveal.materials` are on for `family: "design"` only.
 - `proportion` mirrors `allowSubGrid`. `reveal.layers` mirrors `allowLayers`. `reveal.wires` mirrors `allowWires`.
-- `pieceSet` follows `variant`: `studio` → `shapes`, `trials` and `arena` → `trial`, `ship` → `ship`, `circuits` → `circuit`, `mechanics` → `mechanic`. Arena reuses the Trials piece set.
+- `pieceSet` follows `variant`: `studio` → `shapes`, `trials` and `arena` → `trial`, `ship` → `ship`, `mechanics` → `mechanic`. Arena reuses the Trials piece set.
 - `gestures` are always `place`, `pull`, and `erase`.
 - `reveal.inspector` is on for Design and Learning. Strategy workshops keep diagnostics outside the dock.
 - `reveal.symmetry` is on for Design and Strategy. Learning does not surface a symmetry control.
@@ -159,10 +182,10 @@ export const SceneStateSchema = z.object({
 
 - Coordinates are centered around `(0, 0, 0)` with the ground plane at `y = -0.5`.
 - When `bounds === null`, the canvas is unbounded horizontally (`y >= 0`) and spatial chunks allocate on demand.
-- **Typed Sockets (`packages/core/src/sockets.ts`)**: `PartPort` (`normal`, `kind`, `accepts`), `OpenSocket`, and `analyzeShipDiagnostics` provide deterministic magnetic port mating, connectivity/stability checks, and blocked-exhaust/imbalance diagnostics across Lite, Shipyard, Engineering Lab, and Party modes.
+- **Typed Sockets (`packages/core/src/sockets.ts`)**: `PartPort` (`normal`, `kind`, `accepts`), `OpenSocket`, and `analyzeShipDiagnostics` provide deterministic magnetic port mating, connectivity/stability checks, and blocked-exhaust/imbalance diagnostics across Lite, Shipyard, and Party modes.
 - **Assembly topology** (`buildAssemblyTopology` in `packages/core/src/sockets.ts`) derives two relationships for unit-grid socket builds. Grid adjacency supports rendering decisions such as joining coplanar wings. Compatible opposing structural, mount, axle, or pin ports define structural mates, which Shipyard diagnostics traverse to find the parts attached to the core. Shipyard and Lite renderers consume the adjacency query. In `apps/web`, appearance rules resolve per-part shapes from topology before the geometry builders create or retrieve a mesh. The topology is recreated from the current parts after edits or detachment.
 - **Snap policy**: Lite and Shipyard use the same topology queries for occupied cells and mirror targets. Lite selects exposed faces using its mount and auto-rotation rules. Shipyard selects compatible typed ports and adds exhaust and muzzle clearance feedback. Rocket Run accepts the current parts and an attachment policy. It uses that policy at launch and after impact so the runner preserves the builder’s connections.
-- **Wires & Netlists (`packages/core/src/codecs/netlist.ts`)**: `wires` connect `Part` ports across `"signal"`, `"power"`, and `"mechanical"` domains, enabling kids' logic/engineering labs and programmable multiplayer contraptions in the exact same Yjs document.
+- **Wires & Netlists (`packages/core/src/codecs/netlist.ts`)**: `wires` connect `Part` ports across `"signal"`, `"power"`, and `"mechanical"` domains, enabling programmable multiplayer contraptions in the exact same Yjs document.
 
 ---
 

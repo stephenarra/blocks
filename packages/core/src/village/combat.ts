@@ -1,5 +1,5 @@
 import { getBuildingSpec } from "./catalog";
-import { getLandmarkSummary } from "./landmarks";
+import { nextLandStep } from "./pathfinding";
 import {
   elevationToWorldY,
   getTileAt,
@@ -15,14 +15,13 @@ import {
 } from "./schema";
 
 /**
- * Pure dusk siege.
+ * Legacy shared-room dusk siege.
  *
  * Pastoral threats gather at the water's edge through the day, then
  * come ashore at dusk: mist on the roads, bramble against the walls,
- * crows over the roofs, and surge along the brook. Watchtowers spend
+ * crows over the roofs, and surge along the brook. Stone towers spend
  * ammo to answer them. Walls and gates hold until their hit points fall.
- * The village simulation calls `stepVillageCombat` after resupply
- * runners have topped up tower magazines.
+ * Local Play does not step this system; shared rooms retain it.
  */
 
 export const WALL_MAX_HP = 4;
@@ -32,7 +31,7 @@ export const TOWER_BASE_RANGE = 4.5;
 export const TOWER_LV2_RANGE = 5.5;
 export const TOWER_BASE_COOLDOWN = 1.1;
 export const TOWER_LV2_COOLDOWN = 0.8;
-/** Extra watchtower range when the tower tile sits at elevation 2 or 3. */
+/** Extra tower range when the tower tile sits at elevation 2 or 3. */
 export const TOWER_HIGH_GROUND_RANGE_BONUS = 1.25;
 export const BOLT_FLIGHT_SEC = 0.28;
 export const BREACH_EVENT_TTL_SEC = 3.5;
@@ -87,14 +86,14 @@ const THREAT_LABELS: Record<PastoralThreatKind, string> = {
   mist: "Twilight Mist",
   bramble: "Bramble-Tumble",
   crows: "Crow Flock",
-  surge: "Brook Surge",
+  surge: "River Surge",
 };
 
 const THREAT_HINTS: Record<PastoralThreatKind, string> = {
-  mist: "Follows roads · Blocked by walls",
-  bramble: "Heavy · Stalled by walls",
+  mist: "Crosses open meadow · Stopped by cliffs and walls",
+  bramble: "Chews through walls · Cannot climb cliffs",
   crows: "Flies over walls · Targets mills",
-  surge: "Rushes brook · Watch riverbanks",
+  surge: "Rushes river · Watch riverbanks",
 };
 
 export const getThreatKindLabel = (kind: PastoralThreatKind): string =>
@@ -279,7 +278,7 @@ export interface VillageCombatLimits {
 
 /**
  * Hit points and magazine size for a building.
- * A second-story watchtower holds two extra rounds and two extra hit points.
+ * A second-story stone tower holds two extra rounds and two extra hit points.
  */
 export const getBuildingCombatLimits = (
   building: Pick<VillageBuilding, "kind" | "floors">
@@ -755,83 +754,90 @@ const closestBuilding = (
   return best;
 };
 
+const sharesLand = (
+  world: VillageWorld,
+  raider: VillageRaider,
+  gx: number,
+  gz: number,
+  wallHp: Record<string, number>,
+  bridgeHp: Record<string, number>
+): boolean => {
+  if (raider.gx === gx && raider.gz === gz) return true;
+  return (
+    nextLandStep(
+      world,
+      { gx: raider.gx, gz: raider.gz },
+      { gx, gz },
+      wallHp,
+      bridgeHp,
+      BRIDGE_MAX_HP,
+      true
+    ) !== null
+  );
+};
+
+const skyClosedOver = (
+  world: VillageWorld,
+  gx: number,
+  gz: number
+): boolean => {
+  for (let dz = -1; dz <= 1; dz += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dz === 0) continue;
+      const nx = gx + dx;
+      const nz = gz + dz;
+      if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
+      if (getTileAt(world, nx, nz).foliage === "trees") return true;
+    }
+  }
+  return false;
+};
+
 const findRaidTarget = (
   world: VillageWorld,
   raider: VillageRaider,
-  buildingHp: Record<string, number>
-): VillageBuilding | null =>
-  closestBuilding(world, raider.worldX, raider.worldZ, RAID_TARGETS, buildingHp) ??
-  closestBuilding(world, raider.worldX, raider.worldZ, TOWN_CENTER_KIND, buildingHp) ??
-  closestBuilding(world, raider.worldX, raider.worldZ, null, buildingHp);
-
-/**
- * Lightweight 20x20 grid Dijkstra for ground raiders so they genuinely funnel
- * across intact bridges, follow roads, and route around walls unless the
- * chokepoint is sealed (in which case they march up and chew through the wall).
- */
-const nextGridStepToward = (
-  world: VillageWorld,
-  fromGx: number,
-  fromGz: number,
-  goalGx: number,
-  goalGz: number,
+  buildingHp: Record<string, number>,
   wallHp: Record<string, number>,
   bridgeHp: Record<string, number>
-): { gx: number; gz: number } | null => {
-  if (fromGx === goalGx && fromGz === goalGz) return null;
-  const startKey = tileKey(fromGx, fromGz);
-  const goalKey = tileKey(goalGx, goalGz);
-  const dist = new Map<string, number>([[startKey, 0]]);
-  const parent = new Map<string, string>();
-  const open: Array<{ gx: number; gz: number; cost: number }> = [
-    { gx: fromGx, gz: fromGz, cost: 0 },
-  ];
-
-  while (open.length > 0) {
-    let bestIdx = 0;
-    for (let i = 1; i < open.length; i += 1) {
-      if (open[i]!.cost < open[bestIdx]!.cost) bestIdx = i;
-    }
-    const cur = open.splice(bestIdx, 1)[0]!;
-    const curKey = tileKey(cur.gx, cur.gz);
-    if (cur.cost > (dist.get(curKey) ?? Infinity)) continue;
-    if (curKey === goalKey) break;
-
-    for (const step of CARDINALS) {
-      const nx = cur.gx + step.dx;
-      const nz = cur.gz + step.dz;
-      if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-      const nKey = tileKey(nx, nz);
-      const tile = getTileAt(world, nx, nz);
-
-      let stepCost = 1;
-      if (tile.terrain === "water") {
-        if (!tile.hasPath || (bridgeHp[nKey] ?? BRIDGE_MAX_HP) <= 0) {
-          continue;
-        }
-        stepCost = 0.95;
-      } else if (tile.hasWall && (wallHp[nKey] ?? 0) > 0) {
-        // Prefer an adjacent open gate (1-tile detour), but chew through walls blocking the lane.
-        stepCost = 2.5;
-      } else if (tile.hasPath) {
-        stepCost = 0.85;
+): VillageBuilding | null => {
+  const pick = (
+    kinds: ReadonlySet<VillageBuilding["kind"]> | null
+  ): VillageBuilding | null => {
+    let best: VillageBuilding | null = null;
+    let bestDist = Infinity;
+    const buildings = Object.values(world.buildings).sort((a, b) =>
+      a.id.localeCompare(b.id)
+    );
+    for (const building of buildings) {
+      if (kinds && !kinds.has(building.kind)) continue;
+      if (!isBuildingIntact(building, buildingHp)) continue;
+      if (
+        !sharesLand(
+          world,
+          raider,
+          building.gx,
+          building.gz,
+          wallHp,
+          bridgeHp
+        )
+      ) {
+        continue;
       }
-
-      const nextCost = cur.cost + stepCost;
-      if (nextCost + 1e-6 < (dist.get(nKey) ?? Infinity)) {
-        dist.set(nKey, nextCost);
-        parent.set(nKey, curKey);
-        open.push({ gx: nx, gz: nz, cost: nextCost });
+      const [bx, bz] = gridToWorldXZ(
+        building.gx,
+        building.gz,
+        world.width,
+        world.height
+      );
+      const dist = (bx - raider.worldX) ** 2 + (bz - raider.worldZ) ** 2;
+      if (dist < bestDist) {
+        best = building;
+        bestDist = dist;
       }
     }
-  }
-
-  if (!parent.has(goalKey)) return null;
-  let stepKey = goalKey;
-  while (parent.get(stepKey) && parent.get(stepKey) !== startKey) {
-    stepKey = parent.get(stepKey)!;
-  }
-  return parseTileKey(stepKey);
+    return best;
+  };
+  return pick(RAID_TARGETS) ?? pick(null);
 };
 
 const poseRaider = (
@@ -899,7 +905,7 @@ const buildingXZ = (
 ): [number, number] =>
   gridToWorldXZ(building.gx, building.gz, world.width, world.height);
 
-type PursuitFlight = "ground" | "fly" | "surge";
+type PursuitFlight = "ground" | "fly" | "surge" | "mist";
 
 const stepTowardBrook = (
   raider: VillageRaider,
@@ -1026,7 +1032,22 @@ const chaseTarget = (
     }
     const probeKey = tileKey(probe.gx, probe.gz);
     const probeTile = getTileAt(world, probe.gx, probe.gz);
-    if (probeTile.hasWall && (wallHp[probeKey] ?? 0) > 0) {
+    if (blocks && probeTile.elevation >= 2) {
+      return {
+        raider: poseRaider(aimed, world, heading, dt),
+        breached: false,
+        target,
+      };
+    }
+    const gate = flight === "mist" && probeTile.hasPath;
+    if (probeTile.hasWall && (wallHp[probeKey] ?? 0) > 0 && !gate) {
+      if (flight === "mist") {
+        return {
+          raider: poseRaider(aimed, world, heading, dt),
+          breached: false,
+          target,
+        };
+      }
       return {
         raider: biteWall(aimed, world, wallHp, probeKey, heading, dt),
         breached: false,
@@ -1049,7 +1070,21 @@ const chaseTarget = (
   if (blocks) {
     const landKey = tileKey(land.gx, land.gz);
     const landTile = getTileAt(world, land.gx, land.gz);
-    if (landTile.hasWall && (wallHp[landKey] ?? 0) > 0) {
+    if (landTile.elevation >= 2) {
+      return {
+        raider: poseRaider(aimed, world, heading, dt),
+        breached: false,
+        target,
+      };
+    }
+    if (landTile.hasWall && (wallHp[landKey] ?? 0) > 0 && !(flight === "mist" && landTile.hasPath)) {
+      if (flight === "mist") {
+        return {
+          raider: poseRaider(aimed, world, heading, dt),
+          breached: false,
+          target,
+        };
+      }
       return {
         raider: biteWall(aimed, world, wallHp, landKey, heading, dt),
         breached: false,
@@ -1119,7 +1154,7 @@ const pursueRaider = (
   bridgeHp: Record<string, number>,
   dt: number
 ): Pursuit => {
-  const target = findRaidTarget(world, raider, buildingHp);
+  const target = findRaidTarget(world, raider, buildingHp, wallHp, bridgeHp);
   if (!target) return idlePursuit(raider, world, dt);
   const kind = readThreatKind(raider.threatKind);
   if (kind === "bramble") {
@@ -1137,18 +1172,34 @@ const pursueRaider = (
       "ground"
     );
   }
-  const step = nextGridStepToward(
+  const goal = { gx: target.gx, gz: target.gz };
+  const step = nextLandStep(
     world,
-    raider.gx,
-    raider.gz,
-    target.gx,
-    target.gz,
+    { gx: raider.gx, gz: raider.gz },
+    goal,
     wallHp,
-    bridgeHp
+    bridgeHp,
+    BRIDGE_MAX_HP,
+    false
   );
-  const [tx, tz] = step
-    ? gridToWorldXZ(step.gx, step.gz, world.width, world.height)
-    : buildingXZ(world, target);
+  if (!step) {
+    const [bx, bz] = buildingXZ(world, target);
+    if (Math.hypot(bx - raider.worldX, bz - raider.worldZ) <= BREACH_RANGE) {
+      return chaseTarget(
+        raider,
+        world,
+        wallHp,
+        bridgeHp,
+        dt,
+        target,
+        bx,
+        bz,
+        "mist"
+      );
+    }
+    return idlePursuit({ ...raider, targetId: target.id }, world, dt);
+  }
+  const [tx, tz] = gridToWorldXZ(step.gx, step.gz, world.width, world.height);
   return chaseTarget(
     raider,
     world,
@@ -1158,7 +1209,7 @@ const pursueRaider = (
     target,
     tx,
     tz,
-    "ground"
+    "mist"
   );
 };
 
@@ -1166,12 +1217,40 @@ const findCrowTarget = (
   world: VillageWorld,
   raider: VillageRaider,
   buildingHp: Record<string, number>
-): VillageBuilding | null =>
-  closestBuilding(world, raider.worldX, raider.worldZ, CROW_MILL, buildingHp) ??
-  closestBuilding(world, raider.worldX, raider.worldZ, CROW_MARKET, buildingHp) ??
-  closestBuilding(world, raider.worldX, raider.worldZ, CROW_COTTAGE, buildingHp) ??
-  closestBuilding(world, raider.worldX, raider.worldZ, TOWN_CENTER_KIND, buildingHp) ??
-  closestBuilding(world, raider.worldX, raider.worldZ, null, buildingHp);
+): VillageBuilding | null => {
+  const groups: readonly (ReadonlySet<VillageBuilding["kind"]> | null)[] = [
+    CROW_MILL,
+    CROW_MARKET,
+    CROW_COTTAGE,
+    TOWN_CENTER_KIND,
+    null,
+  ];
+  const buildings = Object.values(world.buildings).sort((a, b) =>
+    a.id.localeCompare(b.id)
+  );
+  for (const kinds of groups) {
+    let best: VillageBuilding | null = null;
+    let bestDist = Infinity;
+    for (const building of buildings) {
+      if (kinds && !kinds.has(building.kind)) continue;
+      if (!isBuildingIntact(building, buildingHp)) continue;
+      if (skyClosedOver(world, building.gx, building.gz)) continue;
+      const [bx, bz] = gridToWorldXZ(
+        building.gx,
+        building.gz,
+        world.width,
+        world.height
+      );
+      const dist = (bx - raider.worldX) ** 2 + (bz - raider.worldZ) ** 2;
+      if (dist < bestDist) {
+        best = building;
+        bestDist = dist;
+      }
+    }
+    if (best) return best;
+  }
+  return null;
+};
 
 const pursueCrows = (
   raider: VillageRaider,
@@ -1182,7 +1261,7 @@ const pursueCrows = (
   dt: number
 ): Pursuit => {
   const target = findCrowTarget(world, raider, buildingHp);
-  if (!target) return idlePursuit(raider, world, dt);
+  if (!target) return idlePursuit({ ...raider, targetId: null }, world, dt);
   const [tx, tz] = buildingXZ(world, target);
   return chaseTarget(
     raider,
@@ -1200,7 +1279,9 @@ const pursueCrows = (
 const findSurgeBuilding = (
   world: VillageWorld,
   raider: VillageRaider,
-  buildingHp: Record<string, number>
+  buildingHp: Record<string, number>,
+  wallHp: Record<string, number>,
+  bridgeHp: Record<string, number>
 ): VillageBuilding | null => {
   let best: VillageBuilding | null = null;
   let bestDist = Infinity;
@@ -1211,6 +1292,9 @@ const findSurgeBuilding = (
     if (!RAID_TARGETS.has(building.kind)) continue;
     if (!isBuildingIntact(building, buildingHp)) continue;
     if (!touchesWater(world, building.gx, building.gz)) continue;
+    if (!sharesLand(world, raider, building.gx, building.gz, wallHp, bridgeHp)) {
+      continue;
+    }
     const [bx, bz] = buildingXZ(world, building);
     const dist = (bx - raider.worldX) ** 2 + (bz - raider.worldZ) ** 2;
     if (dist < bestDist) {
@@ -1218,7 +1302,7 @@ const findSurgeBuilding = (
       bestDist = dist;
     }
   }
-  return best ?? findRaidTarget(world, raider, buildingHp);
+  return best ?? findRaidTarget(world, raider, buildingHp, wallHp, bridgeHp);
 };
 
 const pursueSurge = (
@@ -1229,16 +1313,21 @@ const pursueSurge = (
   bridgeHp: Record<string, number>,
   dt: number
 ): Pursuit => {
-  const target = findSurgeBuilding(world, raider, buildingHp);
-  if (!target) return idlePursuit(raider, world, dt);
-  const step = nextGridStepToward(
+  const target = findSurgeBuilding(
     world,
-    raider.gx,
-    raider.gz,
-    target.gx,
-    target.gz,
+    raider,
+    buildingHp,
     wallHp,
     bridgeHp
+  );
+  if (!target) return idlePursuit(raider, world, dt);
+  const step = nextLandStep(
+    world,
+    { gx: raider.gx, gz: raider.gz },
+    { gx: target.gx, gz: target.gz },
+    wallHp,
+    bridgeHp,
+    BRIDGE_MAX_HP
   );
   const [tx, tz] = step
     ? gridToWorldXZ(step.gx, step.gz, world.width, world.height)
@@ -1299,6 +1388,73 @@ const advanceRaider = (
     return pursueSurge(raider, world, wallHp, buildingHp, bridgeHp, dt);
   }
   return pursueRaider(raider, world, wallHp, buildingHp, bridgeHp, dt);
+};
+
+/** Long enough for one wall, bridge, or building bite to show up in a probe. */
+const DUSK_STALL_PROBE_SEC =
+  Math.max(WALL_ATTACK_SEC, BUILDING_ATTACK_SEC, BRIDGE_ATTACK_SEC) + 0.05;
+
+const recordChanged = (
+  before: Record<string, number>,
+  after: Record<string, number>
+): boolean => {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    if ((before[key] ?? 0) !== (after[key] ?? 0)) return true;
+  }
+  return false;
+};
+
+/**
+ * True when the wave is fully ashore, the village is still standing, and
+ * every raider is stuck: a probe step neither moves them nor damages a
+ * wall, bridge, or building. The web loop then ends Dusk the same way it
+ * does after a clear, instead of holding the clock until
+ * `DUSK_MAX_DURATION_SEC`.
+ */
+export const isDuskThreatStalled = (
+  combat: VillageCombatState,
+  world: VillageWorld
+): boolean => {
+  if (world.mode !== "flow" || combat.gameOver || combat.villageHearts <= 0) {
+    return false;
+  }
+  if (
+    combat.buoys.length === 0 ||
+    combat.buoys.some((buoy) => buoy.spawnedCount < buoy.raiderCount)
+  ) {
+    return false;
+  }
+  const living = combat.raiders.filter((raider) => raider.hp > 0);
+  if (living.length === 0) return false;
+
+  const wallHp = { ...combat.wallHp };
+  const buildingHp = { ...combat.buildingHp };
+  const bridgeHp = { ...combat.bridgeHp };
+  const wallBefore = { ...wallHp };
+  const bridgeBefore = { ...bridgeHp };
+
+  for (const raider of living) {
+    const pursuit = advanceRaider(
+      raider,
+      world,
+      wallHp,
+      buildingHp,
+      bridgeHp,
+      DUSK_STALL_PROBE_SEC
+    );
+    if (pursuit.breached || pursuit.bridgeCollapsedKey) return false;
+    const moved =
+      Math.hypot(
+        pursuit.raider.worldX - raider.worldX,
+        pursuit.raider.worldZ - raider.worldZ
+      ) > 1e-3 ||
+      pursuit.raider.gx !== raider.gx ||
+      pursuit.raider.gz !== raider.gz;
+    if (moved) return false;
+  }
+
+  return !recordChanged(wallBefore, wallHp) && !recordChanged(bridgeBefore, bridgeHp);
 };
 
 const raiderVitals = (
@@ -1577,17 +1733,13 @@ export const stepVillageCombat = (
     )
     .sort((a, b) => a.id.localeCompare(b.id));
 
-  const landmarkRangeBonus =
-    towers.length > 0 ? getLandmarkSummary(world).bonusTowerRange : 0;
-
   for (const tower of towers) {
     if ((draft.towerAmmo[tower.id] ?? 0) < 1) continue;
     if ((draft.towerCooldowns[tower.id] ?? 0) > 0) continue;
     const tile = getTileAt(world, tower.gx, tower.gz);
     const range =
       (tower.floors >= 2 ? TOWER_LV2_RANGE : TOWER_BASE_RANGE) +
-      (tile.elevation >= 2 ? TOWER_HIGH_GROUND_RANGE_BONUS : 0) +
-      landmarkRangeBonus;
+      (tile.elevation >= 2 ? TOWER_HIGH_GROUND_RANGE_BONUS : 0);
     const [tx, tz] = gridToWorldXZ(
       tower.gx,
       tower.gz,

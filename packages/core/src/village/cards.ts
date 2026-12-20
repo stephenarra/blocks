@@ -1,15 +1,8 @@
 import { getBuildingSpec } from "./catalog";
-import {
-  GATE_MAX_HP,
-  WALL_MAX_HP,
-  getBuildingCombatLimits,
-  type VillageCombatState,
-} from "./combat";
 import { getLandmarkSummary } from "./landmarks";
 import { bestEntryPath, buildVillagePathGraph } from "./pathfinding";
-import { computeAutoRoadCells } from "./rules";
-import { evaluateBuildingSynergies } from "./synergies";
-import { bestBuildingRotation, buildingFrontage } from "./visits";
+import { marketGardenCells } from "./gardens";
+import { bestBuildingRotation } from "./places";
 import {
   VILLAGE_COLORS,
   getBuildingAt,
@@ -43,6 +36,7 @@ export const VILLAGE_CARD_KINDS = [
   "stone_wall",
   "watchtower",
   "pine_grove",
+  "flower_bed",
   "terrace_hill",
 ] as const;
 
@@ -63,63 +57,70 @@ export const VILLAGE_CARD_DEFS: Record<VillageCardKind, VillageCardDef> = {
     label: "Cobble Path",
     maxCharges: 3,
     cost: 1,
-    subtitle: "Draw 3 road tiles · 3-way = Plaza",
+    subtitle: "A door can reach a job. The same road is a way in.",
   },
   stone_bridge: {
     kind: "stone_bridge",
     label: "Stone Bridge",
     maxCharges: 1,
-    cost: 4,
-    subtitle: "Span water · 2nd bridge clears jams",
+    cost: 3,
+    subtitle: "The far bank joins the walks. This deck is the tile the water can take.",
   },
   cottage: {
     kind: "cottage",
     label: "Cottage",
     maxCharges: 1,
     cost: 3,
-    subtitle: "2 villagers (+1 next to Pines)",
+    subtitle: "A door someone can leave from. Another household to serve.",
   },
   market: {
     kind: "market",
     label: "Market",
     maxCharges: 1,
-    cost: 5,
-    subtitle: "Trade hub (+1 Plaza, +1 color match)",
+    cost: 4,
+    subtitle: "A meeting for the doors that can arrive. The doors that cannot stay home.",
   },
   windmill: {
     kind: "windmill",
     label: "Windmill",
     maxCharges: 1,
     cost: 5,
-    subtitle: "Hub · speeds nearby villagers +35%",
+    subtitle: "Flour for whoever can reach the yard. Open sky is where crows circle.",
   },
   stone_wall: {
     kind: "stone_wall",
     label: "Stone Wall",
     maxCharges: 3,
-    cost: 3,
-    subtitle: "Fortify · Cross path for Gate (+1 Dawn)",
+    cost: 1,
+    subtitle: "Fills a gap the cliffs and the river left open. A path through the stones is a gate.",
   },
   watchtower: {
     kind: "watchtower",
-    label: "Watchtower",
+    label: "Stone Tower",
     maxCharges: 1,
-    cost: 6,
-    subtitle: "Dusk beacon (+2 Dawn prosperity)",
+    cost: 5,
+    subtitle: "A tall stone tower over the lane. Someone has to carry to it.",
   },
   pine_grove: {
     kind: "pine_grove",
-    label: "Pine Grove",
+    label: "Pine Woods",
     maxCharges: 2,
-    cost: 2,
-    subtitle: "Boosts adjacent Cottages (+1 villager)",
+    cost: 1,
+    subtitle: "Sky closes over what the trees stand against. That ground is no longer a path, a yard, or a bed.",
+  },
+  flower_bed: {
+    kind: "flower_bed",
+    label: "Flower bed",
+    maxCharges: 2,
+    cost: 1,
+    subtitle: "A bed at a door, so that resident stays home.",
   },
   terrace_hill: {
     kind: "terrace_hill",
     label: "Raise Land",
     maxCharges: 2,
-    cost: 2,
-    subtitle: "Reclaim shore or lift hill",
+    cost: 1,
+    subtitle: "A watch here sees farther. The climb is longer.",
   },
 };
 
@@ -135,15 +136,13 @@ export interface VillageCard {
 export const VILLAGE_HAND_SIZE = 3;
 
 /**
- * Thronefall-style progressive build kit for Play mode (fixed island geography —
- * no terraforming, and desire-path cobble lanes weave themselves automatically):
- * Day 1 starts with essentials (cottages, stone walls, watchtowers).
- * Surviving Dawn 1 unlocks Stone Bridges & Markets to span the brook.
- * Surviving Dawn 2 unlocks Windmills for the hilltop breeze.
+ * Shared-room progressive build kit. Local Play uses FESTIVAL_KIT with every
+ * card available from the start.
  */
 const PLAY_KIT_DAY_1: readonly VillageCardKind[] = [
   "cottage",
   "stone_wall",
+  "flower_bed",
   "watchtower",
 ];
 const PLAY_KIT_DAY_2_UNLOCKS: readonly VillageCardKind[] = [
@@ -174,11 +173,15 @@ export const getNewlyUnlockedAtDawn = (
   return [];
 };
 
-/** Single-tile coin costs for the direct Play build kit (no 3-pack charges). */
+/**
+ * Single-tile coin costs for the shared-room build kit (no 3-pack charges).
+ * Local Play places every brush card for free.
+ */
 export const PLAY_KIT_COSTS: Record<VillageCardKind, number> = {
   cobble_road: 1,
   stone_wall: 1,
   pine_grove: 1,
+  flower_bed: 1,
   terrace_hill: 1,
   cottage: 3,
   stone_bridge: 3,
@@ -189,6 +192,27 @@ export const PLAY_KIT_COSTS: Record<VillageCardKind, number> = {
 
 export const getPlayKitCost = (kind: VillageCardKind): number =>
   PLAY_KIT_COSTS[kind];
+
+const BUILDING_SELL_CARD: Record<VillageBuildingKind, VillageCardKind | null> =
+  {
+    town_center: null,
+    cottage: "cottage",
+    market: "market",
+    mill: "windmill",
+    tower: "watchtower",
+  };
+
+/** Coins returned when selling a building in Play. The Town Hall cannot be sold. */
+export const getBuildingSellRefund = (
+  building: Pick<VillageBuilding, "kind" | "floors">
+): number => {
+  const cardKind = BUILDING_SELL_CARD[building.kind];
+  if (!cardKind) return 0;
+  const base = PLAY_KIT_COSTS[cardKind];
+  const upgrade =
+    building.floors >= 2 ? getBuildingSpec(building.kind).upgradeCost : 0;
+  return Math.max(1, Math.round((base + upgrade) / 2));
+};
 export const DELIVERIES_PER_CARD = 4;
 export const EMPTY_HAND_REFILL_SEC = 4.0;
 /** Legacy card-count marker. Playing cards no longer starts Dusk. */
@@ -201,13 +225,13 @@ export const CYCLES_PER_DAWN = 1;
 /** A hand can bank at most this many card cycles between Dawns. */
 export const MAX_STORED_CYCLES = 3;
 /** Coins a new village starts with. */
-export const STARTING_COINS = 10;
+export const STARTING_COINS = 4;
 /** Coins charged to cycle a card after the free Dawn cycles are gone. */
 export const PAID_CYCLE_COST = 2;
 /** Coins awarded when Dusk ends and Dawn begins. */
-export const DAWN_COIN_BONUS = 3;
+export const DAWN_COIN_BONUS = 1;
 /** Bonus Dawn coins awarded when a Dusk wave ends with zero breaches. */
-export const CLEAN_DEFENSE_COIN_BONUS = 2;
+export const CLEAN_DEFENSE_COIN_BONUS = 0;
 
 export interface VillageDawnIncomeBreakdown {
   baseCoins: number;
@@ -267,8 +291,8 @@ export const getConnectedBuildingIds = (world: VillageWorld): Set<string> => {
 };
 
 /**
- * Thronefall-style Dawn coin payout: base allowance + road-connected intact
- * economy buildings + their spatial synergy bonuses + clean defense bonus.
+ * Shared-room Dawn coin payout: base allowance + road-connected intact
+ * buildings + landmark coins + clean defense bonus.
  * Buildings ruined during Dusk earn 0 coins that night before auto-repairing.
  */
 export const getDawnCoinBreakdown = (
@@ -282,7 +306,7 @@ export const getDawnCoinBreakdown = (
       ? ruinedBuildingIds
       : new Set(ruinedBuildingIds ?? []);
   let buildingCoins = 0;
-  let synergyCoins = 0;
+  const synergyCoins = 0;
   let connectedBuildingCount = 0;
   let unconnectedBuildingCount = 0;
   let ruinedBuildingCount = 0;
@@ -299,10 +323,7 @@ export const getDawnCoinBreakdown = (
       continue;
     }
     connectedBuildingCount += 1;
-    const raisedBonus =
-      building.floors > 1 ? (building.kind === "market" ? 2 : 1) : 0;
-    buildingCoins += base + raisedBonus;
-    synergyCoins += evaluateBuildingSynergies(world, building).totalBonusCoins;
+    buildingCoins += base;
   }
   const cleanDefenseBonus =
     breachesThisWave === 0 ? CLEAN_DEFENSE_COIN_BONUS : 0;
@@ -320,12 +341,7 @@ export const getDawnCoinBreakdown = (
     connectedBuildingCount,
     unconnectedBuildingCount,
     ruinedBuildingCount,
-    total:
-      baseCoins +
-      buildingCoins +
-      synergyCoins +
-      landmarkCoins +
-      cleanDefenseBonus,
+    total: baseCoins + buildingCoins + landmarkCoins + cleanDefenseBonus,
   };
 };
 
@@ -340,53 +356,6 @@ export const getDawnTarget = (cycleCount: number): number =>
 
 /** Dawns a run survives before the meadow becomes endless. */
 export const RUN_VICTORY_DAWN = 5;
-
-export interface VillageDawnChapter {
-  day: number;
-  title: string;
-  subtitle: string;
-}
-
-const DAWN_CHAPTERS: readonly VillageDawnChapter[] = [
-  {
-    day: 1,
-    title: "Founding",
-    subtitle: "Raise the first lane and lantern",
-  },
-  {
-    day: 2,
-    title: "The Crossing",
-    subtitle: "Span the brook and open the market",
-  },
-  {
-    day: 3,
-    title: "Harvest Mill",
-    subtitle: "Harness the hillside breeze",
-  },
-  {
-    day: 4,
-    title: "Crow Gale",
-    subtitle: "Guard the roofs against the skies",
-  },
-  {
-    day: 5,
-    title: "Solstice Siege",
-    subtitle: "Hold the meadow through the grand dusk",
-  },
-];
-
-/** Story beat for the dawn about to be played. `cycleCount` is dawns already survived. */
-export const getDawnChapter = (cycleCount: number): VillageDawnChapter => {
-  const cycle = Number.isFinite(cycleCount) ? Math.floor(cycleCount) : 0;
-  if (cycle >= RUN_VICTORY_DAWN) {
-    return {
-      day: cycle + 1,
-      title: "Endless Meadow",
-      subtitle: "Grow your storybook village freely",
-    };
-  }
-  return DAWN_CHAPTERS[Math.max(0, cycle)] ?? DAWN_CHAPTERS[0]!;
-};
 
 /**
  * Dawn prosperity already banked by fortifications:
@@ -440,11 +409,12 @@ const MILESTONE_KINDS: readonly VillageCardKind[] = [
 
 /** Weights sum to 100 and are the percent chance of each free draw. */
 const CARD_WEIGHTS: readonly { kind: VillageCardKind; weight: number }[] = [
-  { kind: "cobble_road", weight: 24 },
-  { kind: "cottage", weight: 18 },
-  { kind: "stone_wall", weight: 14 },
-  { kind: "stone_bridge", weight: 11 },
+  { kind: "cobble_road", weight: 20 },
+  { kind: "cottage", weight: 16 },
+  { kind: "stone_wall", weight: 12 },
+  { kind: "stone_bridge", weight: 10 },
   { kind: "pine_grove", weight: 9 },
+  { kind: "flower_bed", weight: 9 },
   { kind: "terrace_hill", weight: 8 },
   { kind: "market", weight: 6 },
   { kind: "windmill", weight: 5 },
@@ -618,6 +588,14 @@ const canPlaceKind = (
         !buildingHere &&
         tile.foliage !== "trees"
       );
+    case "flower_bed":
+      return (
+        land &&
+        !tile.hasPath &&
+        !tile.hasWall &&
+        !buildingHere &&
+        tile.foliage !== "flowers"
+      );
     case "terrace_hill":
       if (tile.terrain === "meadow") return !buildingHere;
       return (
@@ -675,16 +653,15 @@ export const isValidCardPlacement = (
   );
 };
 
-const withAutoRoad = (
-  world: VillageWorld,
-  at: GridCoord,
-  commands: VillageCommand[],
-  frontage?: GridCoord
-): VillageCommand[] => {
-  if (world.mode !== "flow") return commands;
-  const roadCells = computeAutoRoadCells(world, at, 10, frontage);
-  if (roadCells.length === 0) return commands;
-  return [...commands, { type: "draw_path", cells: roadCells }];
+const timberReservedCells = (world: VillageWorld): Set<string> => {
+  const reserved = new Set<string>();
+  for (const site of world.timberSites ?? []) {
+    reserved.add(tileKey(site.gx, site.gz));
+    if (site.source) {
+      reserved.add(tileKey(site.source.gx, site.source.gz));
+    }
+  }
+  return reserved;
 };
 
 const placeCommands = (
@@ -697,33 +674,17 @@ const placeCommands = (
   // Face the nearest lane so the doorstep path leaves from the front of the
   // building instead of circling around to a side or rear tile.
   const rotation = bestBuildingRotation(world, kind, cell.gx, cell.gz);
-  const candidate: VillageBuilding = {
-    id: "_candidate",
-    gx: cell.gx,
-    gz: cell.gz,
-    kind,
-    color,
-    floors: floors ?? 1,
-    roofStyle: "gable",
-    rotation,
-  };
-  const frontage = buildingFrontage(candidate, world.width, world.height);
-  return withAutoRoad(
-    world,
-    cell,
-    [
-      {
-        type: "place_building",
-        gx: cell.gx,
-        gz: cell.gz,
-        kind,
-        color,
-        ...(floors !== undefined ? { floors } : {}),
-        rotation,
-      },
-    ],
-    frontage
-  );
+  return [
+    {
+      type: "place_building",
+      gx: cell.gx,
+      gz: cell.gz,
+      kind,
+      color,
+      ...(floors !== undefined ? { floors } : {}),
+      rotation,
+    },
+  ];
 };
 
 export const buildCommandsForCardPlacement = (
@@ -738,7 +699,7 @@ export const buildCommandsForCardPlacement = (
     case "cobble_road":
       return [{ type: "draw_path", cells: [at] }];
     case "stone_bridge":
-      return withAutoRoad(world, at, [{ type: "draw_path", cells: [at] }]);
+      return [{ type: "draw_path", cells: [at] }];
     case "cottage":
       return placeCommands(
         world,
@@ -772,6 +733,8 @@ export const buildCommandsForCardPlacement = (
       return [{ type: "draw_wall", cells: [at] }];
     case "pine_grove":
       return [{ type: "paint_foliage", cells: [at], foliage: "trees" }];
+    case "flower_bed":
+      return [{ type: "paint_foliage", cells: [at], foliage: "flowers" }];
     case "terrace_hill": {
       const tile = getTileAt(world, at.gx, at.gz);
       if (tile.terrain === "water") {
@@ -973,7 +936,6 @@ export const advanceDeckState = (
       duskEnded = true;
     }
   } else {
-    // Day is untimed (Thronefall-style): build at your own pace and ring the Dusk Bell when ready.
     dayElapsed += stepDt;
   }
 
@@ -995,141 +957,38 @@ export const advanceDeckState = (
   };
 };
 
-export type VillageDawnBoonId =
-  | "fortify_heal"
-  | "coin_chest"
-  | "watch_supply"
-  | "master_builder";
-
-export interface VillageDawnBoon {
-  id: VillageDawnBoonId;
-  label: string;
-  description: string;
-}
-
-export const DAWN_BOONS: readonly VillageDawnBoon[] = [
-  {
-    id: "fortify_heal",
-    label: "Mason's Grace",
-    description: "Repair all walls & +1 Heart (or +1 Max Heart if full)",
-  },
-  {
-    id: "coin_chest",
-    label: "Harbor Chest",
-    description: "Gain +8 Coins right away",
-  },
-  {
-    id: "watch_supply",
-    label: "Lantern Quivers",
-    description: "Reload all Watchtowers & gain +4 Coins",
-  },
-  {
-    id: "master_builder",
-    label: "Master Builder",
-    description: "Gain +5 Coins & repair all walls",
-  },
+/**
+ * Local Play brush, ordered by ecological role:
+ * Places (Cottage, Mill, Market), Connectors (Cobble Path, Stone Bridge),
+ * Living Ground (Flower Bed, Pine Grove).
+ */
+export const FESTIVAL_KIT: readonly VillageCardKind[] = [
+  "cottage", "windmill", "market",
+  "cobble_road", "stone_bridge",
+  "flower_bed", "pine_grove",
 ];
 
-/**
- * Two different dawn gifts. The pair is a pure function of the village
- * seed and how many cycles have already been survived.
- */
-export const getDawnBoonChoices = (
-  seed: number,
-  cycleCount: number
-): [VillageDawnBoon, VillageDawnBoon] => {
-  const count = DAWN_BOONS.length;
-  const cursor = Number.isFinite(cycleCount) ? Math.floor(cycleCount) : 0;
-  const firstIndex = mix32(Number.isFinite(seed) ? seed : 0, cursor) % count;
-  let secondIndex =
-    mix32((Number.isFinite(seed) ? seed : 0) ^ 0x85ebca6b, cursor + 1) %
-    (count - 1);
-  if (secondIndex >= firstIndex) secondIndex += 1;
-  const first = DAWN_BOONS[firstIndex] ?? DAWN_BOONS[0];
-  const second = DAWN_BOONS[secondIndex] ?? DAWN_BOONS[1];
-  if (!first || !second || first.id === second.id) {
-    return [DAWN_BOONS[0]!, DAWN_BOONS[1]!];
-  }
-  return [first, second];
-};
-
-const cloneCombat = (combat: VillageCombatState): VillageCombatState => ({
-  villageHearts: combat.villageHearts,
-  maxHearts: combat.maxHearts,
-  towerAmmo: { ...combat.towerAmmo },
-  wallHp: { ...combat.wallHp },
-  buildingHp: { ...(combat.buildingHp ?? {}) },
-  bridgeHp: { ...(combat.bridgeHp ?? {}) },
-  ruinedBuildingIds: [...(combat.ruinedBuildingIds ?? [])],
-  lastDuskRuinedIds: [...(combat.lastDuskRuinedIds ?? [])],
-  buoys: combat.buoys.map((buoy) => ({ ...buoy })),
-  raiders: combat.raiders.map((raider) => ({ ...raider })),
-  bolts: combat.bolts.map((bolt) => ({ ...bolt })),
-  recentBreaches: (combat.recentBreaches ?? []).map((entry) => ({ ...entry })),
-  wave: combat.wave,
-  raidersDefeated: combat.raidersDefeated,
-  breachesThisWave: combat.breachesThisWave,
-  gameOver: combat.gameOver,
-  towerCooldowns: { ...combat.towerCooldowns },
-  nextCombatSeq: combat.nextCombatSeq,
-  wasDusk: combat.wasDusk,
+export const createFestivalDeck = (seed = 42): VillageDeckState => ({
+  ...createInitialDeckState(seed),
+  coins: PLAY_KIT_COSTS.windmill + PLAY_KIT_COSTS.market + 2 * PLAY_KIT_COSTS.cottage,
 });
 
-const repairedWallHp = (world: VillageWorld): Record<string, number> => {
-  const wallHp: Record<string, number> = {};
-  for (const [key, tile] of Object.entries(world.tiles)) {
-    if (!tile.hasWall) continue;
-    wallHp[key] = tile.hasPath ? GATE_MAX_HP : WALL_MAX_HP;
-  }
-  return wallHp;
-};
-
-/**
- * Applies one dawn gift. The deck and combat state passed in are not mutated.
- */
-export const applyDawnBoon = (
-  deck: VillageDeckState,
-  combat: VillageCombatState,
-  world: VillageWorld,
-  boonId: VillageDawnBoonId
-): { deck: VillageDeckState; combat: VillageCombatState } => {
-  switch (boonId) {
-    case "fortify_heal": {
-      const heartsFull = combat.villageHearts >= combat.maxHearts;
-      return {
-        deck: cloneDeck(deck, {}),
-        combat: {
-          ...cloneCombat(combat),
-          wallHp: repairedWallHp(world),
-          maxHearts: heartsFull ? combat.maxHearts + 1 : combat.maxHearts,
-          villageHearts: combat.villageHearts + 1,
-        },
-      };
-    }
-    case "coin_chest":
-      return {
-        deck: cloneDeck(deck, { coins: deck.coins + 8 }),
-        combat: cloneCombat(combat),
-      };
-    case "watch_supply": {
-      const towerAmmo = { ...combat.towerAmmo };
-      for (const building of Object.values(world.buildings)) {
-        if (building.kind !== "tower") continue;
-        towerAmmo[building.id] = getBuildingCombatLimits(building).ammoCap;
-      }
-      return {
-        deck: cloneDeck(deck, { coins: deck.coins + 4 }),
-        combat: { ...cloneCombat(combat), towerAmmo },
-      };
-    }
-    case "master_builder":
-      return {
-        deck: cloneDeck(deck, { coins: deck.coins + 5 }),
-        combat: { ...cloneCombat(combat), wallHp: repairedWallHp(world) },
-      };
-    default: {
-      const unreachable: never = boonId;
-      return unreachable;
-    }
-  }
-};
+// A local stall brings seeds for its two kitchen beds. Its automatic lane,
+// any existing trees and buildings get first claim on the ground.
+export function buildFestivalPlacement(world: VillageWorld, card: VillageCard, cell: GridCoord) {
+  const commands = buildCommandsForCardPlacement(world, card, cell);
+  const building = commands[0];
+  if (building?.type !== "place_building" || building.kind !== "market") return commands;
+  const cells = marketGardenCells({ ...cell, rotation: building.rotation ?? 0 });
+  const reserved = timberReservedCells(world);
+  const available = cells.every(({ gx, gz }) => {
+    const tile = getTileAt(world, gx, gz);
+    return tile.terrain === "meadow" && !tile.hasWall && !tile.hasPath &&
+      tile.foliage !== "trees" && !getBuildingAt(world, gx, gz) &&
+      !reserved.has(tileKey(gx, gz)) &&
+      !commands.some(command => command.type === "draw_path" &&
+        command.cells.some(c => c.gx === gx && c.gz === gz));
+  });
+  if (available) commands.push({ type: "paint_foliage", cells, foliage: "flowers" });
+  return commands;
+}

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 128" preserveAspectRatio="none">
+  <defs>
+    <filter id="tooth" x="-10%" y="-15%" width="120%" height="130%">
+      <feTurbulence baseFrequency=".094 .18" numOctaves="3" seed="18" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="8" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+    <linearGradient id="paper" x2=".16" y2="1">
+      <stop stop-color="#f0d8ab"/><stop offset=".18" stop-color="#fff5e2"/>
+      <stop offset=".72" stop-color="#fff8e8"/><stop offset="1" stop-color="#efdbb9"/>
+    </linearGradient>
+  </defs>
+  <g filter="url(#tooth)">
+    <path fill="#ffeace" opacity=".63" d="M4 38Q-1 6 26 12L109 4 170 8 297 2Q319 8 314 45L319 100Q316 124 287 118L138 126 19 120Q3 123 6 86Z"/>
+    <path fill="url(#paper)" d="M11 22Q25 6 63 12L172 6Q218 12 290 8Q315 7 310 37L314 95Q312 120 282 116L209 121Q120 116 53 120L12 114Q4 104 9 69Z"/>
+    <path fill="#c68950" opacity=".15" d="M9 89Q11 115 70 110L192 119 44 121 12 114ZM199 9L303 6 310 31Q292 9 199 9"/>
+    <path fill="none" stroke="#ae7444" stroke-opacity=".4" d="M18 102Q14 116 87 115M238 14Q309 3 305 25"/>
+  </g>
+</svg>

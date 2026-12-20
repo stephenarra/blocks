@@ -11,11 +11,34 @@ Think **LEGO + Jackbox + Besiege + Ultimate Chicken Horse**:
 
 ---
 
+## What comes alive when you build?
+
+A Studio creator makes something beautiful. A Village player makes a place where little creatures live. Friends in a party make something they can play together. **Each experience should be satisfying on its own.**
+
+### Cozy Village
+
+The village is a local watercolor sandbox rendered by `apps/web/src/village-engine/`. The player paints terrain, water and trees and stacks blocks to shape a small island; a deterministic two-species settlement simulation responds with territories, buildings, ruins, seasons, trade, raids, tension and wandering critters. Each placement changes the balance between the west and east species, and the HUD shows the consequences without hiding the picture. `/village` is one sandbox scene, with `/village?studio=<id>` for close-up hero asset inspection. Changes follow [docs/village/WORKFLOW.md](village/WORKFLOW.md) and [docs/VILLAGE.md](VILLAGE.md).
+
+The current slice is local-only: shared rooms and public village visits are not available yet. Persistence uses `localStorage`; the retired storybook Play/Sandbox implementation is archived in `docs/village/archive/legacy-storybook/`.
+
+### Delivery order
+
+These are product goals. The [ownership rules](PRIMITIVES.md#experience-boundaries) explain where to implement them.
+
+| Stage | Cozy Village | Studio & Party | Shared work |
+| --- | --- | --- | --- |
+| First playable loop | Paint terrain and place buildings while the settlement simulation responds | Build a block, share it as a postcard, or start a party game | Make tools and status understandable in each experience |
+| Deepen play | Richer seasons, personalities and critter life | Simple block building and Jackbox-style party rounds | Extract repeated inspection needs and validate per-experience settings |
+| Extend and share | Shared village rooms and visits (not yet available) | Shareable postcards and party rooms | Add explicit creation adapters and reuse region queries where useful |
+| Community authorship | Settlement content | Shared scenes and party games | Versioned, validated data packs |
+
+---
+
 ## Core Thesis: "Vector 3D in Motion"
 
 Generative AI video and 3D models produce **raster** outputs — pixels you cannot reach into, edit, re-light, simulate, or remix. **Blocks** is **vector 3D**:
-- Every object is a **semantic graph** of typed parts, sockets, materials, and assemblies (`@blocks/core`).
-- Every edit is a **deterministic, serialized `Command`** — replayable as a full creation history / movie timeline, syncable in real time, and readable by both humans and AI agents.
+- In the construction editor, every object is a **semantic graph** of typed parts, sockets, materials, and assemblies (`@blocks/core`).
+- Each construction edit is a **deterministic, serialized `Command`** — replayable as a full creation history / movie timeline, syncable in real time, and readable by both humans and AI agents.
 - Every creation can **come alive** — dropped into physics, missions, animations, or multiplayer game modes without leaving the canvas.
 
 ## Core UX Innovation: "Touch the Clay, Spin the Wheel" (Not CAD)
@@ -57,12 +80,12 @@ Generative AI video and 3D models produce **raster** outputs — pixels you cann
 Inspired by both **LDraw’s open ecosystem** (where one tiny scene format powers wildly different apps from LeoCAD to BrickLink Studio to LDCad) and **`@ui-sdk/core`** (headless primitives + composable behaviors projected into thin UI shells), Blocks is **not one monolithic CAD app** — it is a **combinatoric library of 3D primitives and behaviors** that humans and AI agents compose into distinct experiences:
 
 ```text
-  Party Rush / Lite   ──▶   Toybox / Play    ──▶   Full Studio       ──▶   Engineering / Logic Lab
-  (1× grid, 6 parts,        (1×/½×, stamps,        (1×/½×/¼×, stretch,     (sockets, wires/signals,
-   budget, 15s trial)        free physics)          layers, materials)      sensors, motors, gates)
+  Party Rush / Lite   ──▶   Toybox / Play    ──▶   Studio
+  (1× grid, 6 parts,        (1×/½×, colors,       (1×/½×/¼×, stretch,
+   budget, 15s trial)        free physics)          layers, materials)
 ```
 
-- **Lossless Upward & Downward Projection**: Every level reads and writes the exact same canonical `@blocks/core` `SceneState` (`version: 3`). Opening a detailed Studio sculpture in **Lite** or **Party Rush** preserves fine `¼×` trim, wires, and layers intact; opening a 15-second **Lite** contraption in **Studio** or **Engineering Lab** unlocks sculpting, materials, and logic wiring with zero data loss.
+- **Lossless Upward & Downward Projection**: Every construction profile on this dial reads and writes the exact same canonical `@blocks/core` `SceneState` (`version: 3`). Opening a detailed Studio sculpture in **Lite** or **Party Rush** preserves fine `¼×` trim and layers intact; opening a 15-second **Lite** contraption in **Studio** unlocks sculpting and materials with zero data loss.
 - **Zero-Tedium Boundaries (What We Steal vs. Reject from CAD / LDraw)**:
   - **Steal**: Typed magnetic sockets (`sockets.ts`), 1-tap Stability / Balance X-Ray, Command-history build-along instructions, nested reusable `Assembly` symbols, and lossless `.ldr` / `.vox` / glTF interop.
   - **Reject**: 15,000-part catalogs, sub-millimeter coordinate dialogs, 4-pane orthographic CAD viewports, and manual PDF layout.
@@ -79,9 +102,8 @@ Inspired by both **LDraw’s open ecosystem** (where one tiny scene format power
 | **Shipyard** (`/workshop?mode=shipyard`) | Socket-snapping starship workshop & flight test. | `SHIP_PART_KINDS`, `socket_snap`, `mirror_symmetry`, `stability_xray`, `thruster`/`turret`/`health` behaviors. |
 | **Tower Defense** (`/defense`) | Co-op 3D voxel tower defense. | `face_snap`, `turret`/`path_follow`/`health` behaviors, `two_channel_arena`, `budget_enforcer`. |
 | **Party Rush** (`/play/[code]`) | 60–90s live multiplayer rounds on phones (Jackbox / BattleBots / Obstacle Course). | Starter chassis, `socket_snap`, Mirror & 4× Radial Symmetry, `two_channel_arena`, `role_permissions`, `budget_enforcer`. |
-| **Toybox** | Kids & casual mobile building. | Full-bleed canvas, chunky bottom dock, `1×` & `½×` scale, Curated Palettes, Kitbash Stamps, 1-tap **Play** physics (`object_behaviors`). |
-| **Studio** (`/m/[id]/edit`) | Detailed 3D art, dioramas & worlds on desktop/tablet. | Full-bleed canvas + collapsible inspector, `1×`/`½×`/`¼×` + Pull-to-Stretch, Layers, Materials, Custom Colors, Unbounded canvas, `yjs_cobuild`, Export. |
-| **Engineering / Logic Lab** | Kids' programming, robotics & contraption logic. | Typed `PartPort` sockets, `Wire` connections (`signal`/`power`/`mechanical`), `signal_graph`, sensors/gates/actuators, netlist export, live physics + multiplayer co-building. |
+| **Toybox** | Kids & casual mobile building. | Full-bleed canvas, chunky bottom dock, `1×` & `½×` scale, Curated Palettes, 1-tap **Play** physics (`object_behaviors`). |
+| **Studio** (`/m/[id]/edit`) | Simple block building on desktop/tablet. | Full-bleed canvas + collapsible inspector, `1×`/`½×`/`¼×` + Pull-to-Stretch, Layers, basic shapes, Custom Colors, `yjs_cobuild`, Export. |
 
 ---
 

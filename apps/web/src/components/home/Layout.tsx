@@ -10,7 +10,7 @@ const items = [
   {
     title: "Games",
     href: "/games",
-    paths: ["/games", "/play", "/workshop", "/sandbox", "/defense", "/gauntlet"],
+    paths: ["/games", "/play", "/workshop"],
   },
   { title: "Explore", href: "/explore", paths: ["/explore"] },
 ];

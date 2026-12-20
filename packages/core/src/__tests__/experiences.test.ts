@@ -16,7 +16,7 @@ import {
 } from "../index";
 
 describe("ExperienceProfile Registry & Composable Behaviors", () => {
-  it("registers all 9 ExperienceProfiles and object Behaviors cleanly", () => {
+  it("registers all 8 ExperienceProfiles and object Behaviors cleanly", () => {
     const profiles = listExperienceProfiles();
     expect(profiles.map((p) => p.id)).toEqual([
       "lite",
@@ -27,9 +27,8 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
       "scrapyard_rumble",
       "toybox",
       "studio",
-      "engineering",
     ]);
-    expect(experienceProfileRegistry.list()).toHaveLength(9);
+    expect(experienceProfileRegistry.list()).toHaveLength(8);
 
     for (const profile of profiles) {
       expect(["face", "socket", "grid"]).toContain(profile.snapMode);
@@ -52,7 +51,6 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
     expect(getExperienceProfile("studio").allowLayers).toBe(true);
     expect(getExperienceProfile("defense").snapMode).toBe("grid");
     expect(getExperienceProfile("defense").multiplayer).toBe("two_channel_arena");
-    expect(getExperienceProfile("engineering").workspaceMode).toBe("lab");
 
     // Attachable Unity-style object Behaviors
     expect(behaviorRegistry.has("patrol")).toBe(true);
@@ -103,7 +101,7 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
     expect(scene.layers[DEFAULT_LAYER_ID]).toBeDefined();
   });
 
-  it("groups the 9 profiles into Design, Strategy, and Learning without changing routes", () => {
+  it("groups the 8 profiles into Design, Strategy, and Learning without changing routes", () => {
     expect(getExperienceProfile("studio")).toMatchObject({
       family: "design",
       variant: "studio",
@@ -139,11 +137,6 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
       variant: "arena",
       route: "/games",
     });
-    expect(getExperienceProfile("engineering")).toMatchObject({
-      family: "learning",
-      variant: "circuits",
-      route: "/dashboard",
-    });
     expect(getExperienceProfile("gauntlet")).toMatchObject({
       family: "learning",
       variant: "mechanics",
@@ -163,7 +156,6 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
     ]);
     expect(getExperiencesByFamily("learning").map((profile) => profile.id)).toEqual([
       "gauntlet",
-      "engineering",
     ]);
   });
 
@@ -185,7 +177,7 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
       reveal: {
         layers: true,
         materials: true,
-        wires: true,
+        wires: false,
         inspector: true,
         symmetry: true,
       },
@@ -240,19 +232,6 @@ describe("ExperienceProfile Registry & Composable Behaviors", () => {
         wires: false,
         inspector: false,
         symmetry: true,
-      },
-    });
-    expectPolicy("engineering", {
-      swatches: false,
-      proportion: false,
-      pieceSet: "circuit",
-      gestures,
-      reveal: {
-        layers: true,
-        materials: false,
-        wires: true,
-        inspector: true,
-        symmetry: false,
       },
     });
     expectPolicy("gauntlet", {

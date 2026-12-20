@@ -1,7 +1,7 @@
 import { planGardens, type KitchenGarden } from "./gardens";
+import { buildingFrontage } from "./places";
 import {
   approach,
-  buildingFrontage,
   laneStop,
   pedestrianSpace,
   type Stop,
@@ -49,6 +49,10 @@ export interface VillagePathEdge {
   cost: number;
 }
 
+export const MEADOW_PATH_WEIGHT = 1.8;
+export const WORN_MEADOW_PATH_WEIGHT = 1.35;
+export const DAMP_MEADOW_PATH_WEIGHT = 2.3;
+
 export interface VillagePathGraph {
   gardens: KitchenGarden[];
   clear: ReturnType<typeof pedestrianSpace>;
@@ -56,6 +60,10 @@ export interface VillagePathGraph {
   nodes: ReadonlySet<string>;
   neighbors: ReadonlyMap<string, readonly VillagePathEdge[]>;
   buildingEntries: Readonly<Record<string, readonly GridCoord[]>>;
+  /** Unpaved land nodes that can be worn into desire paths. */
+  unpaved: ReadonlySet<string>;
+  /** Unpaved land nodes adjacent to water (damp bank walking). */
+  damp: ReadonlySet<string>;
 }
 
 export interface VillageBottleneck {
@@ -74,6 +82,55 @@ export const isBridgeTile = (tile: VillageTile): boolean =>
 
 export const isGateTile = (tile: VillageTile): boolean =>
   tile.hasWall && tile.hasPath;
+
+const clampWear = (wear: number | undefined): number => {
+  if (typeof wear !== "number" || !Number.isFinite(wear)) return 0;
+  return Math.max(0, Math.min(1, wear));
+};
+
+/** True for unpaved land tiles that touch open water on a cardinal side. */
+export const isDampMeadowTile = (
+  world: VillageWorld,
+  gx: number,
+  gz: number
+): boolean => {
+  const tile = getTileAt(world, gx, gz);
+  if (tile.hasPath || tile.terrain === "water") return false;
+  return CARDINAL_OFFSETS.some(
+    (offset) =>
+      getTileAt(world, gx + offset.dx, gz + offset.dz).terrain === "water"
+  );
+};
+
+/** Terrain travel multiplier used by routing and path cost estimates. */
+export const tileTravelWeight = (
+  world: VillageWorld,
+  gx: number,
+  gz: number,
+  wear?: number
+): number => {
+  const tile = getTileAt(world, gx, gz);
+  if (tile.hasPath) return 1;
+  if (tile.terrain === "water") return MEADOW_PATH_WEIGHT;
+  if (isDampMeadowTile(world, gx, gz)) return DAMP_MEADOW_PATH_WEIGHT;
+  const w = clampWear(wear);
+  return (
+    MEADOW_PATH_WEIGHT -
+    (MEADOW_PATH_WEIGHT - WORN_MEADOW_PATH_WEIGHT) * w
+  );
+};
+
+/** Dynamic edge multiplier for an unpaved meadow node at the given wear. */
+const edgeWearScale = (graph: VillagePathGraph, key: string, wear?: number): number => {
+  if (!graph.unpaved.has(key) || graph.damp.has(key)) return 1;
+  const w = clampWear(wear);
+  if (w <= 0) return 1;
+  return (
+    (MEADOW_PATH_WEIGHT -
+      (MEADOW_PATH_WEIGHT - WORN_MEADOW_PATH_WEIGHT) * w) /
+    MEADOW_PATH_WEIGHT
+  );
+};
 
 export const trafficAt = (
   traffic: Record<string, number> | undefined,
@@ -188,17 +245,93 @@ export const hasPlazaEntry = (
     isPlazaTile(world, entry.gx, entry.gz)
   );
 
+const pathGraphCache = new WeakMap<
+  VillageWorld,
+  { fingerprint: string; graph: VillagePathGraph }
+>();
+
+const worldPathFingerprint = (world: VillageWorld): string => {
+  let h1 = 2166136261;
+  let count = 0;
+  for (const key in world.tiles) {
+    const t = world.tiles[key];
+    if (!t) continue;
+    count += 1;
+    for (let i = 0; i < key.length; i += 1) {
+      h1 ^= key.charCodeAt(i);
+      h1 = Math.imul(h1, 16777619);
+    }
+    const flags =
+      (t.hasPath ? 1 : 0) |
+      (t.hasWall ? 2 : 0) |
+      (t.terrain === "water" ? 4 : 0) |
+      (t.foliage === "trees" ? 8 : t.foliage === "flowers" ? 16 : 0) |
+      ((t.elevation & 7) << 5);
+    h1 ^= flags;
+    h1 = Math.imul(h1, 16777619);
+  }
+  let bCount = 0;
+  for (const id in world.buildings) {
+    const b = world.buildings[id];
+    if (!b) continue;
+    bCount += 1;
+    h1 ^= (b.gx << 8) ^ b.gz ^ (b.rotation << 16) ^ b.kind.charCodeAt(0);
+    h1 = Math.imul(h1, 16777619);
+  }
+  return `${world.width}x${world.height}:${count}:${bCount}:${h1 >>> 0}`;
+};
+
 export const buildVillagePathGraph = (
   world: VillageWorld
 ): VillagePathGraph => {
+  const fingerprint = worldPathFingerprint(world);
+  const cached = pathGraphCache.get(world);
+  if (cached && cached.fingerprint === fingerprint) return cached.graph;
   const lanes = pedestrianSpace(world);
   const gardens = planGardens(world, lanes);
   const clear = gardens.length ? pedestrianSpace(world, gardens) : lanes;
+  const buildingCells = new Set(
+    Object.values(world.buildings).map((building) =>
+      tileKey(building.gx, building.gz)
+    )
+  );
+  const cornerPassable = (gx: number, gz: number): boolean => {
+    if (!isInVillageBounds(gx, gz, world.width, world.height)) return true;
+    const tile = getTileAt(world, gx, gz);
+    if (tile.hasPath) return true;
+    return (
+      tile.terrain !== "water" &&
+      !tile.hasWall &&
+      tile.foliage !== "trees" &&
+      !buildingCells.has(tileKey(gx, gz))
+    );
+  };
+  const diagonalCornersClosed = (
+    gx: number,
+    gz: number,
+    dx: number,
+    dz: number
+  ): boolean =>
+    !cornerPassable(gx + dx, gz) || !cornerPassable(gx, gz + dz);
   const nodes = new Set<string>();
+  const unpaved = new Set<string>();
+  const damp = new Set<string>();
   eachStoredTile(world, (coord, tile) => {
-    if (!tile.hasPath) return;
+    const key = tileKey(coord.gx, coord.gz);
+    const isPath = tile.hasPath;
+    const openMeadow =
+      tile.terrain !== "water" &&
+      !tile.hasWall &&
+      tile.foliage !== "trees" &&
+      !buildingCells.has(key);
+    if (!isPath && !openMeadow) return;
     const center = laneStop(world, coord);
-    if (clear(center, center, false)) nodes.add(tileKey(coord.gx, coord.gz));
+    if (!clear(center, center, false)) return;
+    nodes.add(key);
+    if (!isPath) {
+      unpaved.add(key);
+      if (isDampMeadowTile(world, coord.gx, coord.gz)) damp.add(key);
+    }
   });
 
   const neighbors = new Map<string, VillagePathEdge[]>();
@@ -214,13 +347,20 @@ export const buildVillagePathGraph = (
       if (!nodes.has(neighborKey)) continue;
       if (
         step.diagonal &&
-        diagonalIsBlocked(world, coord.gx, coord.gz, step.dx, step.dz)
+        (diagonalIsBlocked(world, coord.gx, coord.gz, step.dx, step.dz) ||
+          ((unpaved.has(key) || unpaved.has(neighborKey)) &&
+            diagonalCornersClosed(coord.gx, coord.gz, step.dx, step.dz)))
       ) {
         continue;
       }
       if (!clear(laneStop(world, coord), laneStop(world, { gx, gz }), false))
         continue;
-      edges.push({ to: { gx, gz }, cost: step.cost });
+      const weight = !unpaved.has(neighborKey)
+        ? 1
+        : damp.has(neighborKey)
+          ? DAMP_MEADOW_PATH_WEIGHT
+          : MEADOW_PATH_WEIGHT;
+      edges.push({ to: { gx, gz }, cost: step.cost * weight });
     }
     neighbors.set(key, edges);
   }
@@ -267,36 +407,107 @@ export const buildVillagePathGraph = (
       approaches.set(key, approach(world, building, entry, clear));
     return approaches.get(key);
   };
-  return {
+  const graph: VillagePathGraph = {
     nodes,
     neighbors,
     buildingEntries,
     clear,
     approachFor,
     gardens,
+    unpaved,
+    damp,
   };
+  pathGraphCache.set(world, { fingerprint, graph });
+  return graph;
+};
+
+const destinationWeight = (
+  graph: VillagePathGraph | undefined,
+  key: string,
+  wear?: number
+): number => {
+  if (!graph?.unpaved?.has(key)) return 1;
+  if (graph.damp.has(key)) return DAMP_MEADOW_PATH_WEIGHT;
+  const w = clampWear(wear);
+  return (
+    MEADOW_PATH_WEIGHT -
+    (MEADOW_PATH_WEIGHT - WORN_MEADOW_PATH_WEIGHT) * w
+  );
 };
 
 export const pathTravelCost = (
   path: readonly GridCoord[],
-  tileTraffic?: Record<string, number>
+  tileTraffic?: Record<string, number>,
+  graph?: VillagePathGraph,
+  tileWear?: Record<string, number>
 ): number => {
   let cost = 0;
   for (let index = 1; index < path.length; index += 1) {
     const from = path[index - 1]!;
     const to = path[index]!;
+    const key = tileKey(to.gx, to.gz);
     cost +=
-      segmentLength(from, to) +
-      CONGESTION_WEIGHT * trafficAt(tileTraffic, tileKey(to.gx, to.gz));
+      segmentLength(from, to) * destinationWeight(graph, key, tileWear?.[key]) +
+      CONGESTION_WEIGHT * trafficAt(tileTraffic, key);
   }
   return cost;
+};
+
+interface HeapItem {
+  key: string;
+  distance: number;
+}
+
+const heapLess = (a: HeapItem, b: HeapItem): boolean =>
+  a.distance < b.distance - 1e-12 ||
+  (Math.abs(a.distance - b.distance) <= 1e-12 && a.key < b.key);
+
+const heapPush = (heap: HeapItem[], item: HeapItem): void => {
+  heap.push(item);
+  let index = heap.length - 1;
+  while (index > 0) {
+    const parent = (index - 1) >> 1;
+    const current = heap[index]!;
+    const up = heap[parent]!;
+    if (!heapLess(current, up)) break;
+    heap[index] = up;
+    heap[parent] = current;
+    index = parent;
+  }
+};
+
+const heapPop = (heap: HeapItem[]): HeapItem | undefined => {
+  if (heap.length === 0) return undefined;
+  const first = heap[0]!;
+  const last = heap.pop()!;
+  if (heap.length === 0) return first;
+  heap[0] = last;
+  let index = 0;
+  while (true) {
+    const left = index * 2 + 1;
+    const right = left + 1;
+    let smallest = index;
+    if (left < heap.length && heapLess(heap[left]!, heap[smallest]!)) {
+      smallest = left;
+    }
+    if (right < heap.length && heapLess(heap[right]!, heap[smallest]!)) {
+      smallest = right;
+    }
+    if (smallest === index) break;
+    const swap = heap[index]!;
+    heap[index] = heap[smallest]!;
+    heap[smallest] = swap;
+    index = smallest;
+  }
+  return first;
 };
 
 export const findVillagePath = (
   graph: VillagePathGraph,
   from: GridCoord,
   to: GridCoord,
-  tileTraffic?: Record<string, number>
+  tileTraffic?: Record<string, number>,
+  tileWear?: Record<string, number>
 ): GridCoord[] | null => {
   const startKey = tileKey(from.gx, from.gz);
   const goalKey = tileKey(to.gx, to.gz);
@@ -305,32 +516,29 @@ export const findVillagePath = (
 
   const dist = new Map<string, number>([[startKey, 0]]);
   const prev = new Map<string, string>();
-  const queue = [startKey];
+  const done = new Set<string>();
+  const queue: HeapItem[] = [{ key: startKey, distance: 0 }];
 
   while (queue.length > 0) {
-    let bestIndex = 0;
-    for (let index = 1; index < queue.length; index += 1) {
-      const key = queue[index]!;
-      const bestKey = queue[bestIndex]!;
-      const keyDist = dist.get(key) ?? Infinity;
-      const bestDist = dist.get(bestKey) ?? Infinity;
-      if (keyDist < bestDist || (keyDist === bestDist && key < bestKey)) {
-        bestIndex = index;
-      }
-    }
-    const current = queue.splice(bestIndex, 1)[0]!;
-    if (current === goalKey) break;
+    const current = heapPop(queue);
+    if (!current) break;
+    if (done.has(current.key)) continue;
+    if (current.distance > (dist.get(current.key) ?? Infinity) + 1e-9) continue;
+    done.add(current.key);
+    if (current.key === goalKey) break;
 
-    for (const edge of graph.neighbors.get(current) ?? []) {
+    for (const edge of graph.neighbors.get(current.key) ?? []) {
       const nextKey = tileKey(edge.to.gx, edge.to.gz);
+      if (done.has(nextKey)) continue;
       const step =
-        edge.cost + CONGESTION_WEIGHT * trafficAt(tileTraffic, nextKey);
-      const nextDist = (dist.get(current) ?? Infinity) + step;
+        edge.cost * edgeWearScale(graph, nextKey, tileWear?.[nextKey]) +
+        CONGESTION_WEIGHT * trafficAt(tileTraffic, nextKey);
+      const nextDist = current.distance + step;
       const known = dist.get(nextKey);
       if (known !== undefined && nextDist >= known - 1e-9) continue;
       dist.set(nextKey, nextDist);
-      prev.set(nextKey, current);
-      if (!queue.includes(nextKey)) queue.push(nextKey);
+      prev.set(nextKey, current.key);
+      heapPush(queue, { key: nextKey, distance: nextDist });
     }
   }
 
@@ -354,12 +562,85 @@ export const findVillagePath = (
   return reversed;
 };
 
+/**
+ * Lightweight 20x20 grid Dijkstra for legacy shared-room Dusk paths so they funnel
+ * across intact bridges, follow roads, and route around walls unless the
+ * chokepoint is sealed (in which case they march up and chew through the wall).
+ */
+export const nextLandStep = (
+  world: VillageWorld,
+  from: GridCoord,
+  goal: GridCoord,
+  wallHp: Record<string, number>,
+  bridgeHp: Record<string, number>,
+  bridgeMaxHp = 4,
+  throughWalls = true
+): GridCoord | null => {
+  if (from.gx === goal.gx && from.gz === goal.gz) return null;
+  const startKey = tileKey(from.gx, from.gz);
+  const goalKey = tileKey(goal.gx, goal.gz);
+  const dist = new Map<string, number>([[startKey, 0]]);
+  const parent = new Map<string, string>();
+  const open: Array<{ gx: number; gz: number; cost: number }> = [
+    { gx: from.gx, gz: from.gz, cost: 0 },
+  ];
+
+  while (open.length > 0) {
+    let bestIdx = 0;
+    for (let i = 1; i < open.length; i += 1) {
+      if (open[i]!.cost < open[bestIdx]!.cost) bestIdx = i;
+    }
+    const cur = open.splice(bestIdx, 1)[0]!;
+    const curKey = tileKey(cur.gx, cur.gz);
+    if (cur.cost > (dist.get(curKey) ?? Infinity)) continue;
+    if (curKey === goalKey) break;
+
+    for (const step of CARDINAL_OFFSETS) {
+      const nx = cur.gx + step.dx;
+      const nz = cur.gz + step.dz;
+      if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
+      const nKey = tileKey(nx, nz);
+      const tile = getTileAt(world, nx, nz);
+      if (tile.elevation >= 2) continue;
+
+      let stepCost = 1;
+      if (tile.terrain === "water") {
+        if (!tile.hasPath || (bridgeHp[nKey] ?? bridgeMaxHp) <= 0) {
+          continue;
+        }
+        stepCost = 0.95;
+      } else if (tile.hasWall && (wallHp[nKey] ?? 0) > 0) {
+        if (!throughWalls && !tile.hasPath) continue;
+        // A gate stays open. A solid wall is a step only when this walker chews through it.
+        stepCost = !throughWalls && tile.hasPath ? 0.85 : 2.5;
+      } else if (tile.hasPath) {
+        stepCost = 0.85;
+      }
+
+      const nextCost = cur.cost + stepCost;
+      if (nextCost + 1e-6 < (dist.get(nKey) ?? Infinity)) {
+        dist.set(nKey, nextCost);
+        parent.set(nKey, curKey);
+        open.push({ gx: nx, gz: nz, cost: nextCost });
+      }
+    }
+  }
+
+  if (!parent.has(goalKey)) return null;
+  let stepKey = goalKey;
+  while (parent.get(stepKey) && parent.get(stepKey) !== startKey) {
+    stepKey = parent.get(stepKey)!;
+  }
+  return parseTileKey(stepKey);
+};
+
 export const bestEntryPath = (
   graph: VillagePathGraph,
   fromId: string,
   toId: string,
   tileTraffic?: Record<string, number>,
-  visitMarket = false
+  visitMarket = false,
+  tileWear?: Record<string, number>
 ): GridCoord[] | null => {
   const fromEntries = graph.buildingEntries[fromId] ?? [];
   const toEntries = graph.buildingEntries[toId] ?? [];
@@ -369,9 +650,9 @@ export const bestEntryPath = (
     if (visitMarket && graph.approachFor(fromId, from) === null) continue;
     for (const to of toEntries) {
       if (visitMarket && graph.approachFor(toId, to) === null) continue;
-      const path = findVillagePath(graph, from, to, tileTraffic);
+      const path = findVillagePath(graph, from, to, tileTraffic, tileWear);
       if (!path) continue;
-      const cost = pathTravelCost(path, tileTraffic);
+      const cost = pathTravelCost(path, tileTraffic, graph, tileWear);
       if (cost < bestCost - 1e-9) {
         bestCost = cost;
         best = path;

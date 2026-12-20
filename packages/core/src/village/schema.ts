@@ -95,6 +95,29 @@ export const GridCoordSchema = z.object({
 });
 export type GridCoord = z.infer<typeof GridCoordSchema>;
 
+export const TIMBER_SITE_KINDS = [
+  "cottage",
+  "market",
+  "windmill",
+  "stone_bridge",
+] as const;
+export type TimberSiteKind = (typeof TIMBER_SITE_KINDS)[number];
+
+export const TimberSiteSchema = z.object({
+  id: z.string().min(1),
+  gx: z.number().int().min(0).max(VILLAGE_GRID_SIZE - 1),
+  gz: z.number().int().min(0).max(VILLAGE_GRID_SIZE - 1),
+  kind: z.enum(TIMBER_SITE_KINDS),
+  source: GridCoordSchema.nullable(),
+  color: z.enum(VILLAGE_COLORS).optional(),
+  rotation: z
+    .union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)])
+    .optional(),
+  floors: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+  roofStyle: z.enum(VILLAGE_ROOF_STYLES).optional(),
+});
+export type TimberSite = z.infer<typeof TimberSiteSchema>;
+
 export const VillageTileSchema = z.object({
   terrain: z.enum(VILLAGE_TERRAINS),
   elevation: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]),
@@ -116,6 +139,58 @@ export const VillageBuildingSchema = z.object({
 });
 export type VillageBuilding = z.infer<typeof VillageBuildingSchema>;
 
+export const PENTIMENTO_MAX_STAINS = 16;
+
+/**
+ * Pentimento (The Paper Remembers): a faint watercolor ghost-stain left on the
+ * paper where a building or feature once stood. `x`/`z` are village grid
+ * coordinates (the old building's gx/gz). Oldest stains are evicted at the cap.
+ */
+export const PentimentoStainSchema = z.object({
+  id: z.string().min(1),
+  x: z.number().int().min(0).max(VILLAGE_GRID_SIZE - 1),
+  z: z.number().int().min(0).max(VILLAGE_GRID_SIZE - 1),
+  kind: z.enum(VILLAGE_BUILDING_KINDS),
+  pigmentHex: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .transform((value) => value.toLowerCase()),
+  createdTick: z.number().int().min(0),
+});
+export type PentimentoStain = z.infer<typeof PentimentoStainSchema>;
+
+export const STORYBOOK_MOTIFS = [
+  "bridge-bread",
+  "lantern-fog",
+  "pentimento-shed",
+  "warm-hearth",
+  "unpainted-edge",
+] as const;
+export type StorybookMotif = (typeof STORYBOOK_MOTIFS)[number];
+
+export const STORYBOOK_MAX_ENTRIES = 24;
+
+export const STORYBOOK_STANCES = ["safety", "becoming", "balanced"] as const;
+export type StorybookStance = (typeof STORYBOOK_STANCES)[number];
+
+/**
+ * One illustrated page of the living storybook, composed from the island's
+ * actual spatial facts for a single day. Entries are appended as days turn
+ * and the oldest pages are evicted at the cap.
+ */
+export const StorybookEntrySchema = z.object({
+  day: z.number().int().positive(),
+  motif: z.enum(STORYBOOK_MOTIFS),
+  lines: z.tuple([z.string(), z.string()]),
+  pigmentHex: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .transform((value) => value.toLowerCase()),
+  /** Optional for older saved pages; day pages record the glade's stance. */
+  stance: z.enum(STORYBOOK_STANCES).optional(),
+});
+export type StorybookEntry = z.infer<typeof StorybookEntrySchema>;
+
 export const VillageWorldSchema = z.object({
   version: z.literal(VILLAGE_SCHEMA_VERSION),
   width: z.number().int().positive(),
@@ -125,6 +200,15 @@ export const VillageWorldSchema = z.object({
   mode: z.enum(VILLAGE_MODES),
   tiles: z.record(z.string(), VillageTileSchema),
   buildings: z.record(z.string(), VillageBuildingSchema),
+  timberSites: z.array(TimberSiteSchema).optional(),
+  pentimentoStains: z
+    .array(PentimentoStainSchema)
+    .max(PENTIMENTO_MAX_STAINS)
+    .optional(),
+  storybookEntries: z
+    .array(StorybookEntrySchema)
+    .max(STORYBOOK_MAX_ENTRIES)
+    .optional(),
 });
 export type VillageWorld = z.infer<typeof VillageWorldSchema>;
 

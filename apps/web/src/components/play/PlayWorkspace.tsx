@@ -98,9 +98,11 @@ const ARCHITECT_COLORS = [
 export default function PlayWorkspace({
   code,
   initialMode,
+  solo = false,
 }: {
   code: string;
   initialMode?: string;
+  solo?: boolean;
 }) {
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [isLocalMode, setIsLocalMode] = useState(false);
@@ -214,6 +216,11 @@ export default function PlayWorkspace({
     isLocalModeRef.current = false;
     localSessionRef.current = null;
     setIsLocalMode(false);
+
+    if (solo) {
+      syncLocalSession(createLocalPartySession(code, initialMode));
+      return;
+    }
 
     const fallbackTimer = setTimeout(() => {
       if (!connectedRef.current && !isLocalModeRef.current) {
@@ -342,16 +349,17 @@ export default function PlayWorkspace({
       client.destroy();
       clientRef.current = null;
     };
-  }, [code, initialMode, syncLocalSession]);
+  }, [code, initialMode, solo, syncLocalSession]);
 
   // Remember the party so /games can offer a one-tap rejoin
   useEffect(() => {
+    if (solo) return;
     try {
       localStorage.setItem(LAST_PARTY_KEY, code);
     } catch {
       // storage unavailable — rejoin shortcut is a nicety only
     }
-  }, [code]);
+  }, [code, solo]);
 
   const mode = useMemo(
     () => getGameMode(room?.modeId ?? initialMode ?? PARTY_HUB_MODE_ID),
@@ -653,7 +661,11 @@ export default function PlayWorkspace({
 
   if (engine === "defense") {
     return (
-      <DefenseArena code={code} leading={<PartyBar {...barProps} />} />
+      <DefenseArena
+        code={code}
+        leading={<PartyBar {...barProps} />}
+        offline={solo || isLocalMode}
+      />
     );
   }
 

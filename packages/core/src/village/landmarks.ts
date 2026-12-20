@@ -1,4 +1,16 @@
-import { buildVillagePathGraph, eachStoredTile } from "./pathfinding";
+import {
+  collectVillageReachablePathKeys,
+  deriveVillageClearingSites,
+  findVillageAnchorBuilding,
+  floodVillageHomeLandComponent,
+  getVillageSiteConnection,
+  hasAdjacentVillageWater,
+  summarizeVillageClearings,
+  villageHash01,
+  VILLAGE_CARDINAL_STEPS,
+  type VillageClearing,
+} from "./exploration";
+import { eachStoredTile } from "./pathfinding";
 import {
   getBuildingAt,
   getTileAt,
@@ -6,15 +18,10 @@ import {
   parseTileKey,
   tileKey,
   type GridCoord,
-  type VillageBuilding,
   type VillageWorld,
 } from "./schema";
 
-export const VILLAGE_LANDMARK_KINDS = [
-  "mossy_waystone",
-  "hollow_oak",
-  "old_apiary",
-] as const;
+export const VILLAGE_LANDMARK_KINDS = ["hollow_oak", "old_apiary"] as const;
 
 export type VillageLandmarkKind = (typeof VILLAGE_LANDMARK_KINDS)[number];
 
@@ -24,41 +31,25 @@ export interface VillageLandmarkSpec {
   subtitle: string;
   effectLabel: string;
   bonusDawnCoins: number;
-  bonusTowerRange: number;
-  /** Additive speed bonus for villagers (e.g. 0.15 => +15%). */
-  speedBonus: number;
 }
 
 export const VILLAGE_LANDMARK_SPECS: Record<
   VillageLandmarkKind,
   VillageLandmarkSpec
 > = {
-  mossy_waystone: {
-    kind: "mossy_waystone",
-    label: "Mossy Waystone",
-    subtitle: "Ancient lantern stone · Connect by path or bridge",
-    effectLabel: "+1 Dawn Coin · +0.5 Tower Range",
-    bonusDawnCoins: 1,
-    bonusTowerRange: 0.5,
-    speedBonus: 0,
-  },
   hollow_oak: {
     kind: "hollow_oak",
     label: "Hollow Oak",
-    subtitle: "Old badger-door tree · Connect by path or bridge",
+    subtitle: "Old hare-door tree · Connect by path or bridge",
     effectLabel: "+2 Dawn Coins",
     bonusDawnCoins: 2,
-    bonusTowerRange: 0,
-    speedBonus: 0,
   },
   old_apiary: {
     kind: "old_apiary",
     label: "Meadow Apiary",
     subtitle: "Straw skeps & clover · Connect by path or bridge",
-    effectLabel: "+1 Dawn Coin · +15% Villager Speed",
+    effectLabel: "+1 Dawn Coin",
     bonusDawnCoins: 1,
-    bonusTowerRange: 0,
-    speedBonus: 0.15,
   },
 };
 
@@ -73,167 +64,45 @@ export interface VillageLandmark {
   subtitle: string;
   effectLabel: string;
   bonusDawnCoins: number;
-  bonusTowerRange: number;
-  speedBonus: number;
+}
+
+export type VillageRestorationStage = 0 | 1 | 2 | 3;
+
+export interface VillageLandmarkMilestone {
+  id: string;
+  stage: 1 | 2 | 3;
+  label: string;
+  description: string;
+  rewardLabel: string;
+  rewardDawnCoins: number;
+  reached: boolean;
+}
+
+export interface VillageLandmarkProgress extends VillageLandmark {
+  pathLinks: number;
+  bridgeNearby: boolean;
+  stage: VillageRestorationStage;
+  milestones: VillageLandmarkMilestone[];
+  nextMilestone: VillageLandmarkMilestone | null;
+  restorationBonusDawnCoins: number;
 }
 
 export interface VillageLandmarkSummary {
-  landmarks: VillageLandmark[];
+  landmarks: VillageLandmarkProgress[];
   awakenedCount: number;
+  /** Total exploration, restoration, and clearing Dawn coins. */
   bonusDawnCoins: number;
-  bonusTowerRange: number;
-  speedMultiplier: number;
+  landmarkBaseDawnCoins: number;
+  restorationBonusDawnCoins: number;
+  clearingBonusDawnCoins: number;
+  tendedCount: number;
+  restoredCount: number;
+  milestonesReached: number;
+  milestonesTotal: number;
+  discoveredClearingCount: number;
+  totalClearingCount: number;
+  clearings: VillageClearing[];
 }
-
-const CARDINALS: readonly { dx: number; dz: number }[] = [
-  { dx: 0, dz: -1 },
-  { dx: 1, dz: 0 },
-  { dx: 0, dz: 1 },
-  { dx: -1, dz: 0 },
-];
-
-const hash01 = (seed: number, gx: number, gz: number, salt: number): number => {
-  let h = Math.imul(seed ^ 0x9e3779b9, 2654435761);
-  h = Math.imul(h ^ (gx * 374761393), 668265263);
-  h = Math.imul(h ^ (gz * 668265263), 374761393);
-  h = Math.imul(h ^ (salt * 1274126177), 2246822519);
-  h ^= h >>> 15;
-  return ((h >>> 0) % 10000) / 10000;
-};
-
-const findAnchorBuilding = (world: VillageWorld): VillageBuilding | null => {
-  const all = Object.values(world.buildings).sort((a, b) =>
-    a.id.localeCompare(b.id)
-  );
-  if (all.length === 0) return null;
-  return (
-    world.buildings["town_center"] ??
-    all.find((b) => b.kind === "town_center") ??
-    world.buildings["hearth_cottage"] ??
-    all.find((b) => b.kind === "cottage") ??
-    all[0] ??
-    null
-  );
-};
-
-/**
- * Flood-fills land tiles (`terrain !== "water"`) from the anchor coordinate
- * so we know which tiles sit across a brook or channel from the Town Hall.
- */
-const floodHomeLandComponent = (
-  world: VillageWorld,
-  start: GridCoord
-): Set<string> => {
-  const visited = new Set<string>();
-  const startTile = getTileAt(world, start.gx, start.gz);
-  if (startTile.terrain === "water") return visited;
-  const startKey = tileKey(start.gx, start.gz);
-  visited.add(startKey);
-  const queue: GridCoord[] = [start];
-  for (let head = 0; head < queue.length; head += 1) {
-    const cur = queue[head]!;
-    for (const step of CARDINALS) {
-      const nx = cur.gx + step.dx;
-      const nz = cur.gz + step.dz;
-      if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-      const key = tileKey(nx, nz);
-      if (visited.has(key)) continue;
-      if (!Object.hasOwn(world.tiles, key)) continue;
-      if (getTileAt(world, nx, nz).terrain === "water") continue;
-      visited.add(key);
-      queue.push({ gx: nx, gz: nz });
-    }
-  }
-  return visited;
-};
-
-/**
- * Returns all path/bridge tile keys reachable from the anchor building via the
- * current village path graph.
- */
-const collectReachablePathKeys = (
-  world: VillageWorld,
-  anchor: VillageBuilding | null
-): Set<string> => {
-  const reachable = new Set<string>();
-  if (!anchor) return reachable;
-  const graph = buildVillagePathGraph(world);
-  const entries = graph.buildingEntries[anchor.id] ?? [];
-  const queue: string[] = [];
-
-  for (const entry of entries) {
-    const key = tileKey(entry.gx, entry.gz);
-    if (!reachable.has(key) && graph.nodes.has(key)) {
-      reachable.add(key);
-      queue.push(key);
-    }
-  }
-  // Also seed directly from cardinal path neighbors of anchor
-  for (const step of CARDINALS) {
-    const nx = anchor.gx + step.dx;
-    const nz = anchor.gz + step.dz;
-    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-    const key = tileKey(nx, nz);
-    if (!reachable.has(key) && graph.nodes.has(key)) {
-      reachable.add(key);
-      queue.push(key);
-    }
-  }
-
-  for (let head = 0; head < queue.length; head += 1) {
-    const current = queue[head]!;
-    const edges = graph.neighbors.get(current) ?? [];
-    for (const edge of edges) {
-      const nextKey = tileKey(edge.to.gx, edge.to.gz);
-      if (reachable.has(nextKey)) continue;
-      reachable.add(nextKey);
-      queue.push(nextKey);
-    }
-  }
-  return reachable;
-};
-
-const hasAdjacentWater = (world: VillageWorld, gx: number, gz: number): boolean => {
-  for (const step of CARDINALS) {
-    const nx = gx + step.dx;
-    const nz = gz + step.dz;
-    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-    if (getTileAt(world, nx, nz).terrain === "water") return true;
-  }
-  return false;
-};
-
-const isLandmarkTileConnected = (
-  world: VillageWorld,
-  gx: number,
-  gz: number,
-  anchor: VillageBuilding | null,
-  reachablePaths: ReadonlySet<string>
-): boolean => {
-  if (!anchor) return false;
-  const selfKey = tileKey(gx, gz);
-  if (reachablePaths.has(selfKey)) return true;
-
-  for (const step of CARDINALS) {
-    const nx = gx + step.dx;
-    const nz = gz + step.dz;
-    if (!isInVillageBounds(nx, nz, world.width, world.height)) continue;
-    const nKey = tileKey(nx, nz);
-    if (reachablePaths.has(nKey)) return true;
-    if (nx === anchor.gx && nz === anchor.gz) return true;
-    // A connected building cardinally adjacent to the landmark also awakens it.
-    const neighborBuilding = getBuildingAt(world, nx, nz);
-    if (neighborBuilding) {
-      for (const bStep of CARDINALS) {
-        const bx = neighborBuilding.gx + bStep.dx;
-        const bz = neighborBuilding.gz + bStep.dz;
-        if (!isInVillageBounds(bx, bz, world.width, world.height)) continue;
-        if (reachablePaths.has(tileKey(bx, bz))) return true;
-      }
-    }
-  }
-  return false;
-};
 
 interface CandidateTile {
   gx: number;
@@ -253,12 +122,12 @@ interface CandidateTile {
 export const deriveVillageLandmarks = (
   world: VillageWorld
 ): VillageLandmark[] => {
-  const anchor = findAnchorBuilding(world);
+  const anchor = findVillageAnchorBuilding(world);
   const anchorCoord: GridCoord = anchor
     ? { gx: anchor.gx, gz: anchor.gz }
     : { gx: Math.floor(world.width / 2), gz: Math.floor(world.height / 2) };
 
-  const homeLand = floodHomeLandComponent(world, anchorCoord);
+  const homeLand = floodVillageHomeLandComponent(world, anchorCoord);
   const candidates: CandidateTile[] = [];
 
   eachStoredTile(world, (coord, tile) => {
@@ -276,7 +145,7 @@ export const deriveVillageLandmarks = (
     if (dist < 4) return;
     // Avoid immediate cliff-edge water-surrounded single-tile rocks
     let landNeighbors = 0;
-    for (const step of CARDINALS) {
+    for (const step of VILLAGE_CARDINAL_STEPS) {
       const nx = coord.gx + step.dx;
       const nz = coord.gz + step.dz;
       if (
@@ -295,8 +164,8 @@ export const deriveVillageLandmarks = (
       elevation: tile.elevation,
       acrossWater: homeLand.size > 0 && !homeLand.has(tileKey(coord.gx, coord.gz)),
       distFromAnchor: dist,
-      nearWater: hasAdjacentWater(world, coord.gx, coord.gz),
-      tieBreak: hash01(world.seed, coord.gx, coord.gz, 17),
+      nearWater: hasAdjacentVillageWater(world, coord.gx, coord.gz),
+      tieBreak: villageHash01(world.seed, coord.gx, coord.gz, 17),
     });
   });
 
@@ -322,28 +191,20 @@ export const deriveVillageLandmarks = (
       (c.elevation >= 2 ? 3.2 : 0) +
       (c.acrossWater !== first.acrossWater ? 2.4 : 0) +
       (c.distFromAnchor >= 4 && c.distFromAnchor <= 8 ? 1.8 : 0) +
-      hash01(world.seed, c.gx, c.gz, 43);
+      villageHash01(world.seed, c.gx, c.gz, 43);
     return score(b) - score(a) || a.gx - b.gx || a.gz - b.gz;
   });
   const second = slot2Scored[0] ?? null;
 
   const picked = second ? [first, second] : [first];
-  const reachablePaths = collectReachablePathKeys(world, anchor);
+  const reachablePaths = collectVillageReachablePathKeys(world, anchor);
 
-  // Pick deterministic distinct landmark kinds based on seed & terrain
+  // Pick deterministic distinct landmark kinds based on terrain.
   const firstKind: VillageLandmarkKind = first.acrossWater
     ? "hollow_oak"
-    : first.elevation >= 2
-      ? "mossy_waystone"
-      : "old_apiary";
+    : "old_apiary";
   const secondKind: VillageLandmarkKind =
-    second && second.elevation >= 2 && firstKind !== "mossy_waystone"
-      ? "mossy_waystone"
-      : firstKind === "hollow_oak"
-        ? "mossy_waystone"
-        : firstKind === "mossy_waystone"
-          ? "old_apiary"
-          : "hollow_oak";
+    firstKind === "hollow_oak" ? "old_apiary" : "hollow_oak";
 
   const kinds: VillageLandmarkKind[] = [firstKind, secondKind];
   const landmarks: VillageLandmark[] = [];
@@ -352,15 +213,15 @@ export const deriveVillageLandmarks = (
     const slot = picked[i]!;
     // If a building already occupies this exact tile, yield cleanly rather than overlapping.
     if (getBuildingAt(world, slot.gx, slot.gz)) continue;
-    const kind = kinds[i] ?? "mossy_waystone";
+    const kind = kinds[i] ?? "old_apiary";
     const spec = VILLAGE_LANDMARK_SPECS[kind];
-    const connected = isLandmarkTileConnected(
+    const connected = getVillageSiteConnection(
       world,
       slot.gx,
       slot.gz,
       anchor,
       reachablePaths
-    );
+    ).connected;
     landmarks.push({
       id: `landmark_${kind}_${slot.gx}_${slot.gz}`,
       kind,
@@ -372,38 +233,164 @@ export const deriveVillageLandmarks = (
       subtitle: spec.subtitle,
       effectLabel: spec.effectLabel,
       bonusDawnCoins: spec.bonusDawnCoins,
-      bonusTowerRange: spec.bonusTowerRange,
-      speedBonus: spec.speedBonus,
     });
   }
 
   return landmarks;
 };
 
+const buildLandmarkMilestones = (
+  landmark: VillageLandmark,
+  stage: VillageRestorationStage
+): VillageLandmarkMilestone[] => [
+  {
+    id: "reach",
+    stage: 1,
+    label: `Find the ${landmark.label}`,
+    description:
+      "Connect a path or bridge from the Town Hall to the landmark clearing.",
+    rewardLabel: landmark.effectLabel,
+    rewardDawnCoins: 0,
+    reached: stage >= 1,
+  },
+  {
+    id: "tend",
+    stage: 2,
+    label: "Tend the wayside",
+    description:
+      "Ring the clearing with a second path or bridge link, or bring a reachable bridge nearby.",
+    rewardLabel: "+1 Dawn coin",
+    rewardDawnCoins: 1,
+    reached: stage >= 2,
+  },
+  {
+    id: "restore",
+    stage: 3,
+    label: `Restore the ${landmark.label}`,
+    description:
+      "Complete a winding trail of three connected path/bridge links, or pair a nearby bridge with two links.",
+    rewardLabel: "+2 Dawn coins",
+    rewardDawnCoins: 2,
+    reached: stage >= 3,
+  },
+];
+
+/**
+ * Adds staged restoration milestones to each landmark. Milestones are derived
+ * from the current reachable path/bridge network, so saves need no new state.
+ */
+export const deriveVillageLandmarkProgress = (
+  world: VillageWorld
+): VillageLandmarkProgress[] => {
+  const landmarks = deriveVillageLandmarks(world);
+  if (landmarks.length === 0) return [];
+  const anchor = findVillageAnchorBuilding(world);
+  const reachablePaths = collectVillageReachablePathKeys(world, anchor);
+
+  return landmarks.map((landmark) => {
+    const connection = getVillageSiteConnection(
+      world,
+      landmark.gx,
+      landmark.gz,
+      anchor,
+      reachablePaths
+    );
+    let stage: VillageRestorationStage = 0;
+    if (connection.connected) {
+      stage = 1;
+      if (connection.pathLinks >= 2 || connection.bridgeNearby) stage = 2;
+      if (
+        connection.pathLinks >= 3 ||
+        (connection.bridgeNearby && connection.pathLinks >= 2)
+      ) {
+        stage = 3;
+      }
+    }
+    const milestones = buildLandmarkMilestones(landmark, stage);
+    const nextMilestone =
+      milestones.find((milestone) => !milestone.reached) ?? null;
+    const restorationBonusDawnCoins = milestones.reduce(
+      (sum, milestone) =>
+        milestone.reached ? sum + milestone.rewardDawnCoins : sum,
+      0
+    );
+    return {
+      ...landmark,
+      connected: connection.connected,
+      pathLinks: connection.pathLinks,
+      bridgeNearby: connection.bridgeNearby,
+      stage,
+      milestones,
+      nextMilestone,
+      restorationBonusDawnCoins,
+    };
+  });
+};
+
 export const getLandmarkSummary = (
   world: VillageWorld
 ): VillageLandmarkSummary => {
-  const landmarks = deriveVillageLandmarks(world);
+  const landmarks = deriveVillageLandmarkProgress(world);
+  const reserved = new Set<string>(
+    landmarks.map((landmark) => tileKey(landmark.gx, landmark.gz))
+  );
+  const clearings = deriveVillageClearingSites(world, reserved);
+  const clearingSummary = summarizeVillageClearings(clearings);
+
   let awakenedCount = 0;
-  let bonusDawnCoins = 0;
-  let bonusTowerRange = 0;
-  let speedBonus = 0;
+  let landmarkBaseDawnCoins = 0;
+  let restorationBonusDawnCoins = 0;
+  let tendedCount = 0;
+  let restoredCount = 0;
+  let milestonesReached = 0;
+  let milestonesTotal = 0;
 
   for (const landmark of landmarks) {
+    milestonesTotal += landmark.milestones.length;
+    milestonesReached += landmark.milestones.filter(
+      (milestone) => milestone.reached
+    ).length;
     if (!landmark.connected) continue;
     awakenedCount += 1;
-    bonusDawnCoins += landmark.bonusDawnCoins;
-    bonusTowerRange += landmark.bonusTowerRange;
-    speedBonus += landmark.speedBonus;
+    landmarkBaseDawnCoins += landmark.bonusDawnCoins;
+    restorationBonusDawnCoins += landmark.restorationBonusDawnCoins;
+    if (landmark.stage >= 2) tendedCount += 1;
+    if (landmark.stage >= 3) restoredCount += 1;
   }
 
   return {
     landmarks,
     awakenedCount,
-    bonusDawnCoins,
-    bonusTowerRange,
-    speedMultiplier: 1 + speedBonus,
+    bonusDawnCoins:
+      landmarkBaseDawnCoins +
+      restorationBonusDawnCoins +
+      clearingSummary.bonusDawnCoins,
+    landmarkBaseDawnCoins,
+    restorationBonusDawnCoins,
+    clearingBonusDawnCoins: clearingSummary.bonusDawnCoins,
+    tendedCount,
+    restoredCount,
+    milestonesReached,
+    milestonesTotal,
+    discoveredClearingCount: clearingSummary.discoveredCount,
+    totalClearingCount: clearingSummary.totalCount,
+    clearings,
   };
+};
+
+/**
+ * Derives 1–2 quiet clearings that never overlap derived landmarks. Clearings
+ * become discovered when a path or bridge from the Town Hall reaches them.
+ */
+export const deriveVillageClearings = (
+  world: VillageWorld
+): VillageClearing[] => {
+  const reserved = new Set<string>(
+    deriveVillageLandmarks(world).map((landmark) =>
+      tileKey(landmark.gx, landmark.gz)
+    )
+  );
+  return deriveVillageClearingSites(world, reserved);
 };
 
 /**
@@ -438,3 +425,5 @@ export const getLandmarkAt = (
     ) ?? null
   );
 };
+
+export * from "./exploration";

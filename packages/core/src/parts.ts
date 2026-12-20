@@ -90,6 +90,17 @@ export const CIRCUIT_PART_KINDS = [
 
 export type CircuitPartKind = (typeof CIRCUIT_PART_KINDS)[number];
 
+/** Composable factory-automation parts simulated by the Engineering Lab engine. */
+export const ENGINEERING_PART_KINDS = [
+  "feeder",
+  "conveyor",
+  "sensor",
+  "pusher",
+  "collector",
+] as const;
+
+export type EngineeringPartKind = (typeof ENGINEERING_PART_KINDS)[number];
+
 export const INTERACTIVE_PART_KINDS = [
   "bumper",
   "patrol_bot",
@@ -718,6 +729,76 @@ export const BUILTIN_PARTS: readonly PartDefinition[] = [
     defaultBehaviors: [{ type: "spinner" }],
     defaultProps: { staticBody: true, signalRole: "input", spinTorque: 12 },
     budgetCost: 2,
+  },
+  // ── Engineering Lab Automation Parts ───────────────────────────────────────
+  {
+    kind: "feeder",
+    label: "Feeder",
+    category: "functional",
+    physics: { mass: 1.4, friction: 0.55, restitution: 0.1, collider: "box" },
+    ports: [
+      { id: "front", label: "OUT", normal: [0, 0, -1], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "back", label: "IN", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+    ],
+    defaultBehaviors: [{ type: "feeder" }],
+    defaultProps: { staticBody: true, intervalSec: 1.25, powerDraw: 2 },
+    budgetCost: 2,
+  },
+  {
+    kind: "conveyor",
+    label: "Conveyor",
+    category: "functional",
+    physics: { mass: 1.0, friction: 0.2, restitution: 0.05, collider: "box" },
+    ports: [
+      { id: "front", label: "OUT", normal: [0, 0, -1], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "back", label: "IN", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+    ],
+    defaultBehaviors: [{ type: "conveyor" }],
+    defaultProps: { staticBody: true, speed: 1.5, powerDraw: 1 },
+    budgetCost: 1,
+  },
+  {
+    kind: "sensor",
+    label: "Sensor",
+    category: "functional",
+    physics: { mass: 0.7, friction: 0.45, restitution: 0.15, collider: "box" },
+    ports: [
+      { id: "out", label: "WHEN", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_out", accepts: ["signal_in"] },
+    ],
+    defaultBehaviors: [
+      {
+        type: "sensor",
+        config: { sensorKind: "sensor", target: "any", mode: "while_active", range: 1, fov: 80 },
+      },
+    ],
+    defaultProps: { staticBody: true, signalRole: "output", range: 1, powerDraw: 1 },
+    budgetCost: 1,
+  },
+  {
+    kind: "pusher",
+    label: "Pusher",
+    category: "functional",
+    physics: { mass: 1.5, friction: 0.5, restitution: 0.2, collider: "box" },
+    ports: [
+      { id: "in", label: "TRIG", normal: [0, 0, 1], offset: [0, 0, 0.42], kind: "signal_in", accepts: ["signal_out", "power"] },
+      { id: "front", label: "OUT", normal: [0, 0, -1], kind: "structural", accepts: ["structural", "mount"] },
+      { id: "back", label: "IN", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+    ],
+    defaultBehaviors: [{ type: "pusher" }],
+    defaultProps: { staticBody: true, signalRole: "input", speed: 2.5, powerDraw: 2 },
+    budgetCost: 2,
+  },
+  {
+    kind: "collector",
+    label: "Collector",
+    category: "functional",
+    physics: { mass: 1.6, friction: 0.6, restitution: 0.05, collider: "box" },
+    ports: [
+      { id: "back", label: "IN", normal: [0, 0, 1], kind: "structural", accepts: ["structural", "mount"] },
+    ],
+    defaultBehaviors: [{ type: "collector" }],
+    defaultProps: { staticBody: true, powerDraw: 1 },
+    budgetCost: 1,
   },
   // ── Expressive Creature & Character Detail Parts ───────────────────────────
   {

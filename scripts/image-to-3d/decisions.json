@@ -277,6 +277,412 @@
       "packedBytes": 606936,
       "baseline": "scripts/image-to-3d/baselines/terracotta_pots.glb",
       "note": "A100 1024 approved as baseline study at 0.28 m game scale."
+    },
+    {
+      "key": "9b5f0192a71d061736adc19431dbe75a7fb708af0bee921991de7b918fb03747",
+      "build": "fb07da8f85cdbe39ac49c45e24fee78bb11f035237203c47f9a59a97f5da06bd",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.8,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13985,
+          "bytes": 966716
+        },
+        "far": {
+          "triangles": 3495,
+          "bytes": 314656
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 134232
+        }
+      },
+      "packedBytes": 1415604,
+      "baseline": "apps/web/public/models/village/hero/oren.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/oren.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "38cc9c73e1f7b7b554c6a7258b3928de91b4c48a1fb04ecd2d911bd0c4b8cb3a",
+      "build": "70d62c2c8431ce9feac578f616fd6bd8345929fc4dff962af77172fa8dd771a6",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.78,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13995,
+          "bytes": 807052
+        },
+        "far": {
+          "triangles": 3488,
+          "bytes": 306116
+        },
+        "tiny": {
+          "triangles": 1162,
+          "bytes": 130640
+        }
+      },
+      "packedBytes": 1243808,
+      "baseline": "apps/web/public/models/village/hero/clara.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/clara.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "fea9e5f4a3beeeac896779ec418bb61fc57245ad37487b0e210c03100e05321c",
+      "build": "5284307803fbe9736192adc2c6ad2c492b4cf76fcc2f10366e9cd55f8e7b60e2",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.74,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13996,
+          "bytes": 1157476
+        },
+        "far": {
+          "triangles": 3491,
+          "bytes": 311536
+        },
+        "tiny": {
+          "triangles": 1162,
+          "bytes": 131500
+        }
+      },
+      "packedBytes": 1600512,
+      "baseline": "apps/web/public/models/village/hero/finch.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/finch.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "45d6d22f08779d65d07d5ea75ab7730e170f84060e78c384a0f452d587e2ae10",
+      "build": "c89add9b90ae6448ac45a6ad059f0a5a0b9548ee5deb1abef9178888d3f38e4f",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.54,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13996,
+          "bytes": 2048852
+        },
+        "far": {
+          "triangles": 3493,
+          "bytes": 304032
+        },
+        "tiny": {
+          "triangles": 1162,
+          "bytes": 133012
+        }
+      },
+      "packedBytes": 2485896,
+      "baseline": "apps/web/public/models/village/hero/pip.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/pip.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "36428eed58d407fa3c061492366f1481fbbc2aa3863f135f407535e7473d2be9",
+      "build": "0a5f9f2d437cb33975bb3fba6b30288401c54f236ed1a9fd30769ec36fd91460",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.84,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13997,
+          "bytes": 969404
+        },
+        "far": {
+          "triangles": 3494,
+          "bytes": 296364
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 126408
+        }
+      },
+      "packedBytes": 1392176,
+      "baseline": "apps/web/public/models/village/hero/harlan.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/harlan.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "aebb7ed496a033f3b255af73b56faff827aeb8860539e5f712730c2ce0e110c8",
+      "build": "24738a7a4808a0270fdcacd1c501764dd9847e3f9d99e076804a5fb0e059062a",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.68,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13988,
+          "bytes": 896208
+        },
+        "far": {
+          "triangles": 3496,
+          "bytes": 285632
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 123756
+        }
+      },
+      "packedBytes": 1305596,
+      "baseline": "apps/web/public/models/village/hero/milo.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/milo.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "f23a513b03a355a1cfa1e74c26da04b340a972ccc65628ed9fc84718e1c4aa85",
+      "build": "f2df5708ee5995d4ca36e141b5ca11fe23c2822d9a097e30998c11233bef3906",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.6,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13982,
+          "bytes": 1009624
+        },
+        "far": {
+          "triangles": 3491,
+          "bytes": 297228
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 128272
+        }
+      },
+      "packedBytes": 1435124,
+      "baseline": "apps/web/public/models/village/hero/wren.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/wren.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "df2c1794b52b87779686d2a24d80bf95b4af1cf1b24583ecdcd904047ba3ac59",
+      "build": "1596bb92d3745ed7d355625acac7c7f9408376535fe0fa4cfa7a0992ac9916a4",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.82,
+      "anchors": [
+        "GripLeft",
+        "GripRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13992,
+          "bytes": 1032864
+        },
+        "far": {
+          "triangles": 3497,
+          "bytes": 303708
+        },
+        "tiny": {
+          "triangles": 1164,
+          "bytes": 197656
+        }
+      },
+      "packedBytes": 1534228,
+      "baseline": "apps/web/public/models/village/hero/rook.glb",
+      "note": "Chapter 1 cast hero GLB promoted to apps/web/public/models/village/hero/rook.glb as the live baseline. Reviewed runtime clips/anchors and packed near/far/tiny levels are installed in hero/."
+    },
+    {
+      "key": "0c743f405a6701847e0e3b61cb9c7278db1173f5f628927781d6164361b583d7",
+      "build": "87731a7e810798900662f2ac55fb4d25aa9a02d137b9d3b95ac509222e4842a7",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 1.15,
+      "anchors": [
+        "MooringPost",
+        "StepEdge"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 8993,
+          "bytes": 736328
+        },
+        "far": {
+          "triangles": 2398,
+          "bytes": 214460
+        },
+        "tiny": {
+          "triangles": 798,
+          "bytes": 68120
+        }
+      },
+      "packedBytes": 1018908,
+      "baseline": "apps/web/public/models/village/hero/river-dock.glb",
+      "note": "Chapter 1 river structure/prop hero GLB promoted to apps/web/public/models/village/hero/river-dock.glb as the live baseline. Reviewed runtime LOD levels and anchors are installed in hero/."
+    },
+    {
+      "key": "459524e8acfe5b76052a6123082519c8dcedc0b1ff42d28ac515b971b1dce06c",
+      "build": "0adf403e087516edcff71af864e509b7907958f5cf321615f2b19906cc56b71b",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 2.8,
+      "anchors": [
+        "Threshold",
+        "WheelAxle"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 13980,
+          "bytes": 1182080
+        },
+        "far": {
+          "triangles": 3796,
+          "bytes": 267420
+        },
+        "tiny": {
+          "triangles": 1196,
+          "bytes": 78032
+        }
+      },
+      "packedBytes": 1527532,
+      "baseline": "apps/web/public/models/village/hero/watermill.glb",
+      "note": "Chapter 1 river structure/prop hero GLB promoted to apps/web/public/models/village/hero/watermill.glb as the live baseline. Reviewed runtime LOD levels and anchors are installed in hero/."
+    },
+    {
+      "key": "a93eb5d00230590671e19d0e9ce6a4aba30a761101353d889182715493168199",
+      "build": "3fa6b942e91f2280827213f713a7c738f96c8fc3e04923e93248991ec9cfc389",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 1.45,
+      "anchors": [
+        "FlameCenter"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 3589,
+          "bytes": 716828
+        },
+        "far": {
+          "triangles": 995,
+          "bytes": 161072
+        },
+        "tiny": {
+          "triangles": 346,
+          "bytes": 49228
+        }
+      },
+      "packedBytes": 927128,
+      "baseline": "apps/web/public/models/village/hero/river-lantern.glb",
+      "note": "Chapter 1 river structure/prop hero GLB promoted to apps/web/public/models/village/hero/river-lantern.glb as the live baseline. Reviewed runtime LOD levels and anchors are installed in hero/."
+    },
+    {
+      "key": "d61b463c64a0eff1428e2b86e8dd9d445b4c63e11d533505f23e138e86f82146",
+      "build": "fceca94a848022947a6f03d2d8e58b720c5c69b358d2ff151f1d735fe6adf28a",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.95,
+      "anchors": [
+        "FlameCenter",
+        "SeatLeft",
+        "SeatRight"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 4980,
+          "bytes": 718716
+        },
+        "far": {
+          "triangles": 1387,
+          "bytes": 182196
+        },
+        "tiny": {
+          "triangles": 448,
+          "bytes": 54444
+        }
+      },
+      "packedBytes": 955356,
+      "baseline": "apps/web/public/models/village/hero/hearth-bench.glb",
+      "note": "Chapter 1 river structure/prop hero GLB promoted to apps/web/public/models/village/hero/hearth-bench.glb as the live baseline. Reviewed runtime LOD levels and anchors are installed in hero/."
+    },
+    {
+      "key": "7708fa3567e3346e257e65539ec6b8141233e7fb1d9357a399ed7b9aeefcb0d0",
+      "build": "edae2ad6c81cd13d150eb079ea4140fda6c5da69db5b8686c01e258ed6a86772",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.45,
+      "anchors": [
+        "DeckCenter",
+        "MooringRing"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 4989,
+          "bytes": 707380
+        },
+        "far": {
+          "triangles": 1398,
+          "bytes": 195908
+        },
+        "tiny": {
+          "triangles": 448,
+          "bytes": 55920
+        }
+      },
+      "packedBytes": 959208,
+      "baseline": "apps/web/public/models/village/hero/river-raft.glb",
+      "note": "Chapter 1 river structure/prop hero GLB promoted to apps/web/public/models/village/hero/river-raft.glb as the live baseline. Reviewed runtime LOD levels and anchors are installed in hero/."
+    },
+    {
+      "key": "b669cbd050e5656905b4bae01d450a6f3bd78e4c06154dd3feb4a0ed4deb8e7f",
+      "build": "460dfa22470a05b27c2052d5f5d5a8e4c31e2d8e7f135122dc53fad711235214",
+      "status": "approved",
+      "tier": "1024",
+      "yaw": 0.0,
+      "targetHeight": 0.92,
+      "anchors": [
+        "Grip",
+        "FlameCenter"
+      ],
+      "lod": {
+        "near": {
+          "triangles": 3195,
+          "bytes": 544972
+        },
+        "far": {
+          "triangles": 898,
+          "bytes": 93792
+        },
+        "tiny": {
+          "triangles": 298,
+          "bytes": 35568
+        }
+      },
+      "packedBytes": 674332,
+      "baseline": "apps/web/public/models/village/hero/rook-staff.glb",
+      "note": "Chapter 1 river structure/prop hero GLB promoted to apps/web/public/models/village/hero/rook-staff.glb as the live baseline. Reviewed runtime LOD levels and anchors are installed in hero/."
     }
   ]
 }

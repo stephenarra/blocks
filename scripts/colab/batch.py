@@ -183,14 +183,99 @@ else:
 """
 
 
-def generate(jobs, gpu, token):
-    session = "village-" + uuid.uuid4().hex[:10]
-    run, execute = commands(session)
+def capacity_status(output):
+    match = re.search(r"Backend returned HTTP (502|503|504) while allocating", output or "")
+    return match.group(1) if match else None
+
+
+def allocation_limit():
+    raw = os.getenv("COLAB_ALLOC_ATTEMPTS", "").strip()
+    if not raw:
+        return None
     try:
-        run("new", "--gpu", gpu)
-    except (subprocess.SubprocessError, KeyboardInterrupt):
-        print("Check colab sessions for an incomplete allocation", session, flush=True)
-        raise
+        limit = int(raw)
+    except ValueError:
+        limit = 0
+    if limit < 1:
+        raise SystemExit("COLAB_ALLOC_ATTEMPTS must be a positive integer")
+    return limit
+
+
+def allocation_wait(failure):
+    base = float(os.getenv("COLAB_ALLOC_BACKOFF", "30"))
+    cap = float(os.getenv("COLAB_ALLOC_BACKOFF_MAX", "300"))
+    return min(cap, base * (2 ** (failure - 1)))
+
+
+def sessions_idle():
+    """True only when Colab reports that the failed assign created nothing."""
+    cli = os.getenv("COLAB") or shutil.which("colab") or str(Path.home() / "tools/colab-cli/bin/colab")
+    try:
+        result = subprocess.run(
+            [cli, "sessions"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and "no active sessions" in (result.stdout or "").lower()
+
+
+def open_session(cards):
+    # A 502/503/504 during `colab new` means the assign was refused before a
+    # runtime existed. Rotate across all candidate cards in the tier before
+    # backing off and retrying. A timeout or any live session is ambiguous and
+    # must not be retried.
+    limit = allocation_limit()
+    remaining = list(cards)
+    rounds = 0
+    while True:
+        last_exc = None
+        for gpu in list(remaining):
+            session = "village-" + uuid.uuid4().hex[:10]
+            run, execute = commands(session)
+            try:
+                run("new", "--gpu", gpu)
+                return gpu, session, run, execute
+            except subprocess.CalledProcessError as exc:
+                output = exc.output or ""
+                if "Backend rejected accelerator" in output and len(remaining) > 1:
+                    print(f"[colab] {gpu} rejected by backend; trying next card.", flush=True)
+                    remaining.remove(gpu)
+                    continue
+                status = capacity_status(output)
+                if status and sessions_idle():
+                    last_exc = exc
+                    if gpu != remaining[-1]:
+                        print(
+                            f"[colab] HTTP {status} while allocating {gpu}. No session was created. "
+                            f"Trying next card in tier...",
+                            flush=True,
+                        )
+                    continue
+                print("Check colab sessions for an incomplete allocation", session, flush=True)
+                raise
+            except (subprocess.SubprocessError, KeyboardInterrupt):
+                print("Check colab sessions for an incomplete allocation", session, flush=True)
+                raise
+        rounds += 1
+        if last_exc is not None and (limit is None or rounds < limit):
+            wait = allocation_wait(rounds)
+            names = "/".join(remaining)
+            print(
+                f"[colab] Capacity unavailable for {names}. No session was created. "
+                f"Waiting {wait:.0f}s, then trying again (round {rounds}).",
+                flush=True,
+            )
+            time.sleep(wait)
+            continue
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No candidate GPUs available")
+
+
+def generate(jobs, gpu, token):
+    cards = [gpu] if isinstance(gpu, str) else list(gpu)
+    gpu, session, run, execute = open_session(cards)
     started = time.monotonic()
     try:
         for s in SCRIPTS:
@@ -234,14 +319,7 @@ def process_jobs(jobs, token, run, execute):
 
 
 def allocate(jobs, cards, token):
-    for card in cards:
-        try:
-            generate(jobs, card, token)
-            return
-        except subprocess.CalledProcessError as exc:
-            # Never retry an ambiguous assignment or a job failure.
-            if card == cards[-1] or "Backend rejected accelerator" not in (exc.output or ""):
-                raise
+    generate(jobs, cards, token)
 
 
 def main():
@@ -252,7 +330,6 @@ def main():
     selection.add_argument("--only", nargs="+")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
-    mode.add_argument("--review-only", action="store_true", help="Build local LODs and sheets from the cache")
     parser.add_argument("--tier", choices=["512","1024"], help="Choose a compatible GPU without changing quality")
     args = parser.parse_args()
     gpu = os.getenv("COLAB_GPU", "A100").upper()
@@ -268,13 +345,7 @@ def main():
     token_file = os.environ.pop("HF_TOKEN_FILE", None)
     token = os.environ.pop("HF_TOKEN", "")
     jobs = plan(manifest, args.only or manifest["batches"][args.batch],
-                "1024" if cards[0] in ("A100", "H100") else "512", review=args.review_only)
-    if args.review_only:
-        from catalog import catalog
-        for _, _, path in jobs:
-            subprocess.run([ART / "review.sh", path.parent], check=True)
-        catalog(manifest, [path.parent for _, _, path in jobs])
-        return
+                "1024" if cards[0] in ("A100", "H100") else "512")
     if args.dry_run or not jobs:
         return
     if not token and token_file:

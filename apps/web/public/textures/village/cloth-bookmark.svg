@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 154" preserveAspectRatio="none">
+  <defs>
+    <pattern id="checks" patternUnits="userSpaceOnUse" width="22" height="22" patternTransform="rotate(-3)">
+      <path fill="#ffedcc" opacity=".42" d="M0 1H22V11H0ZM1 0H11V22H1Z" fill-rule="evenodd"/>
+      <path fill="#fff4df" opacity=".8" d="M1 1H11V11H1Z"/>
+    </pattern>
+    <linearGradient id="dye" x2=".93" y2=".4">
+      <stop stop-color="#9e442b"/><stop offset=".53" stop-color="#88301f"/><stop offset="1" stop-color="#742f22"/>
+    </linearGradient>
+    <linearGradient id="hem" x2="0" y2="1">
+      <stop offset=".5" stop-color="white" stop-opacity=".04"/><stop offset=".76" stop-color="white"/>
+    </linearGradient>
+    <mask id="fade"><rect width="100" height="154" fill="url(#hem)"/></mask>
+    <path id="ribbon" d="M4 5Q38 6 95 2Q93 53 98 91L96 149Q69 139 50 128L4 152Q7 89 4 62Z"/>
+    <filter id="fibre" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency=".22 .1" numOctaves="3" result="weave"/>
+      <feDisplacementMap in="SourceGraphic" in2="weave" scale="3.2" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <g filter="url(#fibre)">
+    <use href="#ribbon" fill="url(#dye)"/>
+    <use href="#ribbon" fill="url(#checks)" mask="url(#fade)"/>
+    <path d="M9 143Q12 105 9 12Q38 11 90 8Q89 51 93 92L91 142L50 121Z" fill="none" stroke="#ffedcf" opacity=".75" stroke-width="1.3" stroke-dasharray="4 3"/>
+  </g>
+</svg>

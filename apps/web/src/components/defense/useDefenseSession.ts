@@ -53,7 +53,8 @@ const cloneState = (s: DefenseMatchState): DefenseMatchState => ({
  */
 export const useDefenseSession = (
   code: string,
-  playerName: string
+  playerName: string,
+  offline = false
 ): UseDefenseSessionResult => {
   const [state, setState] = useState<DefenseMatchState>(() =>
     createInitialDefenseState(code)
@@ -96,6 +97,19 @@ export const useDefenseSession = (
 
   useEffect(() => {
     let closed = false;
+
+    if (offline) {
+      modeRef.current = "connecting";
+      startLocalFallback();
+      return () => {
+        closed = true;
+        if (localTimerRef.current) {
+          clearInterval(localTimerRef.current);
+          localTimerRef.current = null;
+        }
+      };
+    }
+
     modeRef.current = "connecting";
     setConnectionMode("connecting");
 
@@ -172,7 +186,7 @@ export const useDefenseSession = (
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, [code, playerName, startLocalFallback]);
+  }, [code, playerName, offline, startLocalFallback]);
 
   const sendAction = useCallback((msg: DefenseClientMessage) => {
     setLastError(null);

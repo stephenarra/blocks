@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 500" preserveAspectRatio="none">
+  <!-- The figure stays in a clear opening. Only the edge of the paper is displaced. -->
+  <defs>
+    <filter id="wick" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="13" result="soft"/>
+      <feTurbulence baseFrequency=".024 .036" numOctaves="4" seed="8" result="fibres"/>
+      <feDisplacementMap in="soft" in2="fibres" scale="44" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <g fill="#fff6e5" fill-rule="evenodd" filter="url(#wick)">
+    <path opacity=".92" d="M-60 -60H460V560H-60Z M23 159Q11 75 116 65L196 50Q296 23 344 101L380 247Q365 402 305 438L165 476Q57 468 67 376L15 289Z"/>
+    <path opacity=".38" d="M-60 -60H460V560H-60Z M58 149Q74 56 226 74Q280 60 318 152L356 295L299 418L134 450Q95 402 90 329L34 216Z"/>
+  </g>
+</svg>

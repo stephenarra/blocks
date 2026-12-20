@@ -64,6 +64,11 @@ const STATIC_ARENA_PART_KINDS = new Set([
   "delay",
   "piston",
   "motor",
+  "feeder",
+  "conveyor",
+  "sensor",
+  "pusher",
+  "collector",
 ]);
 
 export const isPartStatic = (part: Pick<SimulatedPart, "kind" | "props">): boolean => {

@@ -2,22 +2,23 @@ import { useEffect, useState } from "react";
 import Head from "next/head";
 import Link from "next/link";
 import { useRouter } from "next/router";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Hammer } from "lucide-react";
 import {
   generateRoomCode,
-  getExperienceProfile,
+  getGameEngine,
   isValidRoomCode,
-  LIVE_SANDBOX_NAME,
   normalizeRoomCode,
 } from "@blocks/core";
 import Layout from "@/components/home/Layout";
 import {
-  EXPERIENCE_FAMILY_GROUPS,
+  getPartyGameStyle,
   LAST_PARTY_KEY,
-  PARTY_EXPERIENCE_PROFILE,
+  partyGameList,
 } from "@/components/party/partyGames";
 
-const FREE_PLAY_PROFILE = getExperienceProfile("toybox");
+const SOLO_PARTY_GAMES = partyGameList.filter(
+  (game) => getGameEngine(game) !== "sandbox"
+);
 
 export default function GamesPage() {
   const router = useRouter();
@@ -43,20 +44,35 @@ export default function GamesPage() {
     if (clean.length === 4) void router.push(`/play/${clean}`);
   };
 
+  const playSolo = (modeId: string) => {
+    void router.push(
+      `/play/${generateRoomCode()}?mode=${encodeURIComponent(modeId)}&solo=1`
+    );
+  };
+
   return (
     <Layout>
       <Head>
         <title>Games — Blocks</title>
       </Head>
       <div className="flex-1 bg-slate-950 px-5 py-10 text-white sm:py-14">
-        <div className="mx-auto max-w-md">
+        <div className="mx-auto max-w-2xl">
           <h1 className="text-3xl font-bold tracking-tight">Games</h1>
-          <section aria-labelledby="party-heading" className="mt-8">
+          <p className="mt-2 text-sm text-slate-400">
+            Play a game on your own, or start a party and switch between games
+            together.
+          </p>
+
+          <section
+            aria-labelledby="party-heading"
+            className="mt-8 rounded-2xl border border-white/10 bg-slate-900/70 p-5"
+          >
             <h2 id="party-heading" className="text-lg font-semibold">
-              {PARTY_EXPERIENCE_PROFILE.label}
+              Play with a party
             </h2>
-            <p className="mt-2 text-sm text-slate-400">
-              {PARTY_EXPERIENCE_PROFILE.summary}
+            <p className="mt-1 text-sm text-slate-400">
+              Start a party, share the room code, then pick games together.
+              Everyone stays in the party while you switch.
             </p>
 
             <button
@@ -105,60 +121,77 @@ export default function GamesPage() {
             )}
           </section>
 
-          <section aria-labelledby="sandbox-heading" className="mt-10">
-            <h2 id="sandbox-heading" className="text-lg font-semibold">
-              Free play
-            </h2>
-            <Link
-              href="/sandbox"
-              className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/60 px-4 py-3 transition hover:bg-white/10"
-            >
-              <span>
-                <span className="block text-sm font-bold">
-                  {LIVE_SANDBOX_NAME}
-                </span>
-                <span className="block text-sm text-slate-300">
-                  {FREE_PLAY_PROFILE.summary}
-                </span>
-              </span>
-              <ArrowRight
-                aria-hidden="true"
-                className="size-4 shrink-0 text-slate-400"
-              />
-            </Link>
-          </section>
-
-          {EXPERIENCE_FAMILY_GROUPS.map((group) => (
-            <section
-              key={group.family}
-              aria-labelledby={`${group.family}-heading`}
-              className="mt-10"
-            >
-              <h2 id={`${group.family}-heading`} className="text-lg font-semibold">
-                {group.title}
+          <section aria-labelledby="games-heading" className="mt-10">
+            <div>
+              <h2 id="games-heading" className="text-lg font-semibold">
+                Play solo
               </h2>
-              <ul className="mt-3 divide-y divide-white/10 rounded-xl border border-white/10 bg-slate-900/60">
-                {group.variants.map((variant) => (
-                  <li key={variant.variant}>
-                    <Link
-                      href={variant.href}
-                      className="group flex items-center justify-between gap-3 rounded-lg px-4 py-3 text-white transition hover:bg-white/10 focus-visible:-outline-offset-2"
+              <p className="mt-1 text-sm text-slate-400">
+                Jump into any of these games right away.
+              </p>
+            </div>
+
+            <ul className="mt-4 divide-y divide-white/10 rounded-2xl border border-white/10 bg-slate-900/60">
+              <li>
+                <Link
+                  href="/workshop"
+                  className="group flex items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-white transition hover:bg-white/10"
+                >
+                  <span className="flex min-w-0 items-center gap-3.5">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-500/20 text-sky-300">
+                      <Hammer className="h-5 w-5" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold">
+                        Build &amp; Race
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-400">
+                        Build a contraption and race it through 3D physics
+                        stages.
+                      </span>
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-slate-300">
+                    Play solo
+                    <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5 group-hover:text-white" />
+                  </span>
+                </Link>
+              </li>
+
+              {SOLO_PARTY_GAMES.map((game) => {
+                const { icon: Icon, tile } = getPartyGameStyle(game.id);
+                return (
+                  <li key={game.id}>
+                    <button
+                      type="button"
+                      onClick={() => playSolo(game.id)}
+                      className="group flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left text-white transition hover:bg-white/10"
                     >
-                      <span>
-                        <span className="block text-sm font-bold">
-                          {variant.title}
+                      <span className="flex min-w-0 items-center gap-3.5">
+                        <span
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tile}`}
+                        >
+                          <Icon className="h-5 w-5" aria-hidden="true" />
                         </span>
-                        <span className="block text-sm text-slate-300">
-                          {variant.description}
+                        <span className="min-w-0">
+                          <span className="block text-sm font-bold">
+                            {game.name}
+                          </span>
+                          <span className="mt-0.5 block text-xs text-slate-400">
+                            {game.tagline}
+                          </span>
                         </span>
                       </span>
-                      <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-white" />
-                    </Link>
+                      <span className="flex shrink-0 items-center gap-1 text-xs font-semibold text-slate-300">
+                        Play solo
+                        <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5 group-hover:text-white" />
+                      </span>
+                    </button>
                   </li>
-                ))}
-              </ul>
-            </section>
-          ))}
+                );
+              })}
+            </ul>
+          </section>
         </div>
       </div>
     </Layout>

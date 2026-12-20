@@ -1,8 +1,16 @@
 # Willow Bend sketchbook
 
-[Island composition](master-island-key-art.jpg) · [Pigments and brushwork](material-palette-bible.jpg) · [Game comparisons and production decisions](../village/art-pipeline.md)
+See [HERO_CRAFT.md](../village/HERO_CRAFT.md) and [VILLAGE.md](../VILLAGE.md) for the current watercolor renderer, controls and Hero Studio. Historical production notes are archived in [legacy-storybook/](../village/archive/legacy-storybook/art-pipeline.md).
 
-These ten concept sheets were generated from the two paintings above. They describe the same place at different scales. The game uses the hall and material atlas, a cottage with a bound straw ridge, an open market and a willow shaped around the lane. Use the model and game rules to settle differences between drawn views.
+[Island composition](master-island-key-art.jpg) · [Pigments and brushwork](material-palette-bible.jpg) · [Village guide](../VILLAGE.md)
+
+These ten concept sheets were generated from the two paintings above. They describe the same place at different scales. A mesh enters the game only when it was drawn from this sketchbook. The hall and the material atlas are the pattern; a cottage with a bound straw ridge, an open market, and a willow shaped around the lane are the same job. The game may shift a porch so the path still meets the door. That shift does not replace the brush. Repaint the mesh from these sheets when the drawing and the route disagree.
+
+## Shipped pipeline pilot
+
+The [cottage](../../apps/web/public/models/village/hero/cottage.glb) and [brook willow](../../apps/web/public/models/village/hero/brook-willow.glb) carry flat source pigment, selective painted contacts and grouped normals so the shared four-band wash owns continuous light. Their geometry, dimensions, anchors, UVs and material bindings stay unchanged. See the [pipeline pilot](../village/archive/legacy-storybook/art-pipeline.md#illustration-first-pipeline-pilot) for measured results and the editable [brook willow](../../scripts/blender/brook-willow.blend) ([builder](../../scripts/blender/build_brook_willow.py)).
+
+Applying that pass to the hall, bridge, market, briar or other meshes is a proposal; those assets were not rebuilt in this pilot.
 
 ## The bell hall
 

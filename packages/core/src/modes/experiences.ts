@@ -19,7 +19,6 @@ export const EXPERIENCE_LEVELS = [
   "scrapyard_rumble",
   "toybox",
   "studio",
-  "engineering",
 ] as const;
 
 export type ExperienceLevel = (typeof EXPERIENCE_LEVELS)[number];
@@ -31,10 +30,9 @@ export type ExperienceVariant =
   | "trials"
   | "ship"
   | "arena"
-  | "circuits"
   | "mechanics";
 
-export type DockPieceSet = "shapes" | "trial" | "ship" | "circuit" | "mechanic";
+export type DockPieceSet = "shapes" | "trial" | "ship" | "mechanic";
 
 export interface DockPolicy {
   swatches: boolean;
@@ -223,7 +221,7 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     variant: "studio",
     label: "Studio",
     summary:
-      "Full-bleed 3D creative studio with 1×/½×/¼× detail, layers, materials, stamps, LDraw/VOX interop, and live co-building.",
+      "Simple block studio with 1×/½×/¼× detail, colors, layers, file import/export, and live co-building.",
     route: "/dashboard",
     shell: "studio",
     snapMode: "face",
@@ -233,26 +231,7 @@ export const BUILTIN_EXPERIENCE_PROFILES: readonly ExperienceProfile[] = [
     defaultBounds: WORLD_PRESETS.diorama.bounds,
     allowSubGrid: true,
     allowLayers: true,
-    allowWires: true,
-    multiplayer: "yjs_cobuild",
-  },
-  {
-    id: "engineering",
-    family: "learning",
-    variant: "circuits",
-    label: "Engineering Lab",
-    summary:
-      "Kids' robotics and logic lab with typed sockets, signal/power/mechanical wires, diagnostics, and live physics.",
-    route: "/dashboard",
-    shell: "studio",
-    snapMode: "socket",
-    visualStyle: "studio",
-    defaultExecutionMode: "edit",
-    workspaceMode: "lab",
-    defaultBounds: WORLD_PRESETS.diorama.bounds,
-    allowSubGrid: false,
-    allowLayers: true,
-    allowWires: true,
+    allowWires: false,
     multiplayer: "yjs_cobuild",
   },
 ];
@@ -286,8 +265,6 @@ const pieceSetForVariant = (variant: ExperienceVariant): DockPieceSet => {
       return "trial";
     case "ship":
       return "ship";
-    case "circuits":
-      return "circuit";
     case "mechanics":
       return "mechanic";
   }
@@ -328,7 +305,7 @@ export interface SceneFromPartsOptions {
 /**
  * Builds a canonical lossless v3 `SceneState` from a flat part map (such as a
  * Studio Lite contraption, Shipyard vessel, or Party workshop build) so it can
- * jump directly into Studio, Engineering Lab, or Multiplayer without data loss.
+ * jump directly into Studio or Multiplayer without data loss.
  */
 export const sceneFromParts = (
   parts: Record<string, Part>,

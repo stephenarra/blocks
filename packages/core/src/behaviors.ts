@@ -50,6 +50,11 @@ export const BUILTIN_BEHAVIOR_TYPES = [
   // Actuators / Spawners
   "piston",
   "spawner",
+  // Engineering Lab automation
+  "feeder",
+  "conveyor",
+  "pusher",
+  "collector",
 ] as const;
 
 export type BuiltinBehaviorType = (typeof BUILTIN_BEHAVIOR_TYPES)[number];
@@ -267,6 +272,42 @@ export const BUILTIN_BEHAVIOR_DEFINITIONS: readonly BehaviorDefinition[] = [
       "On a rising signal edge, spawns a live dynamic toy body (sphere or patrol bot).",
     defaultStaticBody: true,
     defaultConfig: { spawnKind: "sphere" },
+  },
+  {
+    type: "feeder",
+    category: "actuator",
+    label: "Feeder",
+    description:
+      "Spawns work items onto the cell in front of it at a steady interval.",
+    defaultStaticBody: true,
+    defaultConfig: { intervalSec: 1.25, powerDraw: 2 },
+  },
+  {
+    type: "conveyor",
+    category: "actuator",
+    label: "Conveyor",
+    description:
+      "Carries work items one cell at a time along its facing direction.",
+    defaultStaticBody: true,
+    defaultConfig: { speed: 1.5, powerDraw: 1 },
+  },
+  {
+    type: "pusher",
+    category: "actuator",
+    label: "Pusher",
+    description:
+      "Transfers items forward on demand, optionally gated by a wired sensor signal.",
+    defaultStaticBody: true,
+    defaultConfig: { speed: 2.5, powerDraw: 2 },
+  },
+  {
+    type: "collector",
+    category: "actuator",
+    label: "Collector",
+    description:
+      "Receives delivered work items and reports throughput for the lab.",
+    defaultStaticBody: true,
+    defaultConfig: { powerDraw: 1 },
   },
 ];
 

@@ -1,21 +1,39 @@
 import { atMarket, type GardenState } from "./gardens";
+import { hasFlowersOnFrontage, buildingPose } from "./places";
 import {
   HANDOFF_SECONDS,
   sampleWalk,
   visitKey,
-  buildingPose,
   type Visit,
 } from "./visits";
 import { getBuildingSpec, isDestinationBuildingKind } from "./catalog";
 import { getBuildingCombatLimits, type VillageCombatState } from "./combat";
-import { evaluateBuildingSynergies, type VillageSynergyId } from "./synergies";
+import {
+  hashCritterSeed,
+  resolveCastIdentity,
+  resolveCritterIdentity,
+} from "./critterIdentity";
+import type { PersonId } from "./cast";
+import {
+  cloneProductionState,
+  completeProductionDelivery,
+  createProductionState,
+  planProductionHaulers,
+  timelyCustomerIds,
+  PRODUCTION_DISPATCH_COOLDOWN,
+  type ProductionJob,
+  type VillageGood,
+  type VillageProductionState,
+} from "./production";
+
+export { hashCritterSeed };
 import {
   bestEntryPath,
   countTraffic,
   findVillagePath,
-  hasPlazaEntry,
   initialHeading,
   isBridgeTile,
+  isDampMeadowTile,
   occupiedTile,
   pathTravelCost,
   segmentLength,
@@ -26,7 +44,6 @@ import {
   elevationToWorldY,
   getTileAt,
   gridToWorldXZ,
-  isInVillageBounds,
   parseTileKey,
   tileKey,
   VILLAGE_COLORS,
@@ -42,22 +59,31 @@ const PIN_INTERVAL_MIN = 3.4;
 const DISPATCH_COOLDOWN = 1.2;
 const WALK_SPEED = 1.05;
 const CROWD_SPEED_SCALE = 0.8;
+/** Unpaved meadow walking: fresh grass -> worn desire path -> damp bank. */
+export const FRESH_MEADOW_SPEED_SCALE = 0.68;
+export const WORN_MEADOW_SPEED_SCALE = 0.85;
+export const DAMP_MEADOW_SPEED_SCALE = 0.55;
 /** Crowded single-lane bridges jam harder than a busy land path. */
 export const BRIDGE_CROWD_SPEED_SCALE = 0.62;
-/** Villagers near a windmill, or sent from a cottage near one, walk faster. */
+/** Retained for callers; windmill speed auras no longer exist. */
 export const MILL_SPEED_MULTIPLIER =
   getBuildingSpec("mill").speedAuraMultiplier;
 const BRIDGE_ARCH_HEIGHT = 0.22;
 const BOB_RATE = 3.4;
 
-const CARDINAL_OFFSETS: readonly { dx: number; dz: number }[] = [
-  { dx: 0, dz: -1 },
-  { dx: 1, dz: 0 },
-  { dx: 0, dz: 1 },
-  { dx: -1, dz: 0 },
-];
-
 export type VillageAgentCargo = "none" | "coins" | "ammo";
+
+/** Local daylight hall ledger: delivered coins, market coin pouches, and welcome basket. */
+export interface VillageTreasury {
+  /** Cumulative coins actually handed over at the town hall. */
+  delivered: number;
+  /** Outstanding coin pouches per market, including one carried by its courier. */
+  pending: Record<string, number>;
+  /** True once the opening welcome basket has arrived at the hall. */
+  welcomeDone: boolean;
+  /** True once the first market pouch has been paid out at the hall. */
+  hasTraded?: boolean;
+}
 
 export const CRITTER_SPECIES = [
   "rabbit",
@@ -115,6 +141,19 @@ export interface VillageAgent {
   waitRemaining?: number;
   /** Set while paused facing another villager in conversation. */
   chatPartnerId?: string;
+  /** Individual woodland critter identity, stable for this trip. */
+  name?: string;
+  favoriteGood?: VillageGood;
+  favoriteDish?: string;
+  /** Production haulage metadata; ordinary couriers leave these unset. */
+  goods?: VillageGood;
+  productionJob?: ProductionJob;
+  /** Local daylight trip to the town hall: a market coin pouch or garden basket. */
+  hallDelivery?: "market" | "garden";
+  /** Local daylight timber haul: the construction site this load finishes. */
+  timberSiteId?: string;
+  /** First road tile at pickup, so a later cut cannot turn road into meadow access. */
+  timberLaneStart?: number;
 }
 
 export interface DestinationDemand {
@@ -135,7 +174,7 @@ export interface VillageDeliveryEvent {
   harmony: boolean;
   plaza: boolean;
   at: number;
-  /** Coin trips and watchtower reloads. Older callers may omit it. */
+  /** Coin trips and tower resupply in shared rooms. Older callers may omit it. */
   cargo?: "coins" | "ammo";
   homeId?: string;
 }
@@ -155,9 +194,6 @@ const pinInterval = (servedCount: number): number => {
   return Math.max(PIN_INTERVAL_MIN, PIN_INTERVAL_BASE - bonus);
 };
 
-const chebyshev = (ax: number, az: number, bx: number, bz: number): number =>
-  Math.max(Math.abs(ax - bx), Math.abs(az - bz));
-
 const byId = (a: { id: string }, b: { id: string }): number =>
   a.id.localeCompare(b.id);
 
@@ -169,93 +205,24 @@ export const cloneAgent = (agent: VillageAgent): VillageAgent => ({
   path: agent.path.map((coord) => ({ gx: coord.gx, gz: coord.gz })),
 });
 
-/** Coin charms that pay on a delivery. Riverside trade stays on the placement report. */
-const DELIVERY_COIN_SYNERGIES: ReadonlySet<VillageSynergyId> = new Set([
-  "waterside_peace",
-  "hilltop_breeze",
-  "crossroads_stall",
-]);
-
-const deliverySynergyCoins = (
-  world: VillageWorld,
-  building: VillageBuilding
-): number => {
-  let coins = 0;
-  for (const entry of evaluateBuildingSynergies(world, building).bonuses) {
-    if (!DELIVERY_COIN_SYNERGIES.has(entry.id)) continue;
-    coins += entry.bonusCoins;
-  }
-  return coins;
-};
-
-/**
- * A second-story windmill reaches farther and pushes harder than the catalog aura.
- * A hilltop breeze adds its speed bonus on top of that aura.
- */
-const millAuraOf = (
-  world: VillageWorld,
-  building: VillageBuilding
-): { radius: number; multiplier: number } | null => {
-  if (building.kind !== "mill") return null;
-  const spec = getBuildingSpec("mill");
-  const raised = building.floors >= 2;
-  let multiplier = raised ? 1.5 : spec.speedAuraMultiplier;
-  const radius = raised ? 3 : spec.speedAuraRadius;
-  for (const entry of evaluateBuildingSynergies(world, building).bonuses) {
-    if (entry.id !== "hilltop_breeze") continue;
-    multiplier += entry.bonusSpeedMultiplier;
-  }
-  return { radius, multiplier };
-};
-
-const speedAuraAt = (world: VillageWorld, gx: number, gz: number): number => {
-  let multiplier = 1;
-  for (const building of Object.values(world.buildings)) {
-    const aura = millAuraOf(world, building);
-    if (!aura) continue;
-    if (chebyshev(gx, gz, building.gx, building.gz) > aura.radius) continue;
-    if (aura.multiplier > multiplier) multiplier = aura.multiplier;
-  }
-  return multiplier;
-};
+const speedAuraAt = (
+  _world: VillageWorld,
+  _gx: number,
+  _gz: number
+): number => 1;
 
 /** True when `(gx, gz)` is inside a windmill's Chebyshev aura. */
 export const isNearWindmill = (
-  world: VillageWorld,
-  gx: number,
-  gz: number
-): boolean =>
-  Object.values(world.buildings).some((building) => {
-    const aura = millAuraOf(world, building);
-    return (
-      aura !== null &&
-      chebyshev(gx, gz, building.gx, building.gz) <= aura.radius
-    );
-  });
+  _world: VillageWorld,
+  _gx: number,
+  _gz: number
+): boolean => false;
 
-/**
- * Cottages beside a pine tile house one extra villager.
- * A second floor houses one more.
- * A bare single-story cottage stays at the cottage catalog base cap.
- */
+/** A home houses the catalog base cap only. */
 export const getCottageCapacity = (
-  world: VillageWorld,
+  _world: VillageWorld,
   cottage: VillageBuilding
-): number => {
-  const spec = getBuildingSpec("cottage");
-  const besidePines = CARDINAL_OFFSETS.some((offset) => {
-    const gx = cottage.gx + offset.dx;
-    const gz = cottage.gz + offset.dz;
-    if (!isInVillageBounds(gx, gz, world.width, world.height)) return false;
-    return getTileAt(world, gx, gz).foliage === "trees";
-  });
-  const floorBonus = cottage.floors >= 2 ? 1 : 0;
-  return (
-    (besidePines
-      ? spec.baseVillagerCap + spec.pineBonusVillagers
-      : spec.baseVillagerCap) + floorBonus
-  );
-};
+): number => getBuildingSpec(cottage.kind).baseVillagerCap;
 
 export const poseAgent = (
   agent: VillageAgent,
@@ -307,7 +274,8 @@ export const poseAgent = (
 const movementScale = (
   world: VillageWorld,
   agent: VillageAgent,
-  traffic: Record<string, number>
+  traffic: Record<string, number>,
+  tileWear?: Record<string, number>
 ): number => {
   const occupied = occupiedTile(agent);
   if (!occupied) return 1;
@@ -321,8 +289,19 @@ const movementScale = (
   }
   aura = Math.max(aura, speedAuraAt(world, occupied.gx, occupied.gz));
   scale *= aura;
-  if (trafficAt(traffic, tileKey(occupied.gx, occupied.gz)) >= 2) {
-    const tile = getTileAt(world, occupied.gx, occupied.gz);
+  const key = tileKey(occupied.gx, occupied.gz);
+  const tile = getTileAt(world, occupied.gx, occupied.gz);
+  if (!tile.hasPath && tile.terrain !== "water") {
+    if (isDampMeadowTile(world, occupied.gx, occupied.gz)) {
+      scale *= DAMP_MEADOW_SPEED_SCALE;
+    } else {
+      const wear = clamp01(tileWear?.[key] ?? 0);
+      scale *=
+        FRESH_MEADOW_SPEED_SCALE +
+        (WORN_MEADOW_SPEED_SCALE - FRESH_MEADOW_SPEED_SCALE) * wear;
+    }
+  }
+  if (trafficAt(traffic, key) >= 2) {
     scale *= isBridgeTile(tile) ? BRIDGE_CROWD_SPEED_SCALE : CROWD_SPEED_SCALE;
   }
   return scale;
@@ -332,7 +311,8 @@ export const advanceAgent = (
   agent: VillageAgent,
   dt: number,
   traffic: Record<string, number>,
-  world: VillageWorld
+  world: VillageWorld,
+  tileWear?: Record<string, number>
 ): VillageAgent => {
   const next = cloneAgent(agent);
   if ((next.waitRemaining ?? 0) > 0) {
@@ -350,7 +330,9 @@ export const advanceAgent = (
   let index = Math.max(0, Math.min(next.segmentIndex, next.path.length - 1));
   let t = index >= next.path.length - 1 ? 0 : clamp01(next.segmentT);
   let distance =
-    Math.max(0, next.speed) * dt * movementScale(world, next, traffic);
+    Math.max(0, next.speed) *
+    dt *
+    movementScale(world, next, traffic, tileWear);
   while (distance > 1e-8 && index < next.path.length - 1) {
     const from = next.path[index]!;
     const to = next.path[index + 1]!;
@@ -377,23 +359,6 @@ export const advanceAgent = (
 
 export const hasArrived = (agent: VillageAgent): boolean =>
   agent.path.length === 0 || agent.segmentIndex >= agent.path.length - 1;
-
-/** Deterministic 31-bit hash for procedural villager appearance & personality. */
-export const hashCritterSeed = (
-  worldSeed: number,
-  seq: number,
-  homeId: string,
-  targetId: string
-): number => {
-  let h = (worldSeed ^ (seq * 2654435761)) >>> 0;
-  for (let i = 0; i < homeId.length; i += 1) {
-    h = Math.imul(h ^ homeId.charCodeAt(i), 16777619) >>> 0;
-  }
-  for (let i = 0; i < targetId.length; i += 1) {
-    h = Math.imul(h ^ targetId.charCodeAt(i), 16777619) >>> 0;
-  }
-  return h & 0x7fffffff;
-};
 
 export const chooseCritterSpecies = (
   world: VillageWorld,
@@ -460,6 +425,12 @@ export const makeAgent = (
     cargo?: VillageAgentCargo;
     speed?: number;
     species?: CritterSpecies;
+    /** Bind a named cast person's trip to their stable appearance and name. */
+    personId?: PersonId;
+    goods?: VillageGood;
+    productionJob?: ProductionJob;
+    hallDelivery?: "market" | "garden";
+    timberSiteId?: string;
   }
 ): VillageAgent => {
   const start = plan.path[0] ?? { gx: 0, gz: 0 };
@@ -479,13 +450,16 @@ export const makeAgent = (
   const species = chooseCritterSpecies(world, plan, traitSeed);
   const personality =
     CRITTER_PERSONALITIES[(traitSeed >>> 4) % CRITTER_PERSONALITIES.length]!;
+  const identity = plan.personId
+    ? resolveCastIdentity(world.seed, plan.personId)
+    : resolveCritterIdentity(traitSeed, species, personality);
   const cargo = plan.cargo ?? "none";
   return {
     id: `villager-${seq}`,
     color: plan.color,
-    species,
-    traitSeed,
-    personality,
+    species: identity.species,
+    traitSeed: identity.traitSeed,
+    personality: identity.personality,
     activity: deriveAgentActivity(
       { cargo, returning: false, species },
       world
@@ -503,6 +477,13 @@ export const makeAgent = (
     worldZ,
     heading: initialHeading(plan.path),
     bobPhase: (seq % 8) * 0.65,
+    name: identity.name,
+    favoriteGood: identity.favoriteGood,
+    favoriteDish: identity.favoriteDish,
+    goods: plan.goods,
+    productionJob: plan.productionJob,
+    hallDelivery: plan.hallDelivery,
+    timberSiteId: plan.timberSiteId,
   };
 };
 
@@ -520,7 +501,8 @@ const sandboxTarget = (cottageCount: number, pathTileCount: number): number =>
 const chooseStroll = (
   world: VillageWorld,
   graph: VillagePathGraph,
-  seq: number
+  seq: number,
+  tileWear?: Record<string, number>
 ): StrollPlan | null => {
   const buildings = linkedBuildings(world, graph);
   if (buildings.length >= 2) {
@@ -528,7 +510,14 @@ const chooseStroll = (
       const home = buildings[(seq + attempt) % buildings.length]!;
       const dest = buildings[(seq + attempt + 1) % buildings.length]!;
       if (home.id === dest.id) continue;
-      const path = bestEntryPath(graph, home.id, dest.id);
+      const path = bestEntryPath(
+        graph,
+        home.id,
+        dest.id,
+        undefined,
+        false,
+        tileWear
+      );
       if (!path || path.length === 0) continue;
       return {
         path,
@@ -549,7 +538,7 @@ const chooseStroll = (
       const from = parseTileKey(startKey);
       const to = parseTileKey(goalKey);
       if (!from || !to) continue;
-      const path = findVillagePath(graph, from, to);
+      const path = findVillagePath(graph, from, to, undefined, tileWear);
       if (!path || path.length < 2) continue;
       return {
         path,
@@ -577,7 +566,8 @@ const retargetStroll = (
   agent: VillageAgent,
   world: VillageWorld,
   graph: VillagePathGraph,
-  seq: number
+  seq: number,
+  tileWear?: Record<string, number>
 ): VillageAgent => {
   const origin = agent.path[agent.path.length - 1];
   if (!origin) {
@@ -589,7 +579,7 @@ const retargetStroll = (
     const targetId = `stroll:${dest.id}`;
     if (targetId === agent.targetId && buildings.length > 1) continue;
     for (const entry of graph.buildingEntries[dest.id] ?? []) {
-      const path = findVillagePath(graph, origin, entry);
+      const path = findVillagePath(graph, origin, entry, undefined, tileWear);
       if (!path || path.length < 2) continue;
       return {
         ...agent,
@@ -608,7 +598,7 @@ const retargetStroll = (
     if (key === tileKey(origin.gx, origin.gz)) continue;
     const goal = parseTileKey(key);
     if (!goal) continue;
-    const path = findVillagePath(graph, origin, goal);
+    const path = findVillagePath(graph, origin, goal, undefined, tileWear);
     if (!path || path.length < 2) continue;
     return {
       ...agent,
@@ -631,7 +621,7 @@ const retargetStroll = (
 
 // An edit can remove a tile or close a diagonal between two surviving tiles.
 // Recheck only the unwalked part so edits behind a traveler don't interrupt it.
-const routeIsOpen = (agent: VillageAgent, graph: VillagePathGraph) => {
+export const routeIsOpen = (agent: VillageAgent, graph: VillagePathGraph) => {
   for (let i = agent.segmentIndex; i < agent.path.length; i++) {
     const cell = agent.path[i]!;
     const key = tileKey(cell.gx, cell.gz);
@@ -654,13 +644,15 @@ export const runSandbox = (
   agents: VillageAgent[],
   dt: number,
   nextAgentSeq: number,
-  traffic: Record<string, number>
+  traffic: Record<string, number>,
+  tileWear?: Record<string, number>
 ): { agents: VillageAgent[]; nextAgentSeq: number } => {
   const cottages = Object.values(world.buildings).filter(
     (building) => getBuildingSpec(building.kind).role === "home"
   ).length;
+  const pavedNodes = graph.nodes.size - (graph.unpaved?.size ?? 0);
   const target =
-    graph.nodes.size === 0 ? 0 : sandboxTarget(cottages, graph.nodes.size);
+    graph.nodes.size === 0 ? 0 : sandboxTarget(cottages, pavedNodes);
   let seq = nextAgentSeq;
   const moving: VillageAgent[] = [];
   for (const agent of agents.filter(isSandboxAgent)) {
@@ -673,11 +665,17 @@ export const runSandbox = (
         .find(({ gx, gz }) => graph.nodes.has(tileKey(gx, gz)));
       if (bank)
         moving.push(
-          retargetStroll({ ...agent, path: [bank] }, world, graph, seq++)
+          retargetStroll(
+            { ...agent, path: [bank] },
+            world,
+            graph,
+            seq++,
+            tileWear
+          )
         );
       continue;
     }
-    const walked = advanceAgent(agent, dt, traffic, world);
+    const walked = advanceAgent(agent, dt, traffic, world, tileWear);
     if (hasArrived(walked)) {
       if (walked.waitRemaining === undefined) {
         const endCell = walked.path[walked.path.length - 1];
@@ -691,7 +689,13 @@ export const runSandbox = (
       } else {
         const salt = seq;
         seq += 1;
-        const nextStroll = retargetStroll(walked, world, graph, salt);
+        const nextStroll = retargetStroll(
+          walked,
+          world,
+          graph,
+          salt,
+          tileWear
+        );
         moving.push({
           ...nextStroll,
           waitRemaining: undefined,
@@ -703,7 +707,7 @@ export const runSandbox = (
     }
   }
   while (moving.length < target) {
-    const plan = chooseStroll(world, graph, seq);
+    const plan = chooseStroll(world, graph, seq, tileWear);
     if (!plan) break;
     moving.push(makeAgent(world, seq, plan));
     seq += 1;
@@ -774,7 +778,8 @@ export const pickDestination = (
   demands: Record<string, DestinationDemand>,
   agents: readonly VillageAgent[],
   graph: VillagePathGraph,
-  traffic: Record<string, number>
+  traffic: Record<string, number>,
+  tileWear?: Record<string, number>
 ): VillageBuilding | null => {
   const travelCost = (destination: VillageBuilding): number => {
     const path = bestEntryPath(
@@ -782,10 +787,11 @@ export const pickDestination = (
       cottage.id,
       destination.id,
       traffic,
-      destination.kind === "market"
+      destination.kind === "market",
+      tileWear
     );
     if (!path) return Infinity;
-    return pathTravelCost(path, traffic);
+    return pathTravelCost(path, traffic, graph, tileWear);
   };
   const candidates = destinations.filter((destination) => {
     const demand = demands[destination.id];
@@ -799,7 +805,8 @@ export const pickDestination = (
       cottage.id,
       destination.id,
       traffic,
-      destination.kind === "market"
+      destination.kind === "market",
+      tileWear
     );
     return path !== null && path.length > 0;
   });
@@ -835,6 +842,7 @@ const sendHome = (agent: VillageAgent): VillageAgent => ({
   segmentT: 0,
   returning: true,
   cargo: "none",
+  goods: undefined,
   waitRemaining: undefined,
   chatPartnerId: undefined,
 });
@@ -851,7 +859,10 @@ export const runFlow = (
   dispatchReadyAt: Record<string, number>,
   traffic: Record<string, number>,
   combat: VillageCombatState,
-  gardens: Record<string, GardenState>
+  gardens: Record<string, GardenState>,
+  production?: VillageProductionState,
+  festivalWeek = false,
+  tileWear?: Record<string, number>
 ): {
   agents: VillageAgent[];
   demands: Record<string, DestinationDemand>;
@@ -860,6 +871,7 @@ export const runFlow = (
   dispatchReadyAt: Record<string, number>;
   deliveries: VillageDeliveryEvent[];
   combat: VillageCombatState;
+  production: VillageProductionState;
 } => {
   const demands = syncDemands(world, previousDemands, servedCount, dt);
   let served = servedCount;
@@ -868,6 +880,9 @@ export const runFlow = (
   const moving: VillageAgent[] = [];
   const deliveries: VillageDeliveryEvent[] = [];
   const towerAmmo: Record<string, number> = { ...combat.towerAmmo };
+  const productionDraft = cloneProductionState(
+    production ?? createProductionState()
+  );
   const queues = new Map<string, number>();
   const occupied = new Set(
     agents
@@ -882,7 +897,10 @@ export const runFlow = (
     if (atMarket(gardens[plot.marketId])) occupied.add(plot.marketId);
 
   for (const agent of agents.filter(
-    (candidate) => !isSandboxAgent(candidate)
+    (candidate) =>
+      !isSandboxAgent(candidate) &&
+      candidate.hallDelivery === undefined &&
+      candidate.timberSiteId === undefined
   )) {
     const home = world.buildings[agent.homeId];
     const isAmbient = agent.targetId.startsWith("ambient:");
@@ -924,7 +942,7 @@ export const runFlow = (
         continue;
       }
     }
-    const walked = advanceAgent(agent, dt, traffic, world);
+    const walked = advanceAgent(agent, dt, traffic, world, tileWear);
     // Keep the entry clear while a customer is leaving. Queue in dispatch
     // order along the final segment, without moving a late arrival backwards.
     if (
@@ -1003,6 +1021,12 @@ export const runFlow = (
       continue;
     }
     if (!walked.returning) {
+      if (walked.productionJob && walked.goods) {
+        completeProductionDelivery(productionDraft, world, walked, elapsed);
+        if (walked.path.length <= 1 && !walked.visit) continue;
+        moving.push(sendHome(walked));
+        continue;
+      }
       if (walked.cargo === "ammo") {
         if (target?.kind === "tower") {
           const limits = getBuildingCombatLimits(target);
@@ -1031,15 +1055,7 @@ export const runFlow = (
       const demand = demands[walked.targetId];
       if (demand && demand.pins > 0 && target) {
         demand.pins -= 1;
-        const harmony = home.color === target.color;
-        const plaza = hasPlazaEntry(world, graph, target);
-        const points =
-          1 +
-          (harmony ? 1 : 0) +
-          (plaza ? 1 : 0) +
-          (target.floors >= 2 ? 1 : 0) +
-          deliverySynergyCoins(world, home) +
-          deliverySynergyCoins(world, target);
+        const points = 1;
         served += points;
         deliveries.push({
           id: `delivery-${walked.id}-${elapsed.toFixed(3)}`,
@@ -1047,8 +1063,8 @@ export const runFlow = (
           gz: target.gz,
           color: target.color,
           points,
-          harmony,
-          plaza,
+          harmony: false,
+          plaza: false,
           at: elapsed,
           cargo: "coins",
           homeId: walked.homeId,
@@ -1074,16 +1090,21 @@ export const runFlow = (
     .sort(byId);
 
   for (const cottage of cottages) {
+    if (hasFlowersOnFrontage(world, cottage)) continue;
     const active = moving.filter((agent) => agent.homeId === cottage.id).length;
     if (active >= getCottageCapacity(world, cottage)) continue;
     if ((readyAt[cottage.id] ?? 0) > elapsed) continue;
     const destination = pickDestination(
       cottage,
-      destinations,
+      festivalWeek ? destinations.filter((site) =>
+        site.kind !== "market" ||
+        (timelyCustomerIds(world, graph, site.id)?.has(cottage.id) ?? true)
+      ) : destinations,
       demands,
       moving,
       graph,
-      traffic
+      traffic,
+      tileWear
     );
     if (!destination) continue;
     const path = bestEntryPath(
@@ -1091,7 +1112,8 @@ export const runFlow = (
       cottage.id,
       destination.id,
       traffic,
-      destination.kind === "market"
+      destination.kind === "market",
+      tileWear
     );
     if (!path || path.length === 0) continue;
     const courier = makeAgent(world, seq, {
@@ -1120,7 +1142,14 @@ export const runFlow = (
   }
 
   const reachablePath = (fromId: string, toId: string): GridCoord[] | null => {
-    const path = bestEntryPath(graph, fromId, toId, traffic);
+    const path = bestEntryPath(
+      graph,
+      fromId,
+      toId,
+      traffic,
+      false,
+      tileWear
+    );
     if (!path || path.length === 0) return null;
     return path;
   };
@@ -1206,7 +1235,7 @@ export const runFlow = (
           roadNodes[(seq + attempt * 3 + 1) % roadNodes.length]!;
         const goal = parseTileKey(candidateKey);
         if (!goal || (goal.gx === start.gx && goal.gz === start.gz)) continue;
-        const path = findVillagePath(graph, start, goal);
+        const path = findVillagePath(graph, start, goal, undefined, tileWear);
         if (path && path.length >= 2) {
           bestPath = path;
           goalKey = candidateKey;
@@ -1271,6 +1300,46 @@ export const runFlow = (
     }
   }
 
+  const productionPlans = planProductionHaulers(
+    world,
+    graph,
+    productionDraft,
+    moving,
+    elapsed,
+    traffic
+  );
+  for (const plan of productionPlans) {
+    const source = world.buildings[plan.sourceId];
+    const target = world.buildings[plan.targetId];
+    if (!source || !target || plan.path.length === 0) continue;
+    const courier = makeAgent(world, seq, {
+      color: source.color,
+      homeId: source.id,
+      targetId: target.id,
+      path: plan.path,
+      cargo: "coins",
+      goods: plan.goods,
+      productionJob: plan.job,
+      speed: WALK_SPEED * (source.kind === "mill" ? MILL_SPEED_MULTIPLIER : 1),
+    });
+    const porch = graph.approachFor(source.id, plan.path[0]!);
+    const stall = graph.approachFor(target.id, plan.path[plan.path.length - 1]!);
+    if (porch && stall) {
+      courier.visit = {
+        porch,
+        stall,
+        stage: "depart",
+        distance: 0,
+        heading: buildingPose(target).yaw - Math.PI / 2,
+        signature: visitKey(source, target),
+      };
+    }
+    moving.push(courier);
+    seq += 1;
+    productionDraft.sourceReadyAt[plan.cooldownKey] =
+      elapsed + PRODUCTION_DISPATCH_COOLDOWN;
+  }
+
   scoreCongestion(graph, demands, countTraffic(moving));
   return {
     agents: moving,
@@ -1283,5 +1352,6 @@ export const runFlow = (
       ...combat,
       towerAmmo,
     },
+    production: productionDraft,
   };
 };

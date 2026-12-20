@@ -94,6 +94,61 @@ class BatchTests(unittest.TestCase):
             launch.assert_called_once()
             self.assertEqual(worker.stdin.write.call_count, 2)
 
+    def test_capacity_503_retries_until_a_session_exists(self):
+        jobs = batch.plan(self.manifest, ["badger"], "1024")
+        news = []
+
+        def cli(cmd, **kwargs):
+            if cmd[1] == "sessions":
+                return subprocess.CompletedProcess(cmd, 0, "[colab] No active sessions found on server.")
+            if cmd[1] == "new":
+                news.append(cmd[3])
+                if len(news) < 3:
+                    raise subprocess.CalledProcessError(
+                        1, cmd, output="[colab] Backend returned HTTP 503 while allocating A100.")
+                return subprocess.CompletedProcess(cmd, 0, "ready")
+            if cmd[1] == "restart-kernel":
+                raise subprocess.CalledProcessError(1, cmd)
+
+        with patch("batch.subprocess.run", side_effect=cli), \
+             patch("batch.time.sleep") as pause, \
+             self.assertRaises(subprocess.CalledProcessError):
+            batch.generate(jobs, "A100", "fake")
+        self.assertEqual(len(news), 3)
+        self.assertEqual(len(set(news)), 3)
+        self.assertEqual([c.args[0] for c in pause.call_args_list], [30.0, 60.0])
+
+    def test_capacity_503_stops_when_a_session_exists(self):
+        calls = []
+
+        def cli(cmd, **kwargs):
+            calls.append(cmd[1])
+            if cmd[1] == "sessions":
+                return subprocess.CompletedProcess(cmd, 0, "village-abc A100 GPU")
+            if cmd[1] == "new":
+                raise subprocess.CalledProcessError(
+                    1, cmd, output="[colab] Backend returned HTTP 503 while allocating A100.")
+            return subprocess.CompletedProcess(cmd, 0, "ready")
+
+        with patch("batch.subprocess.run", side_effect=cli), \
+             patch("batch.time.sleep") as pause, \
+             self.assertRaises(subprocess.CalledProcessError):
+            batch.generate([], "A100", "fake")
+        self.assertEqual(calls.count("new"), 1)
+        pause.assert_not_called()
+
+    def test_allocation_timeout_is_not_retried(self):
+        def cli(cmd, **kwargs):
+            if cmd[1] == "new":
+                raise subprocess.TimeoutExpired(cmd, 300)
+            return subprocess.CompletedProcess(cmd, 0, "ready")
+
+        with patch("batch.subprocess.run", side_effect=cli), \
+             patch("batch.time.sleep") as pause, \
+             self.assertRaises(subprocess.TimeoutExpired):
+            batch.generate([], "A100", "fake")
+        pause.assert_not_called()
+
     def test_gpu_fallback_only_on_confirmed_refusal(self):
         refusal = subprocess.CalledProcessError(1, ["colab"], output="Backend rejected accelerator")
         with patch("batch.generate", side_effect=[refusal, None]) as launch:

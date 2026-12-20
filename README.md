@@ -28,7 +28,7 @@ Real-time collaborative 3D voxel/block editor built as a TypeScript monorepo.
    cp .env.example .env.local
    ```
 
-   No Google OAuth credentials or `NEXTAUTH_URL` are needed locally — in development, **Login** signs in immediately via a local dev session (and lets you switch between two local builder personas from the user menu).
+   No Google OAuth credentials or `NEXTAUTH_URL` are needed locally — in development, **Login** signs in immediately via a local dev session.
 
 3. **Start local Postgres & apply migrations**
 

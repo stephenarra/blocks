@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Kick off one A100 (1024) TRELLIS batch attempt from any directory.
-# This is intentionally a single attempt: no retry loop, no polling.
-# On HTTP 503 (capacity), wait before running this again.
+# Kick off one A100 (1024) TRELLIS batch from any directory.
+# HTTP 502/503/504 while allocating is capacity: the driver waits and retries
+# until a session exists. A timeout, a rejected accelerator, or a live session
+# still stops the run.
 #
 # Usage:
-#   scripts/colab/run_a100.sh                         # batch "a100", single attempt
+#   scripts/colab/run_a100.sh                         # batch "a100", retry A100 capacity
 #   scripts/colab/run_a100.sh --dry-run               # show cached/generate, no GPU
 #   scripts/colab/run_a100.sh --only rabbit           # single asset
 #   scripts/colab/run_a100.sh --batch a100_pending    # another batch from batch.json
@@ -32,7 +33,7 @@ fi
 needs_token=1
 for arg in "$@"; do
   case "$arg" in
-    --dry-run|--review-only) needs_token=0 ;;
+    --dry-run) needs_token=0 ;;
   esac
 done
 

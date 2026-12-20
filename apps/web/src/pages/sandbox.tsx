@@ -1,25 +1,10 @@
-import dynamic from "next/dynamic";
-import Head from "next/head";
+import type { GetServerSideProps } from "next";
 
-const SandboxWorkspace = dynamic(
-  () =>
-    import("@/components/sandbox/SandboxWorkspace").then(
-      (m) => m.SandboxWorkspace
-    ),
-  { ssr: false }
-);
+/** Live Sandbox is a game inside a party — start one from /games. */
+export const getServerSideProps: GetServerSideProps = async () => ({
+  redirect: { destination: "/games", permanent: false },
+});
 
-export default function SandboxPage() {
-  return (
-    <>
-      <Head>
-        <title>Blocks — Live Sandbox</title>
-        <meta
-          name="description"
-          content="Build, stack, and drop contraptions directly inside a live 3D physics world."
-        />
-      </Head>
-      <SandboxWorkspace />
-    </>
-  );
+export default function SandboxRedirect() {
+  return null;
 }

@@ -10,6 +10,7 @@ import {
   EMPTY_HAND_REFILL_SEC,
   MAX_STORED_CYCLES,
   PAID_CYCLE_COST,
+  PLAY_KIT_COSTS,
   RUN_VICTORY_DAWN,
   STARTING_COINS,
   VILLAGE_CARD_DEFS,
@@ -30,7 +31,6 @@ import {
   deriveVillageFeatures,
   drawNextVillageCard,
   getBuildingAt,
-  getDawnChapter,
   getDawnCoinBreakdown,
   getDawnTarget,
   getFortificationBonus,
@@ -53,11 +53,12 @@ import {
 } from "../../index";
 
 const EXPECTED_WEIGHTS: Record<VillageCardKind, number> = {
-  cobble_road: 0.24,
-  cottage: 0.18,
-  stone_wall: 0.14,
-  stone_bridge: 0.11,
+  cobble_road: 0.2,
+  cottage: 0.16,
+  stone_wall: 0.12,
+  stone_bridge: 0.1,
   pine_grove: 0.09,
+  flower_bed: 0.09,
   terrace_hill: 0.08,
   market: 0.06,
   windmill: 0.05,
@@ -151,7 +152,7 @@ const isForcedDraw = (cursor: number): boolean =>
   (cursor >= 0 && cursor < 3) || (cursor > 0 && cursor % 6 === 0);
 
 describe("village card catalog", () => {
-  it("publishes the nine playable cards with their charges and copy", () => {
+  it("publishes the ten playable cards with their charges and copy", () => {
     expect(VILLAGE_CARD_KINDS).toEqual([
       "cobble_road",
       "stone_bridge",
@@ -161,6 +162,7 @@ describe("village card catalog", () => {
       "stone_wall",
       "watchtower",
       "pine_grove",
+      "flower_bed",
       "terrace_hill",
     ]);
     expect(VILLAGE_HAND_SIZE).toBe(3);
@@ -175,47 +177,59 @@ describe("village card catalog", () => {
     expect(VILLAGE_CARD_DEFS.cobble_road).toMatchObject({
       label: "Cobble Path",
       maxCharges: 3,
-      subtitle: "Draw 3 road tiles · 3-way = Plaza",
+      subtitle: "A door can reach a job. The same road is a way in.",
     });
     expect(VILLAGE_CARD_DEFS.stone_bridge).toMatchObject({
       label: "Stone Bridge",
       maxCharges: 1,
-      subtitle: "Span water · 2nd bridge clears jams",
+      subtitle:
+        "The far bank joins the walks. This deck is the tile the water can take.",
     });
     expect(VILLAGE_CARD_DEFS.cottage).toMatchObject({
       label: "Cottage",
       maxCharges: 1,
-      subtitle: "2 villagers (+1 next to Pines)",
+      subtitle:
+        "A door someone can leave from. Another household to serve.",
     });
     expect(VILLAGE_CARD_DEFS.market).toMatchObject({
       label: "Market",
       maxCharges: 1,
-      subtitle: "Trade hub (+1 Plaza, +1 color match)",
+      subtitle:
+        "A meeting for the doors that can arrive. The doors that cannot stay home.",
     });
     expect(VILLAGE_CARD_DEFS.windmill).toMatchObject({
       label: "Windmill",
       maxCharges: 1,
-      subtitle: "Hub · speeds nearby villagers +35%",
+      subtitle:
+        "Flour for whoever can reach the yard. Open sky is where crows circle.",
     });
     expect(VILLAGE_CARD_DEFS.stone_wall).toMatchObject({
       label: "Stone Wall",
       maxCharges: 3,
-      subtitle: "Fortify · Cross path for Gate (+1 Dawn)",
+      subtitle:
+        "Fills a gap the cliffs and the river left open. A path through the stones is a gate.",
     });
     expect(VILLAGE_CARD_DEFS.watchtower).toMatchObject({
-      label: "Watchtower",
+      label: "Stone Tower",
       maxCharges: 1,
-      subtitle: "Dusk beacon (+2 Dawn prosperity)",
+      subtitle: "A tall stone tower over the lane. Someone has to carry to it.",
     });
     expect(VILLAGE_CARD_DEFS.pine_grove).toMatchObject({
-      label: "Pine Grove",
+      label: "Pine Woods",
       maxCharges: 2,
-      subtitle: "Boosts adjacent Cottages (+1 villager)",
+      subtitle:
+        "Sky closes over what the trees stand against. That ground is no longer a path, a yard, or a bed.",
+    });
+    expect(VILLAGE_CARD_DEFS.flower_bed).toMatchObject({
+      label: "Flower bed",
+      maxCharges: 2,
+      subtitle:
+        "A bed at a door, so that resident stays home.",
     });
     expect(VILLAGE_CARD_DEFS.terrace_hill).toMatchObject({
       label: "Raise Land",
       maxCharges: 2,
-      subtitle: "Reclaim shore or lift hill",
+      subtitle: "A watch here sees farther. The climb is longer.",
     });
 
     for (const kind of VILLAGE_CARD_KINDS) {
@@ -224,24 +238,26 @@ describe("village card catalog", () => {
   });
 
   it("prices every card and the coin economy", () => {
-    expect(STARTING_COINS).toBe(10);
+    expect(STARTING_COINS).toBe(4);
     expect(PAID_CYCLE_COST).toBe(2);
-    expect(DAWN_COIN_BONUS).toBe(3);
-    expect(
-      Object.fromEntries(
-        VILLAGE_CARD_KINDS.map((kind) => [kind, VILLAGE_CARD_DEFS[kind].cost])
-      )
-    ).toEqual({
+    expect(DAWN_COIN_BONUS).toBe(1);
+    expect(CLEAN_DEFENSE_COIN_BONUS).toBe(0);
+    const defCosts = Object.fromEntries(
+      VILLAGE_CARD_KINDS.map((kind) => [kind, VILLAGE_CARD_DEFS[kind].cost])
+    );
+    expect(defCosts).toEqual({
       cobble_road: 1,
-      pine_grove: 2,
-      terrace_hill: 2,
+      stone_wall: 1,
+      pine_grove: 1,
+      flower_bed: 1,
+      terrace_hill: 1,
       cottage: 3,
-      stone_wall: 3,
-      stone_bridge: 4,
-      market: 5,
+      stone_bridge: 3,
+      market: 4,
       windmill: 5,
-      watchtower: 6,
+      watchtower: 5,
     });
+    expect(defCosts).toEqual(PLAY_KIT_COSTS);
   });
 });
 
@@ -298,6 +314,7 @@ describe("drawNextVillageCard", () => {
       stone_wall: 0,
       watchtower: 0,
       pine_grove: 0,
+      flower_bed: 0,
       terrace_hill: 0,
     };
     let samples = 0;
@@ -432,6 +449,15 @@ describe("card placement", () => {
     expect(includesCell(pineCells, 6, 6)).toBe(false);
     expect(includesCell(pineCells, 7, 6)).toBe(false);
     expect(includesCell(pineCells, 11, 6)).toBe(false);
+
+    const bedCells = getValidCellsForCard(world, testCard("flower_bed"));
+    expect(includesCell(bedCells, 9, 6)).toBe(true);
+    expect(includesCell(bedCells, 8, 8)).toBe(true);
+    expect(includesCell(bedCells, 10, 6)).toBe(false);
+    expect(includesCell(bedCells, 6, 6)).toBe(false);
+    expect(includesCell(bedCells, 7, 6)).toBe(false);
+    expect(includesCell(bedCells, 11, 6)).toBe(false);
+    expect(includesCell(bedCells, 0, 0)).toBe(false);
 
     expect(isValidCardPlacement(world, cottage, { gx: 8, gz: 8 })).toBe(true);
     expect(isValidCardPlacement(world, cottage, { gx: 7, gz: 6 })).toBe(false);
@@ -568,6 +594,15 @@ describe("buildCommandsForCardPlacement", () => {
           foliage: "trees",
         },
       },
+      {
+        kind: "flower_bed",
+        cell: { gx: 9, gz: 6 },
+        command: {
+          type: "paint_foliage",
+          cells: [{ gx: 9, gz: 6 }],
+          foliage: "flowers",
+        },
+      },
     ];
 
     for (const entry of cases) {
@@ -676,6 +711,15 @@ describe("buildCommandsForCardPlacement", () => {
       })
     );
     expect(getTileAt(grove, 10, 6).foliage).toBe("trees");
+
+    const bed = applyAll(
+      world,
+      buildCommandsForCardPlacement(world, testCard("flower_bed"), {
+        gx: 9,
+        gz: 6,
+      })
+    );
+    expect(getTileAt(bed, 9, 6).foliage).toBe("flowers");
     expect(JSON.stringify(world)).toBe(before);
   });
 
@@ -914,9 +958,9 @@ describe("advanceDeckState", () => {
     expect(nan.deck.lastDeliveryMilestone).toBe(0);
   });
 
-  it("pays the Thronefall-style Dawn breakdown only for road-connected buildings + synergies + clean defense", () => {
+  it("pays the Thronefall-style Dawn breakdown for connected buildings + landmarks + clean defense", () => {
     const world = makeIsland();
-    // Add a hilltop mill (elevation 2 at 13,6) initially unconnected from cottage_a (11,6).
+    // Add a hilltop mill (elevation 2 at 13,6) reachable across open meadow from cottage_a (11,6).
     world.tiles[tileKey(13, 6)] = tile("hill");
     world.buildings.mill_hill = {
       id: "mill_hill",
@@ -930,12 +974,12 @@ describe("advanceDeckState", () => {
     };
 
     const unconnected = getDawnCoinBreakdown(world, 0);
-    // Only the Hearth anchor (cottage_a) pays until mill_hill is connected by road.
-    expect(unconnected.connectedBuildingCount).toBe(1);
-    expect(unconnected.unconnectedBuildingCount).toBe(1);
-    expect(unconnected.buildingCoins).toBe(1);
+    // Both the Hearth anchor (cottage_a) and the open-meadow mill_hill pay.
+    expect(unconnected.connectedBuildingCount).toBe(2);
+    expect(unconnected.unconnectedBuildingCount).toBe(0);
+    expect(unconnected.buildingCoins).toBe(2);
 
-    // Connect cottage_a (11,6) to mill_hill (13,6) along row 5.
+    // Cobble the walk from cottage_a (11,6) toward mill_hill (13,6) along row 5.
     for (let gx = 11; gx <= 13; gx += 1) {
       world.tiles[tileKey(gx, 5)] = tile("meadow", { hasPath: true });
     }
@@ -946,13 +990,11 @@ describe("advanceDeckState", () => {
     expect(clean.unconnectedBuildingCount).toBe(0);
     // cottage_a (+1) + mill_hill (+1) = 2
     expect(clean.buildingCoins).toBe(2);
-    // hilltop_breeze on mill_hill (+1 coin)
-    expect(clean.synergyCoins).toBeGreaterThanOrEqual(1);
+    expect(clean.synergyCoins).toBe(0);
     expect(clean.cleanDefenseBonus).toBe(CLEAN_DEFENSE_COIN_BONUS);
     expect(clean.total).toBe(
       clean.baseCoins +
         clean.buildingCoins +
-        clean.synergyCoins +
         clean.landmarkCoins +
         clean.cleanDefenseBonus
     );
@@ -982,14 +1024,15 @@ describe("advanceDeckState", () => {
       rotation: 0,
     };
     const raised = getDawnCoinBreakdown(world, 1);
-    // cottage_a +1, mill_hill +1, market_lv2 +4 (2 base + 2 floors), cottage_lv2 +2
-    expect(raised.buildingCoins).toBe(breached.buildingCoins + 6);
+    // cottage_a +1, mill_hill +1, market_lv2 +2, cottage_lv2 +1
+    expect(raised.synergyCoins).toBe(0);
+    expect(raised.buildingCoins).toBe(breached.buildingCoins + 3);
     world.buildings.market_lv2 = {
       ...world.buildings.market_lv2,
       floors: 1,
     };
     const flatMarket = getDawnCoinBreakdown(world, 1);
-    expect(flatMarket.buildingCoins).toBe(raised.buildingCoins - 2);
+    expect(flatMarket.buildingCoins).toBe(raised.buildingCoins);
 
     const deck = { ...createInitialDeckState(5), duskRemaining: 0.5 };
     const dawn = advanceDeckState(deck, 0, 1, clean.total);
@@ -1205,43 +1248,8 @@ describe("advanceDeckState", () => {
 });
 
 describe("dawn milestones", () => {
-  it("names each of the five founding dawns, then an endless meadow", () => {
+  it("keeps the shared-room victory threshold", () => {
     expect(RUN_VICTORY_DAWN).toBe(5);
-    expect(getDawnChapter(0)).toEqual({
-      day: 1,
-      title: "Founding",
-      subtitle: "Raise the first lane and lantern",
-    });
-    expect(getDawnChapter(1)).toEqual({
-      day: 2,
-      title: "The Crossing",
-      subtitle: "Span the brook and open the market",
-    });
-    expect(getDawnChapter(2)).toEqual({
-      day: 3,
-      title: "Harvest Mill",
-      subtitle: "Harness the hillside breeze",
-    });
-    expect(getDawnChapter(3)).toEqual({
-      day: 4,
-      title: "Crow Gale",
-      subtitle: "Guard the roofs against the skies",
-    });
-    expect(getDawnChapter(4)).toEqual({
-      day: 5,
-      title: "Solstice Siege",
-      subtitle: "Hold the meadow through the grand dusk",
-    });
-    expect(getDawnChapter(5)).toEqual({
-      day: 6,
-      title: "Endless Meadow",
-      subtitle: "Grow your storybook village freely",
-    });
-    expect(getDawnChapter(8)).toEqual({
-      day: 9,
-      title: "Endless Meadow",
-      subtitle: "Grow your storybook village freely",
-    });
   });
 
   it("raises the dawn target with each survived cycle", () => {
@@ -1323,6 +1331,7 @@ describe("founding village and progressive play kit", () => {
     expect(getUnlockedPlayKit(0)).toEqual([
       "cottage",
       "stone_wall",
+      "flower_bed",
       "watchtower",
     ]);
     expect(getNewlyUnlockedAtDawn(0)).toEqual([]);
@@ -1330,6 +1339,7 @@ describe("founding village and progressive play kit", () => {
     expect(getUnlockedPlayKit(1)).toEqual([
       "cottage",
       "stone_wall",
+      "flower_bed",
       "watchtower",
       "stone_bridge",
       "market",
@@ -1339,6 +1349,7 @@ describe("founding village and progressive play kit", () => {
     expect(getUnlockedPlayKit(2)).toEqual([
       "cottage",
       "stone_wall",
+      "flower_bed",
       "watchtower",
       "stone_bridge",
       "market",
@@ -1348,18 +1359,22 @@ describe("founding village and progressive play kit", () => {
     expect(getNewlyUnlockedAtDawn(3)).toEqual([]);
   });
 
-  it("automatically weaves a desire-path cobble lane when placing a building in Play mode", () => {
+  it("places a building on open meadow without stamping a cobble road in Play mode", () => {
     const world = createFoundingVillage();
     const card: VillageCard = {
-      id: "auto_road_cottage",
+      id: "open_meadow_cottage",
       kind: "cottage",
       color: "sage",
       charges: 1,
       maxCharges: 1,
     };
     const cmds = buildCommandsForCardPlacement(world, card, { gx: 4, gz: 10 });
-    expect(cmds.some((c) => c.type === "place_building")).toBe(true);
-    expect(cmds.some((c) => c.type === "draw_path")).toBe(true);
+    expect(cmds.map((command) => command.type)).toEqual(["place_building"]);
+    const built = applyAll(world, cmds);
+    expect(getBuildingAt(built, 4, 10)?.kind).toBe("cottage");
+    const countPaths = (target: VillageWorld) =>
+      Object.values(target.tiles).filter((entry) => entry.hasPath).length;
+    expect(countPaths(built)).toBe(countPaths(world));
   });
 
   it("docks Dawn coin payout for buildings ruined during Dusk", () => {
@@ -1378,16 +1393,19 @@ describe("founding village and progressive play kit", () => {
     expect(ruined.buildingCoins).toBeLessThan(full.buildingCoins);
   });
 
-  it("prices walls at 1 coin per tile with balanced Day-1 structures", () => {
+  it("prices walls at 1 coin per tile with a tight Day-1 purse", () => {
     expect(getPlayKitCost("cobble_road")).toBe(1);
     expect(getPlayKitCost("stone_wall")).toBe(1);
     expect(getPlayKitCost("pine_grove")).toBe(1);
+    expect(getPlayKitCost("flower_bed")).toBe(1);
     expect(getPlayKitCost("terrace_hill")).toBe(1);
-    // Starting coins (10) can buy a Cottage (3) + Watchtower (5) + 2 wall tiles (2)
+    // Starting coins (4) can buy a Cottage (3) + one wall tile (1), not a Watchtower (5).
     expect(
-      getPlayKitCost("cottage") +
-        getPlayKitCost("watchtower") +
-        getPlayKitCost("stone_wall") * 2
+      getPlayKitCost("cottage") + getPlayKitCost("stone_wall")
     ).toBeLessThanOrEqual(STARTING_COINS);
+    expect(getPlayKitCost("watchtower")).toBeGreaterThan(STARTING_COINS);
+    expect(
+      getPlayKitCost("cottage") + getPlayKitCost("watchtower")
+    ).toBeGreaterThan(STARTING_COINS);
   });
 });

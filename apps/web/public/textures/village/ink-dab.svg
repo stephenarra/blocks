@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 60" preserveAspectRatio="none">
+ <defs>
+  <radialGradient id="wet" cx=".58" cy=".42" r=".56">
+   <stop stop-color="#fff8e9"/><stop offset=".66" stop-color="#fff2d8"/><stop offset="1" stop-color="#e3b87b" stop-opacity=".64"/>
+  </radialGradient>
+ </defs>
+ <path fill="#fff6e5" opacity=".82" d="M5 18Q3 12 16 8Q39 -3 55 10L53 11Q66 18 59 34L62 33Q57 58 36 55Q7 60 6 42Q-2 33 5 18"/>
+ <path fill="url(#wet)" d="M6 35Q0 15 21 9L20 7Q45 0 56 15Q62 21 55 38L58 36Q53 53 30 53L33 55Q7 54 6 35"/>
+ <path fill="none" stroke="#b7793b" opacity=".55" d="M8 24Q11 11 29 9M23 51Q45 56 54 41"/>
+ <path fill="#ffebbe" d="M54 48q5 -4 3 1t-3 -1M6 11q6 -5 4 -1t-4 1"/>
+</svg>

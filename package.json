@@ -20,9 +20,9 @@
     "db:migrate": "turbo run db:migrate:deploy",
     "test": "npm run test:unit",
     "check": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module turbo run typecheck lint test:unit",
-    "check:village": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module sh -c 'npm --workspace=@blocks/core run build && npm --workspace=@blocks/core run test:unit -- src/village && npm --workspace=web run typecheck && npm --workspace=web run test:frontend -- src/test/critters.test.ts src/test/critterFace.test.ts src/test/villageBuildings.test.ts src/test/villageKits.test.ts src/test/waterfront.test.ts src/test/gardenKit.test.ts src/test/doorsteps.test.ts src/test/cottageWear.test.ts'",
-    "village:motion": "tsx scripts/blender/capture-runtime-critters.ts --motion",
+    "check:village": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module sh -c 'npm --workspace=@blocks/core run build && npm --workspace=@blocks/core run test:unit -- src/village && npm --workspace=web run typecheck && npm --workspace=web run test:frontend -- src/village-engine src/test/villageAssetBudget.test.ts src/test/springSecondary.test.ts'",
     "village:a100": "scripts/colab/run_a100.sh",
+    "sim:bench": "npm --workspace=@blocks/core run build && node packages/core/scripts/sim-bench.mjs",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
   },
   "devDependencies": {

@@ -3,7 +3,6 @@
 import {
   ArrowDown,
   ArrowUp,
-  BookmarkPlus,
   Cable,
   Lock,
   LockOpen,
@@ -11,14 +10,11 @@ import {
   X,
 } from "lucide-react";
 import {
-  assemblyToStampDefinition,
   BUILTIN_DECALS,
-  createKitbashAssemblyFromSelection,
   getPartDefinition,
   getPartSensorConfig,
   isTriggerPartKind,
   isVisualSensorPartKind,
-  registerStamp,
   SENSOR_TARGET_MODES,
   WIRE_MODE_COLORS,
   WIRE_TRIGGER_MODES,
@@ -28,7 +24,6 @@ import {
 } from "@blocks/core";
 import { Button } from "@ui-sdk/react/button";
 import { cn } from "@/lib/utils";
-import { STAMP_MODE } from "@/stores/editor/store";
 import {
   useActions,
   useLocalState,
@@ -58,6 +53,11 @@ const STATIC_BY_DEFAULT_KINDS = new Set([
   "lamp",
   "launcher",
   "spawner",
+  "feeder",
+  "conveyor",
+  "sensor",
+  "pusher",
+  "collector",
 ]);
 
 interface SliderRowProps {
@@ -116,8 +116,6 @@ export const PartInspector = ({
     rotatePart,
     startWireFromSelected,
     selectCubes,
-    setStampId,
-    setMode,
   } = useActions();
 
   if (!embedded || selected.length === 0) return null;
@@ -440,6 +438,81 @@ export const PartInspector = ({
           />
         )}
 
+        {part.kind === "feeder" && (
+          <SliderRow
+            label="Spawn Interval"
+            value={
+              typeof props.intervalSec === "number" ? props.intervalSec : 1.25
+            }
+            min={0.3}
+            max={4}
+            step={0.05}
+            unit="s"
+            onChange={(v) => updateSelectedProps({ intervalSec: v })}
+          />
+        )}
+
+        {part.kind === "conveyor" && (
+          <SliderRow
+            label="Belt Speed"
+            value={typeof props.speed === "number" ? props.speed : 1.5}
+            min={0.5}
+            max={4}
+            step={0.1}
+            unit="/s"
+            onChange={(v) => updateSelectedProps({ speed: v })}
+          />
+        )}
+
+        {part.kind === "sensor" && (
+          <>
+            <SliderRow
+              label="Sense Range"
+              value={typeof props.range === "number" ? props.range : 1}
+              min={0}
+              max={5}
+              step={1}
+              onChange={(v) => updateSelectedProps({ range: v })}
+            />
+            <div className="rounded-xl bg-slate-50 px-2.5 py-1.5 text-[10px] font-semibold text-slate-500">
+              Detects items in front (-Z) and drives wired pushers.
+            </div>
+          </>
+        )}
+
+        {part.kind === "pusher" && (
+          <>
+            <SliderRow
+              label="Push Speed"
+              value={typeof props.speed === "number" ? props.speed : 2.5}
+              min={0.5}
+              max={6}
+              step={0.1}
+              unit="/s"
+              onChange={(v) => updateSelectedProps({ speed: v })}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                updateSelectedProps({
+                  requiresSignal: props.requiresSignal !== true,
+                })
+              }
+              className={cn(
+                "flex h-8 items-center justify-between rounded-xl border px-2.5 text-[11px] font-semibold transition-colors",
+                props.requiresSignal === true
+                  ? "border-cyan-200 bg-cyan-50 text-cyan-800"
+                  : "border-slate-200 bg-slate-50 text-slate-700"
+              )}
+            >
+              <span>Signal Gate</span>
+              <span>
+                {props.requiresSignal === true ? "Wire Required" : "Auto"}
+              </span>
+            </button>
+          </>
+        )}
+
         {/* Universal Physics Tuning for dynamic parts (especially Balls, Capsules, Blocks) */}
         {!isPinned && (
           <>
@@ -510,30 +583,6 @@ export const PartInspector = ({
           </div>
         </div>
 
-        {/* Save Selection as Reusable Kitbash Module ("My Parts") */}
-        <Button
-          onClick={() => {
-            const label =
-              selected.length > 1
-                ? `${def.label} Kit (${selected.length})`
-                : `${def.label} Part`;
-            const assembly = createKitbashAssemblyFromSelection(
-              label,
-              parts,
-              selected
-            );
-            if (!assembly) return;
-            dispatch({ type: "add_assembly", assembly });
-            const stamp = assemblyToStampDefinition(assembly);
-            registerStamp(stamp);
-            setStampId(stamp.id);
-            setMode(STAMP_MODE);
-          }}
-          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 text-[11px] font-semibold text-purple-800 hover:bg-purple-100"
-        >
-          <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Save to My Parts</span>
-        </Button>
       </div>
     </aside>
   );

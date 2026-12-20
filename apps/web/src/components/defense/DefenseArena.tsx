@@ -38,9 +38,15 @@ interface DefenseArenaProps {
    * room chip and connection pill (the group and its code are owned by the party).
    */
   leading?: React.ReactNode;
+  /** Skip the multiplayer room and run the deterministic local simulation. */
+  offline?: boolean;
 }
 
-export default function DefenseArena({ code, leading }: DefenseArenaProps) {
+export default function DefenseArena({
+  code,
+  leading,
+  offline = false,
+}: DefenseArenaProps) {
   const { data: session } = useSession();
   const playerName = session?.user?.name || "Defender";
 
@@ -54,7 +60,7 @@ export default function DefenseArena({ code, leading }: DefenseArenaProps) {
     upgradeTower,
     sellTower,
     sendWaveNow,
-  } = useDefenseSession(code, playerName);
+  } = useDefenseSession(code, playerName, offline);
 
   const [selectedKind, setSelectedKind] = useState<DefenseTowerKind>("blaster");
   const [selectedTowerId, setSelectedTowerId] = useState<string | null>(null);

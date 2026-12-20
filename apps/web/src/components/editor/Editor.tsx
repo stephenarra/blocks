@@ -21,7 +21,6 @@ import Users from "@/components/layout/Users";
 import { UserDropdown } from "@/components/layout/UserDropdown";
 import { BuilderDock } from "@/components/layout/BuilderDock";
 import { StudioDrawer } from "@/components/layout/StudioDrawer";
-import { VariantsSheet } from "@/components/layout/VariantsSheet";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import ShareButton from "@/components/shared/ShareButton";
 import Scene from "@/components/editor/Scene";
@@ -39,8 +38,6 @@ import { api } from "@/utils/api";
 
 import { EditModal } from "./EditModal";
 
-const LABS_STORAGE_KEY = "blocks:show-experimental-tools";
-
 const Editor = () => {
   const router = useRouter();
   const [studioOpen, setStudioOpen] = useState(false);
@@ -54,12 +51,10 @@ const Editor = () => {
     symmetry,
     workplaneY,
     buildDragStyle,
-    showExperimentalTools,
   } = useLocalState();
   const {
     setExecutionMode,
     resetPhysics,
-    setShowExperimentalTools,
     setShowPerfHud,
     undo,
     redo,
@@ -71,9 +66,6 @@ const Editor = () => {
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      if (window.localStorage.getItem(LABS_STORAGE_KEY) === "1") {
-        setShowExperimentalTools(true);
-      }
       const params = new URLSearchParams(window.location.search);
       if (params.get("perf") === "1") {
         setShowPerfHud(true);
@@ -89,7 +81,7 @@ const Editor = () => {
     } catch {
       // ignore storage/URL errors
     }
-  }, [setShowExperimentalTools, setShowPerfHud, setExecutionMode]);
+  }, [setShowPerfHud, setExecutionMode]);
 
   const { data: model } = api.model.get.useQuery({ id });
   const { data: sessionData } = useSession();
@@ -108,8 +100,7 @@ const Editor = () => {
       symmetry.radial4 ||
       workplaneY > 0 ||
       buildDragStyle !== "sculpt" ||
-      isNonCoreTool ||
-      showExperimentalTools
+      isNonCoreTool
   );
 
   const handleBackClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -180,10 +171,6 @@ const Editor = () => {
                   : "Offline"}
             </TooltipContent>
           </Tooltip>
-        </div>
-
-        <div className="pointer-events-auto shrink-0">
-          <VariantsSheet side="bottom" />
         </div>
 
         {/* Top-Right Capsule: Undo/Redo + Search + Test Physics + Collab */}

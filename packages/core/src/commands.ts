@@ -8,7 +8,7 @@ import {
 import { DEFAULT_MATERIAL_ID } from "./materials";
 import { DEFAULT_PART_KIND, DEFAULT_ROTATION, normalizeRotation } from "./parts";
 import { areSolidsFaceAdjacent, resolveSolid, type SolidInput } from "./proportion";
-import { rotateStampParts } from "./stamps";
+import { rotateStampParts } from "./stampPart";
 import {
   Command,
   createDefaultPart,

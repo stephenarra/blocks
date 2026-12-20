@@ -41,7 +41,6 @@ import {
 import { useWorkshopDrafts } from "@/components/workshop/WorkshopDrafts";
 import { WorkshopNavigation } from "@/components/workshop/WorkshopNavigation";
 import { FloatingDock } from "@/components/layout/FloatingDock";
-import { VariantsSheet } from "@/components/layout/VariantsSheet";
 import { api } from "@/utils/api";
 import { signInApp } from "@/lib/auth-client";
 import { PENDING_ARENA_SHIP_KEY } from "@/components/viewer/PlayablePostcard";
@@ -348,7 +347,6 @@ export const ShipyardWorkspace: React.FC = () => {
         {/* Left: Back + Title + Blueprints */}
         <div className="pointer-events-auto flex items-center gap-2">
           <WorkshopNavigation />
-          <VariantsSheet side="bottom" className="shrink-0" />
 
           <div className="hidden items-center gap-1 rounded-xl border border-slate-700/70 bg-slate-900/80 p-1 backdrop-blur-md md:flex">
             {SHIP_BLUEPRINTS.map((bp) => (

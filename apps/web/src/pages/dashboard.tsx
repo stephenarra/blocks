@@ -1,16 +1,13 @@
-import { useState } from "react";
 import { useRouter } from "next/router";
-import { KeyRound, Loader2, Plus } from "lucide-react";
+import { Loader2, Plus } from "lucide-react";
 
 import { api } from "@/utils/api";
 import { Button } from "@/lib/ui/button";
 import Layout from "@/components/home/Layout";
 import ModelGrid from "@/components/home/ModelGrid";
-import { McpKeysDialog } from "@/components/shared/McpKeysDialog";
 
 export default function Dashboard() {
   const router = useRouter();
-  const [mcpKeysOpen, setMcpKeysOpen] = useState(false);
   const { data: models, isError } = api.model.getMine.useQuery();
 
   const createModel = api.model.create.useMutation({
@@ -25,10 +22,6 @@ export default function Dashboard() {
         <h1 className="text-2xl font-bold tracking-tight">Your models</h1>
 
         <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={() => setMcpKeysOpen(true)}>
-            <KeyRound className="mr-2 h-4 w-4" aria-hidden="true" />
-            AI / MCP Keys
-          </Button>
           <Button
             onClick={() => createModel.mutate()}
             disabled={createModel.isLoading}
@@ -38,8 +31,6 @@ export default function Dashboard() {
           </Button>
         </div>
       </div>
-
-      <McpKeysDialog open={mcpKeysOpen} onOpenChange={setMcpKeysOpen} />
 
       {createModel.error && (
         <p

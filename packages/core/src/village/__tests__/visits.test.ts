@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createFoundingVillage } from "../rules";
 import { createVillageSimState, stepVillageSim } from "../simulation";
-import { buildingPose, pedestrianSpace } from "../visits";
+import { buildingPose } from "../places";
+import { pedestrianSpace } from "../visits";
 import { tileKey, type VillageBuilding } from "../schema";
 
 function trip(rotation: VillageBuilding["rotation"] = 0) {

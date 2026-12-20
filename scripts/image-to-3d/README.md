@@ -1,6 +1,6 @@
-# Village image-to-3D review
+# Village image-to-3D generation
 
-Use the [island art direction](../../docs/village/art-pipeline.md) for every asset. Start from one isolated illustration, compare the reconstruction with the existing kit in the same watercolor renderer, then decide which parts to keep. Use the whole island for approval and the porch for close construction details. A generated mesh is a candidate for a shape or a painted surface. It has no knowledge of our paths, animation pivots or wear history.
+Use the [island art direction](../../docs/art-direction/README.md) and the archived [production notes](../../docs/village/archive/legacy-storybook/art-pipeline.md) for every asset. Start from one isolated illustration, compare the reconstruction with the existing kit in the same watercolor renderer, then decide which parts to keep. Use the whole island for approval and the porch for close construction details. A generated mesh — Meshy, Tripo, TRELLIS, or an image model's mesh — is a candidate for a shape or a painted surface. It has no knowledge of our paths, animation pivots or wear history, and it does not move the route. The rebuild meets the anchors.
 
 ## Five comparisons
 
@@ -28,16 +28,16 @@ scripts/colab/run_batch.sh --batch pilot
 
 ### Kick off the A100 batch
 
-Use this single entry point for the 1024-quality `a100` batch. It can be run from any directory, refuses to start while another Colab session is active, and makes exactly one allocation attempt. It never retries or polls on its own; if Colab returns HTTP 503, wait before running it again.
+Use this single entry point for the 1024-quality `a100` batch. It can be run from any directory and refuses to start while another Colab session is active. If Colab returns HTTP 502, 503, or 504 while allocating and `colab sessions` shows nothing was created, the driver waits and tries again until a runtime is ready. Leave it running. `COLAB_ALLOC_BACKOFF` (default 30 seconds, doubling to `COLAB_ALLOC_BACKOFF_MAX`, default 300) spaces the attempts. Set `COLAB_ALLOC_ATTEMPTS` to cap them. A timeout, a rejected accelerator, or a session that appeared anyway still stops the run.
 
 ```bash
-scripts/colab/run_a100.sh            # one A100 attempt: scripts/image-to-3d/batch.json batches.a100
+scripts/colab/run_a100.sh            # A100 batch, retrying capacity: scripts/image-to-3d/batch.json batches.a100
 scripts/colab/run_a100.sh --dry-run  # print cached/generate per asset, request no GPU
 scripts/colab/run_a100.sh --only rabbit stump
 scripts/colab/run_a100.sh --batch a100_pending
 ```
 
-The default `a100` batch is `rabbit`, `hedgehog`, `otter`, `badger`, `stump`, `rock_b`, `watering_can`, `carrot_basket` and `terracotta_pots`. `a100_pending` holds assets whose clean input illustrations are not ready yet. Wild duck and wild rabbit were dropped from the pipeline: woodland critters are the primary characters, so unclothed wildlife stays procedural. The legacy root `duck.png` and `rabbit.png` files are not referenced by `batch.json`. The script requires a signed-in `colab` CLI (set `COLAB` if needed), Node with `sharp`, and `HF_TOKEN` / `HF_TOKEN_FILE` / `HF_TOKEN=` in root `.env.local` with DINOv3 access. If no token is found in a terminal, the script prompts for it with hidden input and saves it to the owner-only, gitignored `.env.local`. A 503 allocation failure allocates no GPU and spends no units; a successful allocation consumes units during setup and inference. Rerun the same command after an interruption to skip validated cache entries. After a hard kill or timeout, check `colab sessions` and stop only the matching `village-*` session.
+The default `a100` batch is `rabbit`, `hedgehog`, `otter`, `badger`, `stump`, `rock_b`, `watering_can`, `carrot_basket` and `terracotta_pots`. `a100_pending` holds assets whose clean input illustrations are not ready yet. Wild duck and wild rabbit were dropped from the pipeline: woodland critters are the primary characters, so unclothed wildlife stays procedural. The legacy root `duck.png` and `rabbit.png` files are not referenced by `batch.json`. The script requires a signed-in `colab` CLI (set `COLAB` if needed), Node with `sharp`, and `HF_TOKEN` / `HF_TOKEN_FILE` / `HF_TOKEN=` in root `.env.local` with DINOv3 access. If no token is found in a terminal, the script prompts for it with hidden input and saves it to the owner-only, gitignored `.env.local`. A 502/503/504 allocation failure allocates no GPU and spends no units; the same process keeps requesting one. A successful allocation consumes units during setup and inference. Rerun the same command after an interruption to skip validated cache entries. After a hard kill or timeout, check `colab sessions` and stop only the matching `village-*` session.
 
 The default batch is `animals`. Select individual rows with `--only willow rock`. Add a unique lowercase name, relative image path, raw face target, three decreasing LOD triangle targets, rig flag, pigment profile, required anchors and optional destination in [batch.json](batch.json). Add the name to the desired batch. Use a plain background and a front A-pose for walking characters. Leave props and movable pieces out of the image. The driver checks image decoding. Check isolation and composition by eye.
 
@@ -50,32 +50,26 @@ Each validated download lands immediately in `scripts/image-to-3d/out/<name>/<ha
 Use Blender 5.3 and Chrome. To rebuild the complete 512 pilot from validated downloads, run the following from the repository root. This command never starts Colab. The GPU setting selects the cache tier.
 
 ```bash
-COLAB_GPU=L4 scripts/colab/run_batch.sh --batch pilot --review-only
+COLAB_GPU=L4 scripts/colab/run_batch.sh --batch pilot
 ```
 
-For a single study, pass the directory printed by the driver, excluding the final `raw.glb`. Set `BLENDER` or `CHROME_CHANNEL` to override local defaults.
-
-```bash
-scripts/image-to-3d/review.sh "scripts/image-to-3d/out/badger/<hash>"
-```
+The local review sheets and motion reels were retired with the legacy `apps/web/src/components/village/` renderer. Inspect generated GLBs directly or in `/village?studio=<id>` and keep the runtime budget checks in `npm run check:village`.
 
 Replace `<hash>` with the actual directory name. The five pilot subjects have built-in baselines. For another subject supply a textured or vertex-painted baseline GLB as the second argument. Set `yaw` in the manifest to rotate both the raw comparison and Blender exports. Use `YAW=180` for a one-off correction. Use `singleSurface` only for a single solid like the rock. It discards disconnected pieces. Check the result before approving orientation.
 
 Finish, pack, render and character motion are separate caches. A shader edit reruns the sheets. A packer edit does not call Blender. A Blender edit does not start a GPU.
 
-The [Blender pass](../blender/finish_village_asset.py) joins static pieces, grounds the mesh and builds near, far and tiny masters. The near pass retains the painted UVs and materials. Far and tiny rebuild the silhouette and project unlit source color onto a smaller atlas. Inspect narrow gaps, spoke holes and fabric edges for bridging or stray color. Rigged rows use measured bind-pose landmarks. Static rows use surface contacts and explicit interaction locations. See the [anatomy and motion review](../../docs/village/art-pipeline.md#anatomy-and-motion-review). Rows may set `targetHeight` in metres; otherwise rigged critters normalize to `0.76` and props to `1.0`. Inspect the Idle, Walk and Work clips and the candidate’s motion study. Compare `motion.webp`, the [facial close-up](../../docs/village/art-pipeline.md#facial-acting) in `faces.webp`, `acting.json` and `contacts.json` against the [acting beats](../../docs/village/art-pipeline.md#directing-a-performance). A broken bind requires repair. The legacy TripoSR bake repaints the mesh and is unsuitable here. `finish.json` records yaw, Blender version, target height, triangle budgets, actual counts, clips, anchors and file sizes.
+The [Blender pass](../blender/finish_village_asset.py) joins static pieces, grounds the mesh and builds near, far and tiny masters. The near pass retains the painted UVs and materials. Far and tiny rebuild the silhouette and project unlit source color onto a smaller atlas. Inspect narrow gaps, spoke holes and fabric edges for bridging or stray color. Rigged rows use measured bind-pose landmarks. Static rows use surface contacts and explicit interaction locations. See the archived [anatomy and motion review](../../docs/village/archive/legacy-storybook/art-pipeline.md#anatomy-and-motion-review). Rows may set `targetHeight` in metres; otherwise rigged critters normalize to `0.76` and props to `1.0`. Inspect the Idle, Walk and Work clips and the candidate’s motion study. Compare `motion.webp`, the archived [facial close-up](../../docs/village/archive/legacy-storybook/art-pipeline.md#facial-acting) in `faces.webp`, `acting.json` and `contacts.json` against the archived [acting beats](../../docs/village/archive/legacy-storybook/art-pipeline.md#directing-a-performance). A broken bind requires repair. The legacy TripoSR bake repaints the mesh and is unsuitable here. `finish.json` records yaw, Blender version, target height, triangle budgets, actual counts, clips, anchors and file sizes.
 
 The [packer](../blender/pack-village.ts) writes `near.runtime.glb`, `far.runtime.glb` and `tiny.runtime.glb`. It drops metallic, roughness, normal, occlusion and emissive maps, encodes the pigment as WebP, and compresses geometry with Meshopt. Masters stay lossless. The five pilot near files fell from 12.56 MB to 3.03 MB. Far fell from 2.66 MB to 0.89 MB. Tiny fell from 0.89 MB to 0.40 MB. The worst sampled mean RGB error against the matching master was 1.46 out of 255.
 
-The [review renderer](../blender/render-review.ts) uses the same textured watercolor and skinned ink shaders as a live GLB critter. `review.png` shows the baseline, the raw mesh and the three runtime levels. Columns cover eight orbit angles plus dusk. Rigged rows sample walking and working. The camera frames the game-scale baseline (or the near runtime when no baseline exists); baseline and runtime rows render at their authored world size, while only the raw row is fit to the reference height for silhouette comparison. That keeps footprint drift against the baseline visible. `porch.png` places the near finish beside the cottage in daylight, dusk and wet weather, with three seeded wear variants across the row. These sheets still cannot verify a doorway clearance or a phone frame time.
-
 ## Promotion is a separate decision
 
-A full `--review-only` batch writes `scripts/image-to-3d/out/catalog.json` and `out/index.html`. Approval requires a matching decision whose `status` is `approved` and whose `build` equals the current pack stamp, plus every required anchor and a footprint within 15% of the baseline in width and depth. Missing grips, a repeated awning, or a cart that is 62% too wide stay studies. Record the job hash, chosen parts, yaw, LOD counts, packed bytes and the decision in [decisions.json](decisions.json). An approved asset becomes the baseline for future reviews: promote its `near.runtime.glb` to `gamePath` for live hero slots, or copy it into `scripts/image-to-3d/baselines/<name>.glb` for library studies, and point the row's `baseline` at that path.
+Approval requires a matching decision whose `status` is `approved` and whose `build` equals the current pack stamp, plus every required anchor and a footprint within 15% of the baseline in width and depth. Missing grips, a repeated awning, or a cart that is 62% too wide stay studies. Record the job hash, chosen parts, yaw, LOD counts, packed bytes and the decision in [decisions.json](decisions.json). An approved asset becomes the baseline for future reviews: promote its `near.runtime.glb` to `gamePath` for live hero slots, or copy it into `scripts/image-to-3d/baselines/<name>.glb` for library studies, and point the row's `baseline` at that path.
 
 Check day and dusk beside the cottage, a full orbit, repeated placements and a real interaction. On the same phone and route compare first load, steady frame times, draw calls, triangles including ink, and memory. Keep the procedural fallback until the candidate earns its cost.
 
-Nothing here publishes assets. `gamePath` is a proposed destination. Wildlife uses the textured hero path and also needs its slot enabled in `hero/manifest.json`. Verify a live consumer exists. The pilot environment rows have no destination. Rebuild named sockets, separate animated parts and connect seeded wear before integrating them. Live GLB critters and the review sheets share `importedPaint`. Procedural villagers still use the vertex-color kit.
+Nothing here publishes assets. `gamePath` is a proposed destination. Verify a live consumer exists in `apps/web/src/village-engine/` before promoting a mesh. Rebuild named sockets, separate animated parts and connect seeded wear before integrating them.
 
 ## What the Colab machine actually installs
 

@@ -1098,13 +1098,11 @@ export const createStore = (
     cyclePartKind: (delta: 1 | -1 = 1) => {
       const sculptKinds = [
         "cube",
-        "sphere",
         "wedge",
+        "sphere",
         "cylinder",
-        "chute",
         "dome",
-        "arch",
-        "stairs",
+        "plate",
       ];
       const idx = sculptKinds.indexOf(localState.partKind);
       const nextIdx =
