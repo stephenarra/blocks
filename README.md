@@ -77,4 +77,9 @@ Real-time collaborative 3D voxel/block editor built as a TypeScript monorepo.
 | `npm run test:unit` | Run hermetic unit tests (no DB required) |
 | `npm run test:e2e` | Run Playwright E2E tests |
 | `npm run build` | Build all packages and apps (includes `wrangler deploy --dry-run`) |
+| `npm run check:village` | Targeted village loop: core build + village core tests + web typecheck + village-engine/asset tests |
+| `npm run village -- inspect --seed 42 --json` | Headless `/village` world + WorldSim inspection (`apply`, `step`, `reset`, `studio-list` also available) |
+| `npm run village:loop` | `check:village` + village inspect + optional studio capture |
+| `node scripts/village-mcp.mjs` | Local stdio MCP server for the `/village` sandbox (registered in `.cursor/mcp.json`) |
+| `node scripts/village-capture.mjs` | Optional `/village?studio=<id>` screenshots to `.village-proof/` (skips when offline) |
 | `npm run format` | Format with Prettier |

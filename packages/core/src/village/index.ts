@@ -85,4 +85,6 @@ export * from "./lifeScenes";
 export * from "./highWater";
 export * from "./machinery";
 export * from "./territory";
+export * from "./affordances";
 export * from "./worldSim";
+export * from "./inspectWorldSim";

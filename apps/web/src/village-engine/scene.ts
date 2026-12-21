@@ -7,19 +7,22 @@ import * as THREE from "three";
 import {
   createWorldSim,
   stepWorldSim,
+  type ChronicleEntry,
   type CohortPresetId,
+  type InventionKind,
   type PlayerInfluenceKind,
   type TerritoryPhase,
   type TerritoryWinner,
   type VillagerSpecies,
   type WorldSimAction,
+  type WorldSimAgent,
   type WorldSimSeason,
+  type WorldSimShockKind,
   type WorldSimState,
 } from "@blocks/core";
 
 import {
   createAmbientDetails,
-  type AmbientActor,
   type AmbientDetails,
 } from "./ambientDetails";
 import { createAtmosphereLayer, type AtmosphereLayer } from "./atmosphere";
@@ -29,6 +32,7 @@ import {
   createVillageMeshLayer,
   gridToWorld,
   sampleTerrainHeight,
+  type SimBuildingVisual,
 } from "./buildings";
 import { resolveFabric } from "./fabric";
 import { createFabricLayer, type FabricLayer } from "./fabricRenderer";
@@ -54,23 +58,37 @@ import {
 } from "./resolve";
 import {
   createRoadWearOverlay,
+  getWearAt,
   stepWearDecay,
   type RoadWearOverlay,
 } from "./roadWear";
 import {
+  deriveDefaultBuildingWear,
+  deriveSimTileWear,
+  simBuildingRenderKind,
+  tileLifecycleState,
+} from "./simBuildingState";
+import {
   createSluiceMachineryLayer,
   type SluiceMachineryLayer,
 } from "./sluiceMachinery";
+import {
+  inspectVillageSnapshot,
+  type VillageSessionInspection,
+} from "./session";
 import {
   downloadPostcard,
   loadVillageFromStorage,
   saveVillageToStorage,
 } from "./storage";
 import {
+  WORLD_SIM_AGENT_PICK_RADIUS,
   createTerritoryOverlay,
   isSimSpeed,
+  pickNearestWorldSimAgentAlongRay,
   placementInfluenceAction,
   territoryVillagerPace,
+  worldSimAgentWorldPosition,
   worldToTerritoryTile,
   type SimSpeed,
   type TerritoryOverlay,
@@ -108,12 +126,35 @@ export interface VillageTerritoryStatus {
   topWhisper: string;
   complementarity: number;
   season: WorldSimSeason;
+  noticeBoards: number;
+  townHalls: number;
+  markets: number;
+  walls: number;
+  gates: number;
+  boardPostsCount: number;
+  boardReadsCount: number;
+  activeProposals: number;
+  chronicle: ChronicleEntry[];
+  inventionsDiscoveredCount: number;
+  roster: Array<{ id: string; name: string }>;
 }
 
 /** Projects the core `WorldSimState` onto the scene's status contract. */
 export function villageTerritoryStatusFromWorldSim(
   worldSim: WorldSimState
 ): VillageTerritoryStatus {
+  let noticeBoards = 0;
+  let townHalls = 0;
+  let markets = 0;
+  let walls = 0;
+  let gates = 0;
+  for (const tile of worldSim.tiles) {
+    if (tile.building === "notice_board") noticeBoards += 1;
+    else if (tile.building === "town_hall") townHalls += 1;
+    else if (tile.building === "market") markets += 1;
+    else if (tile.building === "wall") walls += 1;
+    else if (tile.building === "gate") gates += 1;
+  }
   return {
     westSpecies: worldSim.westSpecies,
     eastSpecies: worldSim.eastSpecies,
@@ -133,7 +174,66 @@ export function villageTerritoryStatusFromWorldSim(
     topWhisper: worldSim.topWhisper,
     complementarity: worldSim.complementarity,
     season: worldSim.season,
+    noticeBoards,
+    townHalls,
+    markets,
+    walls,
+    gates,
+    boardPostsCount: worldSim.boardPostsCount,
+    boardReadsCount: worldSim.boardReadsCount,
+    activeProposals: worldSim.proposals.filter(
+      (proposal) => !proposal.completed
+    ).length,
+    chronicle: (worldSim.chronicle ?? []).map((entry) => ({ ...entry })),
+    inventionsDiscoveredCount: worldSim.inventionsDiscoveredCount ?? 0,
+    roster: worldSim.agents.map((agent) => ({
+      id: agent.id,
+      name: agent.name,
+    })),
   };
+}
+
+/** Deep, immutable snapshot of a `WorldSimAgent` for React inspection. */
+export function cloneWorldSimAgent(agent: WorldSimAgent): WorldSimAgent {
+  const beliefs: WorldSimAgent["beliefs"] = {};
+  for (const key of Object.keys(agent.beliefs)) {
+    const index = Number(key);
+    const belief = agent.beliefs[index];
+    if (belief) beliefs[index] = { ...belief };
+  }
+  const sourceInventions = agent.inventions ?? {};
+  const inventions: WorldSimAgent["inventions"] = {};
+  for (const key of Object.keys(sourceInventions) as InventionKind[]) {
+    const knowledge = sourceInventions[key];
+    if (knowledge) inventions[key] = { ...knowledge };
+  }
+  return {
+    ...agent,
+    temperament: { ...agent.temperament },
+    beliefs,
+    rumors: agent.rumors.map((rumor) => ({ ...rumor })),
+    inventions,
+    friction: { ...agent.friction },
+    trace: {
+      ...agent.trace,
+      motiveScores: { ...agent.trace.motiveScores },
+    },
+  };
+}
+
+export interface VillageSceneRendererStats {
+  drawCalls: number;
+  triangles: number;
+  geometries: number;
+  textures: number;
+}
+
+export interface VillageSceneInspection extends VillageSessionInspection {
+  live: true;
+  dusk: boolean;
+  simSpeed: SimSpeed;
+  tool: VillageTool;
+  renderer: VillageSceneRendererStats;
 }
 
 export interface VillageSceneApi {
@@ -148,6 +248,10 @@ export interface VillageSceneApi {
   getPersonalitySummary(): VillagePersonalitySummary;
   setSimSpeed(speed: SimSpeed): void;
   resetTerritory(west?: VillagerSpecies, east?: VillagerSpecies): void;
+  selectAgent(id: string | null, focus?: boolean): void;
+  setTrustLensEnabled(enabled: boolean): void;
+  triggerShock(shock: WorldSimShockKind): void;
+  inspect(): VillageSceneInspection;
   dispose(): void;
 }
 
@@ -163,6 +267,8 @@ export interface VillageSceneStatus {
   personalityLabel: string;
   personalityWhisper: string;
   simSpeed: SimSpeed;
+  selectedAgent: WorldSimAgent | null;
+  trustLensEnabled: boolean;
   territory: VillageTerritoryStatus;
 }
 
@@ -255,14 +361,6 @@ function gridWorld(
   return readWorldPos(gridToWorld(x, z, size, elevation));
 }
 
-function critterActorScale(rootName: string): number {
-  if (rootName.includes("rabbit")) return 0.78;
-  if (rootName.includes("mouse")) return 0.68;
-  if (rootName.includes("hedgehog")) return 0.82;
-  if (rootName.includes("badger")) return 1.1;
-  return 1;
-}
-
 function disposeObject(root: THREE.Object3D): void {
   const disposedMaterials = new Set<THREE.Material>();
   root.traverse((obj) => {
@@ -292,11 +390,15 @@ export function mountVillageScene(
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
+    alpha: false,
     powerPreference: "high-performance",
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = DAY_BG.clone();
@@ -314,6 +416,7 @@ export function mountVillageScene(
 
   const sunLight = new THREE.DirectionalLight(DAY_SUN.getHex(), 1.55);
   sunLight.position.set(16, 26, 12);
+  washUniforms.uSunDir.value.copy(sunLight.position).normalize();
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
   const shadowCam = sunLight.shadow.camera;
@@ -336,6 +439,8 @@ export function mountVillageScene(
   let plan: VillagePlan = resolveWorld(world.getState());
   let dusk = false;
   let tool: VillageTool = "build";
+  let selectedAgentId: string | null = null;
+  let trustLensEnabled = false;
   let hoverLabel: string | null = null;
   let hoverCacheKey: string | null = null;
   let worldSim: WorldSimState = createWorldSim({
@@ -385,7 +490,11 @@ export function mountVillageScene(
   };
   const pendingActions: WorldSimAction[] = [];
   let simSpeed: SimSpeed = 1;
-  const realizedWorldSimBuildings = new Set<number>();
+  const realizedWorldSimBuildings = new Map<
+    number,
+    { x: number; z: number }
+  >();
+  const simTileByCell = new Map<string, number>();
   const audio = createVillageAudio();
 
   const queueInfluenceAction = (
@@ -515,21 +624,6 @@ export function mountVillageScene(
     scene,
     world.getState()
   );
-  const ambientActors: AmbientActor[] = [];
-  const critterRoots: THREE.Object3D[] = [];
-  for (const child of life.group.children) {
-    if (!child.name.startsWith("critter-")) continue;
-    critterRoots.push(child);
-    ambientActors.push({
-      id: critterRoots.length - 1,
-      x: child.position.x,
-      y: child.position.y,
-      z: child.position.z,
-      heading: child.rotation.y,
-      scale: critterActorScale(child.name),
-    });
-  }
-
   // Hover ghost.
   const ghost = new THREE.Group();
   ghost.visible = false;
@@ -656,6 +750,13 @@ export function mountVillageScene(
 
   const emitStatus = (): void => {
     const personality = life.getPersonalitySummary();
+    const selectedSource =
+      selectedAgentId !== null
+        ? worldSim.agents.find((agent) => agent.id === selectedAgentId) ?? null
+        : null;
+    if (selectedAgentId !== null && selectedSource === null) {
+      selectedAgentId = null;
+    }
     onStatus({
       canUndo: world.canUndo(),
       canRedo: world.canRedo(),
@@ -668,8 +769,17 @@ export function mountVillageScene(
       personalityLabel: personality.label,
       personalityWhisper: personality.whisper,
       simSpeed,
+      selectedAgent:
+        selectedSource !== null ? cloneWorldSimAgent(selectedSource) : null,
+      trustLensEnabled,
       territory: villageTerritoryStatusFromWorldSim(worldSim),
     });
+  };
+
+  const applySelectedAgentId = (nextId: string | null): void => {
+    if (selectedAgentId === nextId) return;
+    selectedAgentId = nextId;
+    emitStatus();
   };
 
   const updateStatus = (): void => {
@@ -683,10 +793,41 @@ export function mountVillageScene(
     saveVillageToStorage(world.getState());
   }
 
+  const syncWorldSimVisuals = (sim: WorldSimState): void => {
+    const state = world.getState();
+    const season = sim.season;
+    const visuals = new Map<string, SimBuildingVisual>();
+    for (const building of plan.buildings) {
+      const cellKey = `${building.x},${building.z}`;
+      const tileIndex = simTileByCell.get(cellKey);
+      if (tileIndex !== undefined) {
+        const tile = sim.tiles[tileIndex];
+        if (tile) {
+          const lifecycle = tileLifecycleState(tile, sim.elapsedSeconds);
+          const wear = deriveSimTileWear(sim, tileIndex, lifecycle, season);
+          visuals.set(cellKey, { lifecycle, wear, season });
+          continue;
+        }
+      }
+      const [wx, , wz] = gridToWorld(building.x, building.z, state.size, 0);
+      const wear = deriveDefaultBuildingWear(
+        state.seed,
+        building.x,
+        building.z,
+        season,
+        getWearAt(wx, wz),
+        building.kind === "bridge" || building.kind === "dock"
+      );
+      visuals.set(cellKey, { lifecycle: "complete", wear, season });
+    }
+    meshLayer.setSimBuildingVisuals(visuals);
+  };
+
   function refresh(didPlace?: { x: number; z: number }): void {
     const state = world.getState();
     plan = resolveWorld(state);
     updateWashPlan(state, plan);
+    syncWorldSimVisuals(worldSim);
     meshLayer.sync(state, plan);
     life.sync(state, plan);
     const fabric = resolveFabric(state, plan);
@@ -714,11 +855,18 @@ export function mountVillageScene(
 
     for (let idx = 0; idx < sim.tiles.length; idx += 1) {
       const tile = sim.tiles[idx]!;
-      if (tile.building !== "cottage" && tile.building !== "depot") {
-        realizedWorldSimBuildings.delete(idx);
-        continue;
+      const binding = realizedWorldSimBuildings.get(idx);
+      if (binding) {
+        // Player-erased plots drop their binding so an active sim building can
+        // be raised again; ruins keep their standing block/visual state.
+        if (world.getHeight(binding.x, binding.z) <= 0) {
+          realizedWorldSimBuildings.delete(idx);
+          simTileByCell.delete(`${binding.x},${binding.z}`);
+        } else {
+          continue;
+        }
       }
-      if (realizedWorldSimBuildings.has(idx)) continue;
+      if (simBuildingRenderKind(tile.building) === null) continue;
       if (plan.buildings.length >= WORLD_SIM_BUILDING_CAP) continue;
 
       // Map the sim tile into the inhabited island interior (margin 0.66),
@@ -765,7 +913,8 @@ export function mountVillageScene(
         world.toggleTree(bestX, bestZ);
       }
       if (!world.place(bestX, bestZ)) continue;
-      realizedWorldSimBuildings.add(idx);
+      realizedWorldSimBuildings.set(idx, { x: bestX, z: bestZ });
+      simTileByCell.set(`${bestX},${bestZ}`, idx);
       refresh({ x: bestX, z: bestZ });
     }
   };
@@ -983,6 +1132,40 @@ export function mountVillageScene(
     }
   };
 
+  const trySelectCritterAtPointer = (): boolean => {
+    raycaster.setFromCamera(pointerNdc, camera);
+    const state = world.getState();
+    const worldSize = state.size * TILE_SIZE;
+    const halfSpan = worldSize * 0.5;
+    const pickedId = pickNearestWorldSimAgentAlongRay(
+      worldSim.agents,
+      raycaster.ray.origin,
+      raycaster.ray.direction,
+      {
+        worldSize,
+        width: worldSim.width,
+        height: worldSim.height,
+        radius: WORLD_SIM_AGENT_PICK_RADIUS,
+        sampleWorldHeight: (wx, wz) => {
+          const gx = THREE.MathUtils.clamp(
+            Math.floor((wx + halfSpan) / TILE_SIZE),
+            0,
+            state.size - 1
+          );
+          const gz = THREE.MathUtils.clamp(
+            Math.floor((wz + halfSpan) / TILE_SIZE),
+            0,
+            state.size - 1
+          );
+          return world.getHeight(gx, gz) * 0.5;
+        },
+      }
+    );
+    if (pickedId === null) return false;
+    applySelectedAgentId(pickedId);
+    return true;
+  };
+
   const tryToggleSluiceAtPointer = (): boolean => {
     const interactiveMeshes = sluiceMachinery.getInteractiveMeshes();
     if (interactiveMeshes.length === 0) return false;
@@ -1032,9 +1215,17 @@ export function mountVillageScene(
     }
     if (cancelled || pointer.moved) return;
 
+    screenToNdc(event.clientX, event.clientY);
+    // Critters are clickable before tool actions so an inspector click never
+    // paints or builds underneath the selected villager.
+    if (pointer.button === 0 && trySelectCritterAtPointer()) return;
+
     // Sluice gates are interactive scene props and consume the click before
     // it falls through to terrain painting/building.
     if (pointer.button === 0 && tryToggleSluiceAtPointer()) return;
+
+    // Clicking empty ground clears the mind-lens selection.
+    if (selectedAgentId !== null) applySelectedAgentId(null);
 
     const cell = hoveredCell() ?? hoverCell;
     if (!cell) return;
@@ -1106,6 +1297,11 @@ export function mountVillageScene(
     ) {
       return;
     }
+    if (event.key === "Escape" && selectedAgentId !== null) {
+      event.preventDefault();
+      applySelectedAgentId(null);
+      return;
+    }
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === "z") {
       event.preventDefault();
@@ -1152,6 +1348,8 @@ export function mountVillageScene(
   // --- Initial sync --------------------------------------------------------
   const initialState = world.getState();
   updateWashPlan(initialState, plan);
+  meshLayer.setSeason(worldSim.season);
+  syncWorldSimVisuals(worldSim);
   meshLayer.sync(initialState, plan);
   life.sync(initialState, plan);
   fabricLayer.sync(initialState, plan, resolveFabric(initialState, plan));
@@ -1160,8 +1358,11 @@ export function mountVillageScene(
   territoryOverlay.syncTerrain(initialState);
   roadWearOverlay.syncTerrain(initialState);
   roadWearOverlay.syncWorldSimWear(worldSim);
-  roadWearOverlay.update(0);
-  territoryOverlay.update(worldSim, 0);
+  roadWearOverlay.update(0, worldSim.season);
+  territoryOverlay.update(worldSim, 0, {
+    selectedAgentId,
+    trustLensEnabled,
+  });
 
   // Emit initial status only after the API exists so callers can rely on it.
   let rafId = 0;
@@ -1187,7 +1388,7 @@ export function mountVillageScene(
 
     // Dusk transition: atmosphere drives one shared dusk clock for paper,
     // fog, light, wash shader, fabric and critters.
-    atmosphere.update(dt, elapsed, dusk);
+    atmosphere.update(dt, elapsed, dusk, worldSim.season);
     const duskAmount = atmosphere.duskFactor;
     const seasonBlend = 1 - Math.exp(-dt * SEASON_BLEND_RATE);
     setSeasonTarget(worldSim.season);
@@ -1230,6 +1431,7 @@ export function mountVillageScene(
     highWaterBleed.setWetness(seasonWetness);
 
     updateGhost();
+    meshLayer.setSeason(worldSim.season);
     meshLayer.update(dt, elapsed, dusk);
     fabricLayer.update(
       dt,
@@ -1251,28 +1453,23 @@ export function mountVillageScene(
       // React status only needs HUD cadence, not a re-render every frame.
       if (hadActions || elapsed - lastWorldStatusAt >= 0.25) {
         lastWorldStatusAt = elapsed;
+        syncWorldSimVisuals(worldSim);
         emitStatus();
       }
     }
-    territoryOverlay.update(worldSim, dt);
+    territoryOverlay.update(worldSim, dt, {
+      selectedAgentId,
+      trustLensEnabled,
+    });
 
-    stepWearDecay(dt);
+    stepWearDecay(simSpeed > 0 ? dt : 0);
     life.update(
-      dt * territoryVillagerPace(simSpeed),
+      simSpeed > 0 ? dt * territoryVillagerPace(simSpeed) : 0,
       elapsed,
       atmosphere.duskFactor
     );
-    roadWearOverlay.update(dt);
-    for (let i = 0; i < critterRoots.length; i += 1) {
-      const root = critterRoots[i]!;
-      const actor = ambientActors[i]!;
-      actor.x = root.position.x;
-      actor.y = root.position.y;
-      actor.z = root.position.z;
-      actor.heading = root.rotation.y;
-      actor.scale = critterActorScale(root.name);
-    }
-    ambientDetails.update(dt, elapsed, atmosphere.duskFactor, ambientActors);
+    roadWearOverlay.update(dt, worldSim.season);
+    ambientDetails.update(dt, elapsed, atmosphere.duskFactor);
     composer.render(duskAmount, elapsed);
   };
 
@@ -1285,13 +1482,18 @@ export function mountVillageScene(
     eastSpecies: VillagerSpecies = worldSim.eastSpecies
   ): void => {
     worldSim = createWorldSim({ seed: 42, westSpecies, eastSpecies });
+    selectedAgentId = null;
     pendingActions.length = 0;
     realizedWorldSimBuildings.clear();
+    simTileByCell.clear();
+    meshLayer.setSeason(worldSim.season);
+    syncWorldSimVisuals(worldSim);
     roadWearOverlay.syncWorldSimWear(worldSim);
-    roadWearOverlay.update(0);
+    roadWearOverlay.update(0, worldSim.season);
     territoryOverlay.reset(worldSim);
   };
 
+  let devInspect: (() => VillageSceneInspection) | null = null;
   const api: VillageSceneApi = {
     undo(): void {
       if (life.cancelActiveBlueprint()) {
@@ -1364,10 +1566,72 @@ export function mountVillageScene(
       resetWorldSim(west ?? worldSim.westSpecies, east ?? worldSim.eastSpecies);
       emitStatus();
     },
+    selectAgent(id: string | null, focus = false): void {
+      if (id === null) {
+        applySelectedAgentId(null);
+        return;
+      }
+      const agent = worldSim.agents.find((entry) => entry.id === id);
+      applySelectedAgentId(agent ? agent.id : null);
+      if (agent && focus) {
+        const pos = worldSimAgentWorldPosition(agent.x, agent.y, {
+          worldSize: world.getState().size * TILE_SIZE,
+          width: worldSim.width,
+          height: worldSim.height,
+        });
+        panGoal.x = THREE.MathUtils.clamp(pos.x, -panLimit, panLimit);
+        panGoal.z = THREE.MathUtils.clamp(pos.z, -panLimit, panLimit);
+      }
+    },
+    setTrustLensEnabled(enabled: boolean): void {
+      if (trustLensEnabled === enabled) return;
+      trustLensEnabled = enabled;
+      emitStatus();
+    },
+    triggerShock(shock: WorldSimShockKind): void {
+      pendingActions.push({ type: "trigger_shock", shock });
+      worldSim = stepWorldSim(worldSim, 0, pendingActions);
+      pendingActions.length = 0;
+      roadWearOverlay.syncWorldSimWear(worldSim);
+      life.syncWorldSimAgents(worldSim);
+      syncWorldSimBuildings(worldSim);
+      syncWorldSimVisuals(worldSim);
+      territoryOverlay.update(worldSim, 0, {
+        selectedAgentId,
+        trustLensEnabled,
+      });
+      emitStatus();
+    },
+    inspect(): VillageSceneInspection {
+      const info = renderer.info;
+      return {
+        ...inspectVillageSnapshot(world.getState(), worldSim, {
+          cohort: life.getPersonalitySummary().preset,
+          canUndo: world.canUndo(),
+          canRedo: world.canRedo(),
+        }),
+        live: true,
+        dusk,
+        simSpeed,
+        tool,
+        renderer: {
+          drawCalls: info.render.calls,
+          triangles: info.render.triangles,
+          geometries: info.memory.geometries,
+          textures: info.memory.textures,
+        },
+      };
+    },
     dispose(): void {
       if (disposed) return;
       disposed = true;
       cancelAnimationFrame(rafId);
+      const inspectWindow = window as Window & {
+        __villageInspect?: () => VillageSceneInspection;
+      };
+      if (inspectWindow.__villageInspect === devInspect) {
+        delete inspectWindow.__villageInspect;
+      }
 
       canvas.removeEventListener("pointerdown", handlePointerDown);
       canvas.removeEventListener("pointermove", handlePointerMove);
@@ -1390,14 +1654,21 @@ export function mountVillageScene(
       fabricLayer.dispose();
       atmosphere.dispose();
       audio.dispose();
-      critterRoots.length = 0;
-      ambientActors.length = 0;
       disposeObject(scene);
       composer.dispose();
       disposeWashResources();
       renderer.dispose();
     },
   };
+
+  if (process.env.NODE_ENV !== "production") {
+    devInspect = () => api.inspect();
+    (
+      window as Window & {
+        __villageInspect?: () => VillageSceneInspection;
+      }
+    ).__villageInspect = devInspect;
+  }
 
   return api;
 }

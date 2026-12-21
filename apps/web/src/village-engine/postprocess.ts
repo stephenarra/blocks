@@ -15,6 +15,8 @@
 
 import * as THREE from "three";
 
+import { setInkViewportHeight } from "./sketchGeometry";
+
 export interface WatercolorComposer {
   render(duskFactor: number, elapsed: number): void;
   setSize(width: number, height: number, pixelRatio: number): void;
@@ -47,21 +49,24 @@ uniform float uDusk;
 uniform float uTime;
 uniform float uPaperReady;
 uniform float uPaperMean;
+uniform mat4 uInvViewProj;
 
 varying vec2 vUv;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
 // ---- Look tuning ----
-// Strength of the depth-guided soft Kuwahara/bilateral wash flatten (0..1).
-// Higher pools noisy grass/foliage/polygon detail into flatter watercolor washes.
-const float WASH_FLATTEN_STRENGTH = 0.0;
+// Light depth-guided soft Kuwahara wash finish (broader on unlined ground,
+// finer on pencilled buildings). Kept low so pencil/ink detail survives.
+const float WASH_FLATTEN_STRENGTH = 0.34;
 // Pigment granulation amplitude: peaks in mid-tone washes, absent on bare paper.
-const float GRANULATION_STRENGTH = 0.24;
+const float GRANULATION_STRENGTH = 0.26;
 // Cold-press paper tooth contrast multiplied over the finished frame.
 const float PAPER_TOOTH_STRENGTH = 0.22;
 // Overall dip-pen ink weight along silhouettes and luminance creases.
 const float INK_STRENGTH = 1.0;
+// Darker pigment pooling just inside silhouettes.
+const float WET_EDGE_STRENGTH = 0.44;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -103,6 +108,12 @@ float depthAt(vec2 uv) {
   return linearizeDepth(texture2D(tDepth, uv).x);
 }
 
+vec3 worldFromDepth(vec2 uv, float rawDepth) {
+  vec4 clip = vec4(uv * 2.0 - 1.0, rawDepth * 2.0 - 1.0, 1.0);
+  vec4 world = uInvViewProj * clip;
+  return world.xyz / max(abs(world.w), 1e-5);
+}
+
 vec3 linearToSrgb(vec3 c) {
   vec3 clamped = max(c, vec3(0.0));
   vec3 lo = clamped * 12.92;
@@ -125,7 +136,13 @@ float lumaSobel(vec2 centerUv, vec2 stepUv) {
   return sqrt(gx * gx + gy * gy) * 0.25;
 }
 
-float depthSobel(vec2 centerUv, vec2 stepUv, out float centerDepth, out float skyInvolved) {
+float depthSobel(
+  vec2 centerUv,
+  vec2 stepUv,
+  out float centerDepth,
+  out float skyInvolved,
+  out float innerMask
+) {
   vec2 o = stepUv;
   float rTl = texture2D(tDepth, centerUv + vec2(-1.0, 1.0) * o).x;
   float rTc = texture2D(tDepth, centerUv + vec2(0.0, 1.0) * o).x;
@@ -146,6 +163,12 @@ float depthSobel(vec2 centerUv, vec2 stepUv, out float centerDepth, out float sk
   float bc = linearizeDepth(rBc);
   float br = linearizeDepth(rBr);
   centerDepth = linearizeDepth(rC);
+  float neighborAvg = (tl + tc + tr + ml + mr + bl + bc + br) * 0.125;
+  innerMask = smoothstep(
+    0.0,
+    0.035,
+    (neighborAvg - centerDepth) / max(centerDepth, 0.001)
+  );
 
   float maxRaw = max(
     max(max(rTl, rTc), max(rTr, rMl)),
@@ -163,9 +186,33 @@ void main() {
   float dusk = clamp(uDusk, 0.0, 1.0);
   vec2 aspectUv = vUv * vec2(uResolution.x / max(uResolution.y, 1.0), 1.0);
 
-  // Cold-press paper tooth tiled in aspect-corrected screen space.
-  vec2 paperUv = aspectUv * 2.35;
-  float procedural = proceduralPaper(aspectUv * 3.2);
+  // Sample the crisp scene pigment first so the wash pass can flatten it
+  // before ink, grading, and paper finish are applied.
+  vec3 rawLinear = max(texture2D(tColor, vUv).rgb, vec3(0.0));
+  vec3 centerColor = linearToSrgb(rawLinear);
+  float centerRawDepth = texture2D(tDepth, vUv).x;
+  // Render-target alpha carries the material mask: 0 = unlined natural
+  // ground/foliage (broad wash, almost no ink), 0.6 = pencilled architecture
+  // and props (finer wash, readable dip-pen contour).
+  float surfaceMask = clamp(texture2D(tColor, vUv).a, 0.0, 1.0);
+  float pencilled = smoothstep(0.15, 0.55, surfaceMask);
+  // Detect untouched cream paper/sky so wash effects stay off the sheet.
+  float paperByColor = 1.0 - smoothstep(
+    0.05,
+    0.14,
+    distance(centerColor, vec3(0.965, 0.933, 0.859))
+  );
+  float creamPaper = centerRawDepth >= 0.9995
+    ? paperByColor
+    : paperByColor * (1.0 - pencilled);
+
+  // Paper tooth stays locked to the sheet on bare cream, and to the world
+  // on painted surfaces so orbiting the island does not swim the grain.
+  vec3 worldPos = worldFromDepth(vUv, centerRawDepth);
+  vec2 sheetUv = aspectUv * 2.35;
+  vec2 worldUv = worldPos.xz * 0.46 + vec2(worldPos.y * 0.23, worldPos.y * 0.17);
+  vec2 paperUv = mix(worldUv, sheetUv, creamPaper);
+  float procedural = proceduralPaper(mix(worldUv * 1.35, aspectUv * 3.2, creamPaper));
   float paperTooth = procedural;
   if (uPaperReady > 0.5) {
     float scanned = clamp(texture2D(tPaper, paperUv).r, 0.0, 1.0);
@@ -175,31 +222,27 @@ void main() {
     paperTooth = mix(paperTooth, procedural, 0.2);
   }
 
-  // Sample the crisp scene pigment first so the wash pass can flatten it
-  // before ink, grading, and paper finish are applied.
-  vec3 rawLinear = max(texture2D(tColor, vUv).rgb, vec3(0.0));
-  vec3 centerColor = linearToSrgb(rawLinear);
-  // Detect the untouched cream paper/sky so wash effects stay off the sheet.
-  float creamPaper = 1.0 - smoothstep(
-    0.06,
-    0.16,
-    distance(centerColor, vec3(0.965, 0.933, 0.859))
-  );
-
   // Depth-guided soft Kuwahara / bilateral watercolor wash. A compact 8-tap
   // ring (two taps per quadrant, alternating inner/outer radii) gathers noisy
   // polygon, grass and foliage flecks into broad translucent washes. Taps are
   // gated by linear depth so buildings and critters stay crisp and pale washes
   // never bleed across silhouettes; untouched cream paper skips the ring.
   vec3 washLinear = rawLinear;
-  float centerRawDepth = texture2D(tDepth, vUv).x;
   if (centerRawDepth < 0.9995) {
     float centerLinearDepth = linearizeDepth(centerRawDepth);
-    float washRadius = clamp(
-      min(uResolution.x, uResolution.y) / 90.0,
-      2.5,
-      7.0
+    float broadRadius = clamp(
+      min(uResolution.x, uResolution.y) / 62.0,
+      3.5,
+      9.0
     );
+    float fineRadius = clamp(
+      min(uResolution.x, uResolution.y) / 150.0,
+      1.8,
+      4.2
+    );
+    float washRadius = mix(broadRadius, fineRadius, pencilled);
+    float flattenStrength =
+      WASH_FLATTEN_STRENGTH * mix(1.12, 0.78, pencilled);
     vec3 washSum = rawLinear * 2.0;
     float washWeight = 2.0;
     // Seed each quadrant lightly with center pigment so a silhouette keeps its
@@ -289,7 +332,7 @@ void main() {
       / max(sectorE0 + sectorE1 + sectorE2 + sectorE3, 1e-4);
 
     vec3 softLinear = mix(wash, sectorWash, 0.82);
-    float washGate = (1.0 - creamPaper) * WASH_FLATTEN_STRENGTH;
+    float washGate = (1.0 - creamPaper) * flattenStrength;
     washLinear = mix(rawLinear, softLinear, washGate);
   }
 
@@ -315,12 +358,19 @@ void main() {
   float lumaGrad = lumaSobel(inkUv, uTexel);
   float centerDepth = 10.0;
   float skyInvolved = 0.0;
-  float depthGrad = depthSobel(inkUv, uTexel, centerDepth, skyInvolved);
+  float innerSilhouette = 0.0;
+  float depthGrad = depthSobel(
+    inkUv,
+    uTexel,
+    centerDepth,
+    skyInvolved,
+    innerSilhouette
+  );
   float relGrad = depthGrad / max(centerDepth, 1.0);
 
   // Fade ink on distant terrain so the horizon stays airy instead of blobby.
-  float proximity = 1.0 - smoothstep(40.0, 105.0, min(centerDepth, 120.0));
-  float depthAtten = mix(0.3, 1.0, proximity);
+  float proximity = 1.0 - smoothstep(34.0, 98.0, min(centerDepth, 120.0));
+  float depthAtten = mix(0.18, 1.0, proximity);
 
   // Where terrain has dissolved into the paper background (same color as the
   // sky), suppress the depth outline so the island rim never shows a grid edge.
@@ -328,52 +378,78 @@ void main() {
     ? smoothstep(0.004, 0.035, lumaGrad)
     : mix(0.6, 1.0, smoothstep(0.003, 0.03, lumaGrad));
 
-  float depthInk = smoothstep(0.025, 0.22, relGrad) * depthAtten * colorGate;
-  float lumaInk = smoothstep(0.025, 0.18, lumaGrad) * mix(0.45, 1.0, proximity);
+  // Grass, leaves and far hills carry the unlined material mask (0), so ink is
+  // nearly absent there while pencilled architecture keeps readable contour.
+  float inkSurface = mix(0.06, 1.0, pencilled);
+  float innerInk = mix(0.12, 1.0, innerSilhouette);
+  float depthInk = smoothstep(0.025, 0.22, relGrad)
+    * depthAtten
+    * colorGate
+    * innerInk
+    * inkSurface;
+  float lumaInk = smoothstep(0.055, 0.22, lumaGrad)
+    * mix(0.40, 1.0, proximity)
+    * inkSurface;
 
   // Low-frequency nib pressure: outlines taper and swell organically like a
   // dip pen instead of holding one uniform computer stroke weight.
   float nibVariation = 0.72 + 0.38 * valueNoise(vUv * 18.0);
   float lineVariation = (0.86 + 0.28 * paperTooth) * nibVariation;
-  float inkAmount = max(depthInk * 0.8, lumaInk * 0.37) * lineVariation;
+  float inkAmount = max(depthInk * 0.62, lumaInk * 0.24) * lineVariation;
   // Pool ink at silhouette peaks and sharp corners, gated entirely by the
   // gradients above so clean cream paper never picks up any tint.
   float inkPool = smoothstep(0.42, 0.95, max(depthInk, lumaInk));
-  inkAmount *= 1.0 + inkPool * 0.26;
+  inkAmount *= 1.0 + inkPool * 0.22;
   // Paper tooth very slightly breaks up the ink so it sits absorbed into the
   // cotton sheet rather than pasted on top of pixels.
   inkAmount *= mix(0.84, 1.0, paperTooth);
-  inkAmount = clamp(inkAmount * INK_STRENGTH, 0.0, 0.94);
+  inkAmount = clamp(inkAmount * INK_STRENGTH, 0.0, 0.92);
 
-  // Warm sunlit highlight lift.
+  // Warm sunlit highlight lift, kept close to bare cream paper.
   float highlight = smoothstep(0.55, 0.98, luma);
-  vec3 warmLift = vec3(1.055, 1.02, 0.925);
-  vec3 sunlit = color * warmLift + vec3(0.012, 0.008, 0.0);
-  color = mix(color, sunlit, highlight * (0.5 - dusk * 0.22));
-  float breath = 0.5 + 0.5 * sin(uTime * 0.4 + (vUv.x + vUv.y) * 6.0);
-  color += vec3(0.004, 0.003, 0.001) * highlight * breath * (1.0 - dusk * 0.5);
+  vec3 warmLift = vec3(1.022, 1.004, 0.955);
+  vec3 sunlit = color * warmLift + vec3(0.007, 0.005, 0.0);
+  color = mix(color, sunlit, highlight * (0.34 - dusk * 0.14));
 
   // Cool slate-umber shadows.
-  float shadow = smoothstep(0.48, 0.05, luma);
-  vec3 coolShadow = mix(vec3(0.88, 0.92, 1.0), vec3(0.74, 0.8, 1.0), dusk);
-  vec3 umberLift = vec3(0.01, 0.008, 0.014) * (0.4 + 0.6 * dusk);
+  float shadow = smoothstep(0.50, 0.06, luma);
+  vec3 coolShadow = mix(vec3(0.90, 0.94, 1.0), vec3(0.76, 0.82, 1.0), dusk);
+  vec3 umberLift = vec3(0.009, 0.008, 0.013) * (0.4 + 0.6 * dusk);
   color = mix(
     color,
     color * coolShadow + umberLift,
-    shadow * (0.26 + dusk * 0.12)
+    shadow * (0.22 + dusk * 0.12)
   );
 
-  // Wet-edge pigment pooling: real watercolor dries darker and warmer right
-  // inside the boundary of each wash shape. A slightly wider Sobel finds that
-  // inner ring and softens hard CG polygon edges; cream paper stays spotless.
-  float edgeGradient = lumaSobel(vUv, uTexel * 1.8);
-  float skyEdgeGate = skyInvolved > 0.5
-    ? smoothstep(0.004, 0.035, edgeGradient)
-    : 1.0;
-  float edgePool = smoothstep(0.015, 0.09, edgeGradient)
+  // Wet-edge pigment pooling: real watercolor dries darker and more chromatic
+  // just inside silhouettes, while two washes meeting leave a darker seam.
+  float seamGradColor =
+    length(
+      linearToSrgb(max(texture2D(tColor, vUv + vec2(uTexel.x * 2.2, 0.0)).rgb, vec3(0.0)))
+      - linearToSrgb(max(texture2D(tColor, vUv - vec2(uTexel.x * 2.2, 0.0)).rgb, vec3(0.0)))
+    )
+    + length(
+      linearToSrgb(max(texture2D(tColor, vUv + vec2(0.0, uTexel.y * 2.2)).rgb, vec3(0.0)))
+      - linearToSrgb(max(texture2D(tColor, vUv - vec2(0.0, uTexel.y * 2.2)).rgb, vec3(0.0)))
+    );
+  float innerPool = smoothstep(0.05, 0.62, innerSilhouette)
     * (1.0 - creamPaper)
-    * skyEdgeGate;
-  color = mix(color, color * vec3(0.84, 0.80, 0.76), edgePool * 0.28);
+    * (centerRawDepth < 0.9995 ? 1.0 : 0.0);
+  float seamPool = smoothstep(0.10, 0.42, seamGradColor)
+    * (1.0 - creamPaper)
+    * (centerRawDepth < 0.9995 ? 1.0 : 0.18)
+    * (1.0 - smoothstep(0.025, 0.16, relGrad));
+  float poolLuma = dot(color, LUMA);
+  vec3 innerPigment = mix(vec3(poolLuma), color, 1.18)
+    * vec3(0.81, 0.82, 0.80);
+  color = mix(
+    color,
+    innerPigment,
+    clamp(innerPool * WET_EDGE_STRENGTH, 0.0, 0.50)
+  );
+  vec3 seamPigment = mix(vec3(poolLuma), color, 1.20)
+    * vec3(0.80, 0.79, 0.76);
+  color = mix(color, seamPigment, clamp(seamPool * 0.26, 0.0, 0.34));
 
   // Pigment granulation: paper valleys settle darker, ridges catch a touch
   // more light. The pigment*(1-pigment) and mid-tone terms make the grain
@@ -459,7 +535,10 @@ export function createWatercolorComposer(
     uTime: { value: 0 },
     uPaperReady: { value: 0 },
     uPaperMean: { value: PAPER_TEXTURE_MEAN },
+    uInvViewProj: { value: new THREE.Matrix4() },
   };
+
+  const invViewProj = uniforms.uInvViewProj.value;
 
   if (typeof window !== "undefined") {
     const loader = new THREE.TextureLoader();
@@ -515,6 +594,11 @@ export function createWatercolorComposer(
       uniforms.uTime.value = elapsed;
       uniforms.uNear.value = camera.near;
       uniforms.uFar.value = camera.far;
+      camera.updateMatrixWorld();
+      invViewProj
+        .copy(camera.projectionMatrix)
+        .multiply(camera.matrixWorldInverse)
+        .invert();
 
       renderer.setRenderTarget(renderTarget);
       renderer.render(scene, camera);
@@ -531,6 +615,7 @@ export function createWatercolorComposer(
       depthTexture.image.height = targetHeight;
       uniforms.uResolution.value.set(targetWidth, targetHeight);
       uniforms.uTexel.value.set(1 / targetWidth, 1 / targetHeight);
+      setInkViewportHeight(Math.max(1, height));
     },
 
     dispose(): void {

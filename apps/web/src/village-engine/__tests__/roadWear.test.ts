@@ -209,6 +209,78 @@ describe("road wear watercolor overlay", () => {
     overlay.dispose();
   });
 
+  it("keeps recorded foot traffic visible after syncWorldSimWear merges tile wear", () => {
+    const state = createVillageWorld(42).getState();
+    const overlay = createRoadWearOverlay(state);
+    const mesh = overlay.group.children[0] as THREE.Mesh<
+      THREE.BufferGeometry,
+      THREE.ShaderMaterial
+    >;
+    const wearTexture = mesh.material.uniforms.uWear!.value as THREE.DataTexture;
+    const data = (wearTexture.image as { data: Uint8Array }).data;
+    const centerIndex = 12 * ROAD_WEAR_COLS + 12;
+
+    const worldSim = createWorldSim({
+      seed: 42,
+      westSpecies: "otter",
+      eastSpecies: "badger",
+    });
+    const clearSim = {
+      ...worldSim,
+      tiles: worldSim.tiles.map((tile) => ({ ...tile, roadWear: 0 })),
+    };
+
+    // Foot traffic recorded before a sim sync must not be overwritten.
+    recordFootTraffic(CELL_CENTER_X, CELL_CENTER_Z, 1);
+    overlay.update(0.016);
+    expect(data[centerIndex]).toBeGreaterThan(100);
+    overlay.syncWorldSimWear(clearSim);
+    overlay.update(0.016);
+    expect(data[centerIndex]).toBeGreaterThan(100);
+
+    // Foot traffic recorded after a sim sync must merge in as well.
+    resetRoadWear();
+    overlay.syncWorldSimWear(clearSim);
+    overlay.update(0.016);
+    expect(data[centerIndex]).toBe(0);
+    recordFootTraffic(CELL_CENTER_X, CELL_CENTER_Z, 1);
+    overlay.update(0.016);
+    expect(data[centerIndex]).toBeGreaterThan(100);
+
+    overlay.dispose();
+  });
+
+  it("thins and retints the wear wash by season", () => {
+    const state = createVillageWorld(42).getState();
+    const overlay = createRoadWearOverlay(state);
+    const mesh = overlay.group.children[0] as THREE.Mesh<
+      THREE.BufferGeometry,
+      THREE.ShaderMaterial
+    >;
+    const lanes = mesh.material.uniforms.uLaneColor!.value as THREE.Color;
+    const earth = mesh.material.uniforms.uEarthColor!.value as THREE.Color;
+
+    overlay.update(0.016, "bloom");
+    expect(mesh.material.uniforms.uSeasonOpacity!.value).toBeCloseTo(1);
+    const bloomLane = lanes.getHexString();
+    const bloomEarth = earth.getHexString();
+    expect(bloomLane).toBe(
+      new THREE.Color(ROAD_WEAR_LANE_COLOR).getHexString()
+    );
+    expect(bloomEarth).toBe(
+      new THREE.Color(ROAD_WEAR_EARTH_COLOR).getHexString()
+    );
+
+    overlay.update(2, "winter");
+    expect(
+      mesh.material.uniforms.uSeasonOpacity!.value as number
+    ).toBeLessThan(1);
+    expect(lanes.getHexString()).not.toBe(bloomLane);
+    expect(earth.getHexString()).not.toBe(bloomEarth);
+
+    overlay.dispose();
+  });
+
   it("resamples terrain heights after edits and disposes idempotently", () => {
     const state = createVillageWorld(7).getState();
     const scene = new THREE.Scene();

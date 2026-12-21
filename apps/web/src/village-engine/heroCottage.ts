@@ -39,10 +39,12 @@ import {
   addBlueprintStakes,
   addRubbleAndOvergrowth,
   addScaffolding,
+  addWearDressing,
   createFireOverlay,
 } from "./stateParts";
 import type {
   BuildingLifecycleState,
+  BuildingWear,
   FireOverlayInstance,
   StateBounds,
 } from "./stateParts";
@@ -63,6 +65,9 @@ export interface HeroCottageOptions {
   porchSide?: HeroCottagePorchSide;
   /** Lifecycle state to construct (defaults to the finished `complete` cottage). */
   state?: BuildingLifecycleState;
+  /** Optional simulation-driven wear dressing (age / scorch / overgrowth). */
+  wear?: BuildingWear;
+  season?: "bloom" | "high_water" | "winter";
 }
 
 interface SmokePuff {
@@ -873,18 +878,6 @@ export function createHeroCottage(
         tuft.add(leaf);
       }
 
-      const ink = createInkEdges(leafGeo, {
-        seed: nextSeed(),
-        thresholdAngle: INK_THRESHOLD,
-      });
-      const temporaryMaterial = ink.material as THREE.Material;
-      temporaryMaterial.dispose();
-      ink.material = kit.inkLine;
-      ink.castShadow = false;
-      ink.receiveShadow = false;
-      ink.position.set(0, 0.04, 0);
-      tuft.add(ink);
-
       // Tiny wildflower blossoms dotted over the sage leaves.
       const blossomGeo = new THREE.IcosahedronGeometry(0.014, 1);
       const flowerOffsets: Array<[number, number, number]> = [
@@ -942,6 +935,18 @@ export function createHeroCottage(
     root.add(fireOverlay.group);
   }
 
+  const wear = options.wear;
+  if (
+    wear &&
+    ((wear.age ?? 0) > 0.08 ||
+      (wear.scorch ?? 0) > 0.06 ||
+      (wear.overgrowth ?? 0) > 0.06)
+  ) {
+    addWearDressing(root, kit, stateBounds, wear, nextSeed(), {
+      season: options.season,
+    });
+  }
+
   // Bake all static geometry + ink into one draw call per shared material.
   mergeStaticGroup(root);
 
@@ -954,7 +959,7 @@ export function createHeroCottage(
     kit.setDusk(dusk);
     kit.windowGlass.emissiveIntensity *= flicker;
 
-    kit.smoke.opacity = 0.42 - dusk * 0.08;
+    kit.smoke.opacity = 0.28 - dusk * 0.06;
 
     for (const puff of smokePuffs) {
       const t = (elapsed * 0.17 + puff.phase) % 1;
@@ -973,7 +978,12 @@ export function createHeroCottage(
         0.04 +
         Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5) * 0.06 +
         t * 0.045;
-      puff.mesh.scale.setScalar(scale);
+      // Wash-like wisp: stretched along the rise and feathering outward.
+      puff.mesh.scale.set(
+        scale * (1.2 + t * 0.55),
+        scale * (0.62 + t * 0.5),
+        scale * (1.15 + t * 0.5)
+      );
       const fade = smoothstep(0, 0.16, t) * (1 - smoothstep(0.55, 1, t));
       puff.mesh.visible = fade > 0.01;
     }

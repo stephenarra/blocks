@@ -3,8 +3,9 @@ import { createWorldSim, stepWorldSim } from "@blocks/core";
 
 import { TILE_SIZE } from "../buildings";
 import { createVillageLife } from "../life";
+import { isWalkableCell } from "../nav";
 import { resolveWorld } from "../resolve";
-import { createVillageWorld } from "../world";
+import { coordKey, createVillageWorld } from "../world";
 
 const SEED = 42;
 const SIM_SECONDS = 40;
@@ -167,6 +168,121 @@ describe("village-engine 3D-to-WorldSim fidelity", () => {
       for (let i = 0; i < shrunkRoots.length; i += 1) {
         expect(shrunkRoots[i]!.visible).toBe(i < 4);
       }
+    } finally {
+      life.dispose();
+    }
+  });
+
+  it("treats garden cells as unwalkable", () => {
+    const world = createVillageWorld(SEED);
+    const state = world.getState();
+    const basePlan = resolveWorld(state);
+
+    let target: { x: number; z: number; elevation: number } | null = null;
+    for (let z = 0; z < state.size && !target; z += 1) {
+      for (let x = 0; x < state.size && !target; x += 1) {
+        const cell = state.terrain[z]?.[x];
+        if (!cell || (cell.kind !== "meadow" && cell.kind !== "bank")) continue;
+        if ((state.heights.get(coordKey(x, z)) ?? 0) !== 0) continue;
+        if (
+          basePlan.buildings.some(
+            (building) => building.x === x && building.z === z
+          )
+        ) {
+          continue;
+        }
+        if (
+          basePlan.gardens.some(
+            (garden) => garden.x === x && garden.z === z
+          )
+        ) {
+          continue;
+        }
+        target = { x, z, elevation: cell.elevation };
+      }
+    }
+    expect(target).not.toBeNull();
+
+    const gardenCell = target!;
+    expect(isWalkableCell(state, basePlan, gardenCell.x, gardenCell.z)).toBe(
+      true
+    );
+    const plan = {
+      ...basePlan,
+      gardens: [
+        ...basePlan.gardens,
+        {
+          x: gardenCell.x,
+          z: gardenCell.z,
+          elevation: gardenCell.elevation,
+          seed: 1,
+        },
+      ],
+    };
+    expect(isWalkableCell(state, plan, gardenCell.x, gardenCell.z)).toBe(false);
+    for (const garden of plan.gardens) {
+      expect(isWalkableCell(state, plan, garden.x, garden.z)).toBe(false);
+    }
+  });
+
+  it("syncWorldSimAgents keeps species matching and removes stale unbound critters", () => {
+    const world = createVillageWorld(SEED);
+    const state = world.getState();
+    const plan = resolveWorld(state);
+    const life = createVillageLife(SEED);
+    const speciesFromRoot = (root: { name: string }): string =>
+      root.name.split("-")[1] ?? "";
+    const countSpecies = (roots: Array<{ name: string }>) => {
+      const counts = new Map<string, number>();
+      for (const root of roots) {
+        const species = speciesFromRoot(root);
+        counts.set(species, (counts.get(species) ?? 0) + 1);
+      }
+      return Object.fromEntries(counts);
+    };
+
+    try {
+      life.sync(state, plan);
+      const sim = createSim();
+      life.syncWorldSimAgents(sim);
+
+      const syncedRoots = critterRoots(life);
+      expect(syncedRoots).toHaveLength(sim.agents.length);
+      expect(syncedRoots.every((root) => root.visible)).toBe(true);
+      const expectedInitial: Record<string, number> = {};
+      for (const agent of sim.agents) {
+        expectedInitial[agent.species] =
+          (expectedInitial[agent.species] ?? 0) + 1;
+      }
+      expect(countSpecies(syncedRoots)).toEqual(expectedInitial);
+
+      // Keep one bound agent, add a same-species newcomer (must reuse a
+      // matching rig), and add a new species; all remaining stale unbound
+      // critters must be removed from the scene graph.
+      const kept = sim.agents[0]!;
+      const freshSpecies = kept.species === "fox" ? "rabbit" : "fox";
+      const replacement = {
+        ...sim,
+        agents: [
+          kept,
+          { ...kept, id: "newcomer-same-species" },
+          {
+            ...kept,
+            id: "newcomer-new-species",
+            species: freshSpecies as typeof kept.species,
+          },
+        ],
+      };
+      life.syncWorldSimAgents(replacement);
+
+      const nextRoots = critterRoots(life);
+      expect(nextRoots).toHaveLength(3);
+      expect(nextRoots.every((root) => root.visible)).toBe(true);
+      expect(countSpecies(nextRoots)).toEqual({
+        [kept.species]: 2,
+        [freshSpecies]: 1,
+      });
+      expect(new Set(nextRoots.map((root) => root.name)).size).toBe(3);
     } finally {
       life.dispose();
     }

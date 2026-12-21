@@ -4,8 +4,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   COHORT_PRESETS,
   createWorldSim,
+  type AgentInventionKnowledge,
+  type ChronicleEntryKind,
   type CohortPresetId,
+  type InventionKind,
+  type WorldSimAgent,
   type WorldSimSeason,
+  type WorldSimShockKind,
 } from "@blocks/core";
 
 import type {
@@ -24,18 +29,25 @@ import type { BuildingLifecycleState } from "./stateParts";
 import {
   DEFAULT_STUDIO_ASSET_ID,
   mountHeroStudio,
-  resolveStudioAssetId,
   STUDIO_ASSET_LIST,
   STUDIO_ASSETS,
   type HeroStudioApi,
   type StudioAssetId,
 } from "./studio";
+import {
+  DEFAULT_STUDIO_QUERY_PARAMS,
+  parseStudioParams,
+  type StudioQueryParams,
+} from "./studioParams";
+import {
+  classifyOutgroupTrust,
+  outgroupTrustStanceColor,
+  type TrustLensStance,
+} from "./territoryOverlay";
 
-function readStudioAssetFromLocation(): StudioAssetId | null {
-  if (typeof window === "undefined") return null;
-  const studio = new URLSearchParams(window.location.search).get("studio");
-  if (!studio) return null;
-  return resolveStudioAssetId(studio);
+function readStudioParamsFromLocation(): StudioQueryParams {
+  if (typeof window === "undefined") return DEFAULT_STUDIO_QUERY_PARAMS;
+  return parseStudioParams(window.location.search);
 }
 
 const TOOLS: ReadonlyArray<{ id: VillageTool; label: string; hint: string }> = [
@@ -66,6 +78,215 @@ const SEASON_DOT_COLORS: Record<WorldSimSeason, string> = {
   bloom: "#8aa85a",
   high_water: "#5c8c9c",
   winter: "#8aa4c8",
+};
+
+const INVENTION_ORDER: readonly InventionKind[] = [
+  "handcart",
+  "lantern_post",
+  "wayfinding",
+  "sluice_craft",
+];
+
+const INVENTION_LABELS: Record<InventionKind, string> = {
+  handcart: "Handcart",
+  lantern_post: "Lantern",
+  wayfinding: "Wayfinding",
+  sluice_craft: "Sluice Craft",
+};
+
+const INVENTION_SOURCE_STYLES: Record<
+  AgentInventionKnowledge["source"],
+  React.CSSProperties
+> = {
+  invented: {
+    background: "rgba(185, 114, 76, 0.18)",
+    color: "#8a4f2c",
+  },
+  board: {
+    background: "rgba(107, 160, 143, 0.18)",
+    color: "#3e6f63",
+  },
+  gossip: {
+    background: "rgba(122, 96, 64, 0.14)",
+    color: "#6b5740",
+  },
+};
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderChronicleHeadline(
+  headline: string,
+  roster: ReadonlyArray<{ id: string; name: string }>,
+  onSelectAgent: (agentId: string) => void
+): React.ReactNode {
+  const named = roster.filter((entry) => entry.name.trim().length > 0);
+  if (named.length === 0) return headline;
+
+  const sorted = [...named].sort((a, b) => b.name.length - a.name.length);
+  const byName = new Map<string, string>();
+  for (const entry of sorted) {
+    if (!byName.has(entry.name)) byName.set(entry.name, entry.id);
+  }
+  const pattern = new RegExp(
+    `\\b(${sorted.map((entry) => escapeRegExp(entry.name)).join("|")})\\b`,
+    "g"
+  );
+
+  const parts: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(headline)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(headline.slice(lastIndex, match.index));
+    }
+    const matchedName = match[0];
+    const agentId = byName.get(matchedName);
+    if (agentId) {
+      parts.push(
+        <button
+          key={`${agentId}-${match.index}`}
+          type="button"
+          onClick={() => onSelectAgent(agentId)}
+          style={{
+            display: "inline",
+            padding: 0,
+            margin: 0,
+            border: "none",
+            background: "transparent",
+            color: "#6b4722",
+            font: "inherit",
+            fontWeight: 600,
+            textDecoration: "underline",
+            textDecorationColor: "rgba(107, 71, 34, 0.45)",
+            textUnderlineOffset: "2px",
+            cursor: "pointer",
+          }}
+          title={`Select and focus ${matchedName}`}
+        >
+          {matchedName}
+        </button>
+      );
+    } else {
+      parts.push(matchedName);
+    }
+    lastIndex = match.index + matchedName.length;
+  }
+  if (lastIndex < headline.length) {
+    parts.push(headline.slice(lastIndex));
+  }
+  return parts;
+}
+
+const CHRONICLE_KIND_STYLES: Record<
+  ChronicleEntryKind,
+  { label: string; background: string; color: string }
+> = {
+  invention: {
+    label: "Invention",
+    background: "rgba(224, 168, 60, 0.2)",
+    color: "#7c5518",
+  },
+  adoption: {
+    label: "Adoption",
+    background: "rgba(107, 160, 143, 0.18)",
+    color: "#3e6f63",
+  },
+  institution: {
+    label: "Institution",
+    background: "rgba(122, 96, 64, 0.16)",
+    color: "#5b4630",
+  },
+  cooperation: {
+    label: "Cooperation",
+    background: "rgba(92, 140, 156, 0.18)",
+    color: "#3d6270",
+  },
+  shock: {
+    label: "Shock",
+    background: "rgba(181, 83, 60, 0.16)",
+    color: "#8d3f2c",
+  },
+};
+
+const WHAT_IF_SHOCKS: ReadonlyArray<{
+  shock: WorldSimShockKind;
+  label: string;
+  hint: string;
+}> = [
+  {
+    shock: "early_winter",
+    label: "Early Winter",
+    hint: "Cold mist presses inward and energy dips",
+  },
+  {
+    shock: "flash_flood",
+    label: "Flash Flood",
+    hint: "Water spills across the seam",
+  },
+  {
+    shock: "seam_bounty",
+    label: "Seam Bounty",
+    hint: "Food, timber, and stone bloom on neutral ground",
+  },
+];
+
+const hudPillStyle = (
+  active: boolean,
+  dusk: boolean
+): React.CSSProperties => ({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: 6,
+  minHeight: 36,
+  padding: "0 12px",
+  borderRadius: 999,
+  border: active
+    ? "1px solid rgba(181, 118, 31, 0.55)"
+    : dusk
+      ? "1px solid rgba(244, 238, 226, 0.16)"
+      : "1px solid rgba(122, 96, 64, 0.22)",
+  background: active
+    ? "linear-gradient(180deg, #b9724c, #98593a)"
+    : dusk
+      ? "rgba(45, 50, 70, 0.56)"
+      : "rgba(248, 241, 224, 0.82)",
+  color: active
+    ? "#fbf4e4"
+    : dusk
+      ? "rgba(244, 238, 226, 0.9)"
+      : "rgba(91, 70, 48, 0.9)",
+  fontFamily:
+    "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif",
+  fontSize: 13,
+  letterSpacing: "0.015em",
+  cursor: "pointer",
+  boxShadow: active
+    ? "0 2px 8px rgba(90, 54, 32, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16)"
+    : "0 2px 10px rgba(84, 62, 38, 0.12)",
+  backdropFilter: "blur(6px)",
+  WebkitBackdropFilter: "blur(6px)",
+  userSelect: "none",
+  touchAction: "manipulation",
+  transition:
+    "background 160ms ease, color 160ms ease, border-color 160ms ease",
+});
+
+const HUD_POPOVER_STYLE: React.CSSProperties = {
+  position: "absolute",
+  top: "calc(100% + 8px)",
+  left: 0,
+  borderRadius: 14,
+  border: "1px solid rgba(122, 96, 64, 0.3)",
+  background: "rgba(248, 241, 224, 0.97)",
+  color: "#5b4630",
+  fontFamily:
+    "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif",
+  boxShadow: "0 10px 28px rgba(84, 62, 38, 0.2)",
+  backdropFilter: "blur(8px)",
+  WebkitBackdropFilter: "blur(8px)",
+  zIndex: 12,
 };
 
 const speciesDisplayName = (species: string): string =>
@@ -306,6 +527,34 @@ function TreesIcon({ size = 16 }: IconProps) {
   );
 }
 
+function TrustLensIcon({ size = 16 }: IconProps) {
+  return (
+    <svg {...svgIconProps(size)}>
+      <path d="M3.5 12s3.2-5.5 8.5-5.5S20.5 12 20.5 12s-3.2 5.5-8.5 5.5S3.5 12 3.5 12z" />
+      <circle cx="12" cy="12" r="2.6" />
+    </svg>
+  );
+}
+
+function LockIcon({ size = 11 }: IconProps) {
+  return (
+    <svg {...svgIconProps(size)}>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="2" />
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+    </svg>
+  );
+}
+
+function ChronicleIcon({ size = 15 }: IconProps) {
+  return (
+    <svg {...svgIconProps(size)}>
+      <path d="M5 4.5h11.5a2 2 0 0 1 2 2v13H7a2 2 0 0 1-2-2z" />
+      <path d="M5 17.5a2 2 0 0 1 2-2h11.5" />
+      <path d="M8.5 8h6M8.5 11h4.5" />
+    </svg>
+  );
+}
+
 const TOOL_ICONS: Record<VillageTool, React.ComponentType<IconProps>> = {
   build: BuildIcon,
   land: LandIcon,
@@ -313,25 +562,455 @@ const TOOL_ICONS: Record<VillageTool, React.ComponentType<IconProps>> = {
   trees: TreesIcon,
 };
 
+const TRUST_STANCE_LABELS: Record<TrustLensStance, string> = {
+  guarded: "Guarded",
+  cautious: "Cautious",
+  cooperative: "Cooperative",
+};
+
+const INTENT_LABELS: Record<WorldSimAgent["intent"], string> = {
+  explore: "Exploring",
+  harvest: "Harvesting",
+  return_home: "Returning home",
+  claim: "Claiming ground",
+  socialize: "Socializing",
+  rest: "Resting",
+};
+
+function CritterInspector({
+  agent,
+  onClose,
+}: {
+  agent: WorldSimAgent;
+  onClose: () => void;
+}) {
+  const stance = classifyOutgroupTrust(agent.outgroupTrust);
+  const trust = Math.max(-1, Math.min(1, agent.outgroupTrust));
+  const trustColor = outgroupTrustStanceColor(stance);
+  const beliefCount = Object.keys(agent.beliefs).length;
+  const recentRumors = [...agent.rumors]
+    .sort((a, b) => b.tick - a.tick)
+    .slice(0, 3);
+  const friction = [
+    { label: "Stale info", value: agent.friction.staleInfoTrips },
+    { label: "Long hauls", value: agent.friction.longHaulTrips },
+    { label: "Solo blocks", value: agent.friction.soloBlocks },
+  ];
+  const trustLeft = trust >= 0 ? 50 : 50 + trust * 50;
+  const trustWidth = Math.abs(trust) * 50;
+  const inventions = INVENTION_ORDER.map((kind) => {
+    const knowledge = agent.inventions?.[kind];
+    return knowledge ? { kind, knowledge } : null;
+  }).filter(
+    (
+      entry
+    ): entry is { kind: InventionKind; knowledge: AgentInventionKnowledge } =>
+      entry !== null
+  );
+
+  return (
+    <aside
+      role="region"
+      aria-label={`Critter inspector: ${agent.name}`}
+      style={{
+        position: "absolute",
+        right: 16,
+        bottom: 16,
+        zIndex: 10,
+        width: 304,
+        maxWidth: "calc(100vw - 32px)",
+        padding: "12px 14px",
+        borderRadius: 16,
+        border: "1px solid rgba(122, 96, 64, 0.3)",
+        background: "rgba(248, 241, 224, 0.94)",
+        color: "#5b4630",
+        fontFamily:
+          "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif",
+        fontSize: 13,
+        lineHeight: 1.45,
+        letterSpacing: "0.015em",
+        boxShadow: "0 10px 28px rgba(84, 62, 38, 0.2)",
+        backdropFilter: "blur(8px)",
+        WebkitBackdropFilter: "blur(8px)",
+        display: "flex",
+        flexDirection: "column",
+        gap: 8,
+        pointerEvents: "auto",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "flex-start",
+          justifyContent: "space-between",
+          gap: 10,
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 16, fontWeight: 600, lineHeight: 1.2 }}>
+            {agent.name}
+          </div>
+          <div
+            style={{
+              marginTop: 2,
+              fontSize: 11,
+              letterSpacing: "0.07em",
+              textTransform: "uppercase",
+              opacity: 0.62,
+            }}
+          >
+            {speciesDisplayName(agent.species)} ·{" "}
+            {agent.faction === "west" ? "West" : "East"} faction
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close critter inspector"
+          title="Close"
+          style={{
+            flexShrink: 0,
+            width: 32,
+            height: 32,
+            borderRadius: 999,
+            border: "1px solid rgba(122, 96, 64, 0.28)",
+            background: "rgba(255, 251, 240, 0.7)",
+            color: "#5b4630",
+            fontSize: 18,
+            lineHeight: 1,
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            touchAction: "manipulation",
+          }}
+        >
+          ×
+        </button>
+      </div>
+
+      <div
+        style={{
+          padding: "8px 10px",
+          borderRadius: 10,
+          background: "rgba(255, 251, 240, 0.55)",
+          border: "1px solid rgba(122, 96, 64, 0.14)",
+        }}
+      >
+        <div
+          style={{
+            fontSize: 10,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            opacity: 0.55,
+          }}
+        >
+          What &amp; Why
+        </div>
+        <div
+          style={{
+            marginTop: 3,
+            display: "flex",
+            alignItems: "baseline",
+            gap: 6,
+            flexWrap: "wrap",
+          }}
+        >
+          <span style={{ fontWeight: 600 }}>
+            {INTENT_LABELS[agent.intent] ?? agent.intent}
+          </span>
+          <span style={{ fontSize: 11.5, opacity: 0.55 }}>
+            {agent.intent}
+          </span>
+        </div>
+        <div style={{ marginTop: 2, fontSize: 12.5, lineHeight: 1.4 }}>
+          {agent.trace.reason}
+        </div>
+      </div>
+
+      <div>
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "baseline",
+            gap: 8,
+          }}
+        >
+          <span style={{ fontSize: 11, opacity: 0.65 }}>
+            Out-group trust
+          </span>
+          <span style={{ fontSize: 12, fontWeight: 600, color: trustColor }}>
+            {TRUST_STANCE_LABELS[stance]} {trust >= 0 ? "+" : ""}
+            {trust.toFixed(2)}
+          </span>
+        </div>
+        <div
+          aria-hidden
+          style={{
+            position: "relative",
+            height: 7,
+            marginTop: 5,
+            borderRadius: 999,
+            background: "rgba(122, 96, 64, 0.16)",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              top: -2,
+              width: 1,
+              height: 11,
+              background: "rgba(91, 70, 48, 0.34)",
+            }}
+          />
+          <div
+            style={{
+              position: "absolute",
+              top: 0,
+              height: 7,
+              borderRadius: 999,
+              left: `${trustLeft}%`,
+              width: `${trustWidth}%`,
+              background: trustColor,
+            }}
+          />
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+          gap: 6,
+        }}
+      >
+        {friction.map((item) => (
+          <div
+            key={item.label}
+            style={{
+              padding: "5px 6px",
+              borderRadius: 8,
+              background: "rgba(122, 96, 64, 0.08)",
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.1 }}>
+              {item.value}
+            </div>
+            <div style={{ fontSize: 10, opacity: 0.62, lineHeight: 1.2 }}>
+              {item.label}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ fontSize: 12, opacity: 0.72 }}>
+          Known beliefs{" "}
+          <strong style={{ fontWeight: 600, opacity: 1 }}>
+            {beliefCount}
+          </strong>
+        </span>
+        <span
+          style={{
+            marginLeft: "auto",
+            padding: "1px 8px",
+            borderRadius: 999,
+            border: "1px solid rgba(181, 118, 31, 0.34)",
+            background: "rgba(224, 168, 60, 0.18)",
+            color: "#7c5518",
+            fontSize: 10.5,
+            letterSpacing: "0.04em",
+            textTransform: "uppercase",
+          }}
+        >
+          Secrets {agent.trace.secretCount}
+        </span>
+      </div>
+
+      <div>
+        <div
+          style={{
+            fontSize: 10,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            opacity: 0.55,
+          }}
+        >
+          Inventions
+        </div>
+        {inventions.length === 0 ? (
+          <div style={{ marginTop: 3, fontSize: 12, opacity: 0.58 }}>
+            No inventions known yet
+          </div>
+        ) : (
+          <div
+            style={{
+              marginTop: 5,
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 5,
+            }}
+          >
+            {inventions.map(({ kind, knowledge }) => (
+              <span
+                key={kind}
+                title={`${INVENTION_LABELS[kind]} — ${knowledge.source} since tick ${knowledge.discoveredAtTick}${
+                  knowledge.visibility === "secret" ? " · kept secret" : ""
+                }`}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "2px 7px 2px 8px",
+                  borderRadius: 999,
+                  border: "1px solid rgba(122, 96, 64, 0.24)",
+                  background: "rgba(255, 251, 240, 0.72)",
+                  fontSize: 11.5,
+                  lineHeight: 1.35,
+                }}
+              >
+                <span>{INVENTION_LABELS[kind]}</span>
+                <span
+                  style={{
+                    padding: "0 5px",
+                    borderRadius: 999,
+                    fontSize: 9,
+                    letterSpacing: "0.05em",
+                    textTransform: "uppercase",
+                    ...INVENTION_SOURCE_STYLES[knowledge.source],
+                  }}
+                >
+                  {knowledge.source}
+                </span>
+                {knowledge.visibility === "secret" && (
+                  <span
+                    aria-label="Secret invention"
+                    title="Kept secret by this critter"
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      color: "#8d3f2c",
+                    }}
+                  >
+                    <LockIcon size={11} />
+                  </span>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div
+          style={{
+            fontSize: 10,
+            letterSpacing: "0.08em",
+            textTransform: "uppercase",
+            opacity: 0.55,
+          }}
+        >
+          Recent rumors
+        </div>
+        {recentRumors.length === 0 ? (
+          <div style={{ marginTop: 3, fontSize: 12, opacity: 0.58 }}>
+            No rumors heard yet
+          </div>
+        ) : (
+          <ul
+            style={{
+              listStyle: "none",
+              margin: "5px 0 0",
+              padding: 0,
+              display: "flex",
+              flexDirection: "column",
+              gap: 4,
+            }}
+          >
+            {recentRumors.map((rumor) => {
+              const negative =
+                rumor.kind === "raid" || rumor.kind === "hoard";
+              return (
+                <li
+                  key={rumor.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 6,
+                    minWidth: 0,
+                    fontSize: 11.5,
+                  }}
+                >
+                  <span
+                    style={{
+                      flexShrink: 0,
+                      padding: "1px 6px",
+                      borderRadius: 999,
+                      background: negative
+                        ? "rgba(181, 83, 60, 0.16)"
+                        : "rgba(107, 160, 143, 0.16)",
+                      color: negative ? "#8d3f2c" : "#426f64",
+                      fontSize: 10,
+                      letterSpacing: "0.04em",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    {rumor.kind}
+                  </span>
+                  <span
+                    style={{
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      opacity: 0.76,
+                    }}
+                  >
+                    ({rumor.x}, {rumor.y}) ·{" "}
+                    {rumor.faction === "west" ? "West" : "East"} ·{" "}
+                    {Math.round(rumor.strength * 100)}%
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </aside>
+  );
+}
+
 export default function VillageSandbox() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const apiRef = useRef<VillageSceneApi | null>(null);
   const studioContainerRef = useRef<HTMLDivElement | null>(null);
   const studioApiRef = useRef<HeroStudioApi | null>(null);
-  const [studioAsset, setStudioAsset] = useState<StudioAssetId | null>(() =>
-    readStudioAssetFromLocation()
+  const [studioParams] = useState<StudioQueryParams>(() =>
+    readStudioParamsFromLocation()
+  );
+  const [studioAsset, setStudioAsset] = useState<StudioAssetId | null>(
+    studioParams.studio
   );
   const studioMountAssetRef = useRef<StudioAssetId>(
     studioAsset ?? DEFAULT_STUDIO_ASSET_ID
   );
   const isHeroStudio = studioAsset !== null;
-  const [studioDusk, setStudioDusk] = useState(false);
-  const [studioState, setStudioState] =
-    useState<BuildingLifecycleState>("complete");
-  const [studioAnim, setStudioAnim] = useState<CritterAnimState>("idle");
-  const [studioProp, setStudioProp] = useState<CritterPropKind>("basket");
+  const [studioDusk, setStudioDusk] = useState(studioParams.dusk);
+  const [studioState, setStudioState] = useState<BuildingLifecycleState>(
+    studioParams.state
+  );
+  const [studioAnim, setStudioAnim] = useState<CritterAnimState>(
+    studioParams.anim
+  );
+  const [studioProp, setStudioProp] = useState<CritterPropKind>(
+    studioParams.prop
+  );
   const [studioAccessory, setStudioAccessory] =
-    useState<CritterAccessoryKind>("none");
+    useState<CritterAccessoryKind>(studioParams.accessory);
+  const [compactHud, setCompactHud] = useState(false);
   const [status, setStatus] = useState<VillageSceneStatus>(() => {
     const initialSim = createWorldSim({
       seed: 42,
@@ -350,6 +1029,8 @@ export default function VillageSandbox() {
       personalityLabel: DEFAULT_COHORT_PRESET.label,
       personalityWhisper: "",
       simSpeed: 1,
+      selectedAgent: null,
+      trustLensEnabled: false,
       territory: {
         westSpecies: initialSim.westSpecies,
         eastSpecies: initialSim.eastSpecies,
@@ -369,12 +1050,32 @@ export default function VillageSandbox() {
         topWhisper: initialSim.topWhisper,
         complementarity: initialSim.complementarity,
         season: initialSim.season,
+        noticeBoards: 0,
+        townHalls: 0,
+        markets: 0,
+        walls: 0,
+        gates: 0,
+        boardPostsCount: initialSim.boardPostsCount,
+        boardReadsCount: initialSim.boardReadsCount,
+        activeProposals: initialSim.proposals.filter(
+          (proposal) => !proposal.completed
+        ).length,
+        chronicle: (initialSim.chronicle ?? []).map((entry) => ({
+          ...entry,
+        })),
+        inventionsDiscoveredCount: initialSim.inventionsDiscoveredCount ?? 0,
+        roster: initialSim.agents.map((agent) => ({
+          id: agent.id,
+          name: agent.name,
+        })),
       },
     };
   });
 
   const [statsOpen, setStatsOpen] = useState(false);
   const [newGameOpen, setNewGameOpen] = useState(false);
+  const [chronicleOpen, setChronicleOpen] = useState(false);
+  const [whatIfOpen, setWhatIfOpen] = useState(false);
 
   const handleStatus = useCallback((next: VillageSceneStatus) => {
     setStatus(next);
@@ -385,6 +1086,16 @@ export default function VillageSandbox() {
     apiRef.current?.reset();
     setNewGameOpen(false);
   };
+
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 720px)");
+    const syncCompactHud = (): void => {
+      setCompactHud(media.matches);
+    };
+    syncCompactHud();
+    media.addEventListener("change", syncCompactHud);
+    return () => media.removeEventListener("change", syncCompactHud);
+  }, []);
 
   useEffect(() => {
     if (isHeroStudio) return;
@@ -403,12 +1114,17 @@ export default function VillageSandbox() {
     const container = studioContainerRef.current;
     if (!container) return;
     const studio = mountHeroStudio(container, studioMountAssetRef.current);
+    studio.setDusk(studioParams.dusk);
+    studio.setState(studioParams.state);
+    studio.setAnim(studioParams.anim);
+    studio.setProp(studioParams.prop);
+    studio.setAccessory(studioParams.accessory);
     studioApiRef.current = studio;
     return () => {
       studioApiRef.current = null;
       studio.dispose();
     };
-  }, [isHeroStudio]);
+  }, [isHeroStudio, studioParams]);
 
   const dusk = isHeroStudio ? studioDusk : status.dusk;
   const toggleHeroStudioDusk = (): void => {
@@ -551,14 +1267,16 @@ export default function VillageSandbox() {
               aria-label="Studio assets"
               style={{
                 display: "flex",
+                flexWrap: "wrap",
                 gap: 2,
                 padding: 4,
-                borderRadius: 999,
+                borderRadius: 18,
                 border: "1px solid rgba(122, 96, 64, 0.24)",
                 background: "rgba(248, 241, 224, 0.86)",
                 boxShadow: "0 2px 10px rgba(84, 62, 38, 0.12)",
                 backdropFilter: "blur(6px)",
                 WebkitBackdropFilter: "blur(6px)",
+                maxWidth: "100%",
               }}
             >
               {STUDIO_ASSET_LIST.map((asset) => {
@@ -953,7 +1671,154 @@ export default function VillageSandbox() {
               />
               {seasonLabel}
             </div>
+            <button
+              type="button"
+              onClick={() =>
+                apiRef.current?.setTrustLensEnabled(!status.trustLensEnabled)
+              }
+              aria-pressed={status.trustLensEnabled}
+              aria-label="Trust Lens"
+              title="Highlight institutions and critter trust stances"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                minHeight: 36,
+                padding: "0 12px",
+                borderRadius: 999,
+                border: status.trustLensEnabled
+                  ? "1px solid rgba(181, 118, 31, 0.55)"
+                  : status.dusk
+                    ? "1px solid rgba(244, 238, 226, 0.16)"
+                    : "1px solid rgba(122, 96, 64, 0.22)",
+                background: status.trustLensEnabled
+                  ? "linear-gradient(180deg, #b9724c, #98593a)"
+                  : status.dusk
+                    ? "rgba(45, 50, 70, 0.56)"
+                    : "rgba(248, 241, 224, 0.82)",
+                color: status.trustLensEnabled
+                  ? "#fbf4e4"
+                  : status.dusk
+                    ? "rgba(244, 238, 226, 0.9)"
+                    : "rgba(91, 70, 48, 0.9)",
+                fontFamily:
+                  "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif",
+                fontSize: 13,
+                letterSpacing: "0.015em",
+                cursor: "pointer",
+                boxShadow: status.trustLensEnabled
+                  ? "0 2px 8px rgba(90, 54, 32, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.16)"
+                  : "0 2px 10px rgba(84, 62, 38, 0.12)",
+                backdropFilter: "blur(6px)",
+                WebkitBackdropFilter: "blur(6px)",
+                userSelect: "none",
+                touchAction: "manipulation",
+                transition:
+                  "background 160ms ease, color 160ms ease, border-color 160ms ease",
+              }}
+            >
+              <TrustLensIcon size={15} />
+              <span>Trust Lens</span>
+            </button>
+            <div style={{ position: "relative", display: "inline-flex" }}>
+              <button
+                type="button"
+                onClick={() => setWhatIfOpen((open) => !open)}
+                aria-expanded={whatIfOpen}
+                aria-haspopup="menu"
+                aria-label="What-If shocks"
+                title="Poke the island with a shock"
+                style={{
+                  ...hudPillStyle(false, status.dusk),
+                  ...(whatIfOpen
+                    ? {
+                        background: status.dusk
+                          ? "rgba(45, 50, 70, 0.78)"
+                          : "rgba(238, 226, 202, 0.96)",
+                      }
+                    : null),
+                }}
+              >
+                <span>What-If</span>
+                <span aria-hidden style={{ opacity: 0.55, marginLeft: -1 }}>
+                  <ChevronIcon size={13} open={whatIfOpen} />
+                </span>
+              </button>
+              {whatIfOpen && (
+                <div
+                  role="menu"
+                  aria-label="What-If shocks"
+                  style={{
+                    ...HUD_POPOVER_STYLE,
+                    width: 228,
+                    maxWidth: "calc(100vw - 32px)",
+                    padding: 8,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 3,
+                  }}
+                >
+                  <div
+                    style={{
+                      padding: "4px 8px 6px",
+                      fontSize: 11,
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                      opacity: 0.6,
+                    }}
+                  >
+                    What-If shocks
+                  </div>
+                  {WHAT_IF_SHOCKS.map((option) => (
+                    <button
+                      key={option.shock}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        apiRef.current?.triggerShock(option.shock);
+                        setWhatIfOpen(false);
+                      }}
+                      aria-label={`Trigger shock: ${option.label}`}
+                      title={option.hint}
+                      style={{
+                        display: "flex",
+                        flexDirection: "column",
+                        alignItems: "flex-start",
+                        gap: 1,
+                        width: "100%",
+                        minHeight: 40,
+                        padding: "6px 10px",
+                        borderRadius: 9,
+                        border: "1px solid transparent",
+                        background: "transparent",
+                        color: "#5b4630",
+                        fontFamily: "inherit",
+                        fontSize: 13.5,
+                        letterSpacing: "0.015em",
+                        textAlign: "left",
+                        cursor: "pointer",
+                        userSelect: "none",
+                        touchAction: "manipulation",
+                      }}
+                    >
+                      <span style={{ fontWeight: 600 }}>{option.label}</span>
+                      <span style={{ fontSize: 11, opacity: 0.62 }}>
+                        {option.hint}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 8,
+            }}
+          >
           <div
             style={{
               position: "relative",
@@ -1121,8 +1986,242 @@ export default function VillageSandbox() {
                     {Math.round(status.territory.tension * 100)}%
                   </span>
                 </div>
+                <div
+                  aria-hidden
+                  style={{
+                    height: 1,
+                    margin: "2px 0",
+                    background: "rgba(122, 96, 64, 0.16)",
+                  }}
+                />
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <span style={{ opacity: 0.68 }}>Notice Boards</span>
+                  <span>{status.territory.noticeBoards}</span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <span style={{ opacity: 0.68 }}>Town Halls</span>
+                  <span>{status.territory.townHalls}</span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <span style={{ opacity: 0.68 }}>Markets</span>
+                  <span>{status.territory.markets}</span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <span style={{ opacity: 0.68 }}>Board Posts</span>
+                  <span style={{ whiteSpace: "nowrap" }}>
+                    {status.territory.boardPostsCount} posted ·{" "}
+                    {status.territory.boardReadsCount} read
+                  </span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <span style={{ opacity: 0.68 }}>Active proposals</span>
+                  <span>{status.territory.activeProposals}</span>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 16,
+                  }}
+                >
+                  <span style={{ opacity: 0.68 }}>Inventions</span>
+                  <span>{status.territory.inventionsDiscoveredCount}</span>
+                </div>
               </div>
             )}
+          </div>
+          <div
+            style={{
+              position: "relative",
+              display: "inline-flex",
+              alignItems: "center",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setChronicleOpen((open) => !open)}
+              aria-expanded={chronicleOpen}
+              aria-controls="village-chronicle-card"
+              aria-label={`Island Chronicle, ${
+                status.territory.chronicle.length
+              } ${status.territory.chronicle.length === 1 ? "entry" : "entries"}`}
+              title="Island Chronicle"
+              style={{
+                ...hudPillStyle(false, status.dusk),
+                ...(chronicleOpen
+                  ? {
+                      background: status.dusk
+                        ? "rgba(45, 50, 70, 0.78)"
+                        : "rgba(238, 226, 202, 0.96)",
+                    }
+                  : null),
+              }}
+            >
+              <ChronicleIcon size={15} />
+              <span>Chronicle</span>
+              {status.territory.chronicle.length > 0 && (
+                <span
+                  style={{
+                    padding: "1px 6px",
+                    borderRadius: 999,
+                    background: status.dusk
+                      ? "rgba(244, 238, 226, 0.14)"
+                      : "rgba(122, 96, 64, 0.12)",
+                    fontSize: 10.5,
+                  }}
+                >
+                  {status.territory.chronicle.length}
+                </span>
+              )}
+              <span aria-hidden style={{ opacity: 0.55, marginLeft: -1 }}>
+                <ChevronIcon size={13} open={chronicleOpen} />
+              </span>
+            </button>
+            {chronicleOpen && (
+              <div
+                id="village-chronicle-card"
+                role="region"
+                aria-label="Island Chronicle"
+                style={{
+                  ...HUD_POPOVER_STYLE,
+                  width: 332,
+                  maxWidth: "calc(100vw - 32px)",
+                  maxHeight: 340,
+                  overflowY: "auto",
+                  padding: "10px 14px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 8,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "baseline",
+                    gap: 12,
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: 11,
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                      opacity: 0.6,
+                    }}
+                  >
+                    Island Chronicle
+                  </span>
+                  <span style={{ fontSize: 11, opacity: 0.6 }}>
+                    {status.territory.inventionsDiscoveredCount}{" "}
+                    {status.territory.inventionsDiscoveredCount === 1
+                      ? "invention"
+                      : "inventions"}
+                  </span>
+                </div>
+                {status.territory.chronicle.length === 0 ? (
+                  <div style={{ fontSize: 12.5, opacity: 0.62, lineHeight: 1.45 }}>
+                    No milestones yet — watch critters invent, adopt ideas, and
+                    weather what-if shocks.
+                  </div>
+                ) : (
+                  <ol
+                    style={{
+                      listStyle: "none",
+                      margin: 0,
+                      padding: 0,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 7,
+                    }}
+                  >
+                    {status.territory.chronicle.map((entry, index) => {
+                      const kindStyle = CHRONICLE_KIND_STYLES[entry.kind];
+                      return (
+                        <li
+                          key={entry.id}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: 3,
+                            paddingBottom: 7,
+                            borderBottom:
+                              index === status.territory.chronicle.length - 1
+                                ? "none"
+                                : "1px solid rgba(122, 96, 64, 0.12)",
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: "flex",
+                              alignItems: "center",
+                              gap: 6,
+                              fontSize: 10,
+                              letterSpacing: "0.05em",
+                              textTransform: "uppercase",
+                              opacity: 0.72,
+                            }}
+                          >
+                            <span
+                              style={{
+                                padding: "1px 6px",
+                                borderRadius: 999,
+                                background: kindStyle.background,
+                                color: kindStyle.color,
+                              }}
+                            >
+                              {kindStyle.label}
+                            </span>
+                            <span>
+                              {SEASON_LABELS[entry.season]} · Tick {entry.tick}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 12.5, lineHeight: 1.4 }}>
+                            {renderChronicleHeadline(
+                              entry.headline,
+                              status.territory.roster,
+                              (agentId) =>
+                                apiRef.current?.selectAgent(agentId, true)
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                )}
+              </div>
+            )}
+          </div>
           </div>
         </div>
       )}
@@ -1132,7 +2231,7 @@ export default function VillageSandbox() {
       <div
         style={{
           position: "absolute",
-          top: 16,
+          top: compactHud ? 160 : 16,
           right: 16,
           display: "flex",
           flexWrap: "wrap",
@@ -1293,6 +2392,14 @@ export default function VillageSandbox() {
           {status.isMuted ? <SoundOffIcon /> : <SoundOnIcon />}
         </button>
       </div>
+      )}
+
+      {/* Glass-box critter inspector for the selected WorldSimAgent */}
+      {!isHeroStudio && status.selectedAgent && (
+        <CritterInspector
+          agent={status.selectedAgent}
+          onClose={() => apiRef.current?.selectAgent(null)}
+        />
       )}
 
       {/* Bottom-center: hover whisper + quiet tool bar */}

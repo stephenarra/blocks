@@ -13,6 +13,14 @@ import { createHeroCottage } from "./heroCottage";
 import type { HeroCottageInstance } from "./heroCottage";
 import { createVillageMaterialKit } from "./kit";
 import {
+  collectVillagePaintMarks,
+  createPaintMarkLayer,
+  createPaintMarkQuery,
+  type PaintMarkLayer,
+  type WillowMarkSite,
+} from "./paintMarks";
+import { PAINTED_PALETTE, mixPaintedHex } from "./palette";
+import {
   createWashMaterial,
   SEPIA_INK_COLOR,
   washUniforms,
@@ -25,13 +33,39 @@ import type {
   VillagePlan,
 } from "./resolve";
 import {
+  DEFAULT_VILLAGE_SEASON,
+  SEASON_SWAY_SCALE,
+  SEASON_TERRAIN_TINT,
+  SEASON_WATER_FLOW_SPEED,
+  SEASON_WATER_OPACITY_OFFSET,
+  SEASON_WATER_TINT,
+  createSeasonBlend,
+  seasonValue,
+  stepSeasonBlend,
+  type SeasonBlend,
+  type VillageSeason,
+} from "./seasonVisuals";
+import {
   createInkEdges,
+  createInkStrokeMaterial,
   createSketchBox,
   createSketchCylinder,
   createSketchPlank,
   createSketchRoof,
   wobbleGeometry,
 } from "./sketchGeometry";
+import {
+  addRubbleAndOvergrowth,
+  addScaffolding,
+  addWearDressing,
+  createFireOverlay,
+} from "./stateParts";
+import type {
+  BuildingLifecycleState,
+  BuildingWear,
+  FireOverlayInstance,
+  StateBounds,
+} from "./stateParts";
 import { createVillageTextures } from "./textures";
 import type {
   TerrainCell,
@@ -44,7 +78,7 @@ export const TILE_SIZE = 1.0;
 /** Height step between terrain elevation levels (0 = flat, 1 = hill). */
 const ELEVATION_STEP = 0.45;
 /** Terrain heightfield mesh vertices per tile along each axis. */
-export const TERRAIN_MESH_SEGMENTS_PER_TILE = 4;
+export const TERRAIN_MESH_SEGMENTS_PER_TILE = 6;
 
 type VillageWorldStateWithTrees = VillageWorldState & {
   trees?: Set<string>;
@@ -58,6 +92,16 @@ const MEADOW_CELL_HEIGHT = 0.14;
 const HILL_CELL_HEIGHT = 1.05;
 const WATER_PLANE_Y = -0.05;
 const WATER_PLANE_OPACITY = 0.86;
+/** Mixed painted-water wash used as the brook surface base pigment. */
+const WATER_WASH_COLOR = mixPaintedHex(
+  PAINTED_PALETTE.water.lit,
+  PAINTED_PALETTE.water.shade,
+  0.5
+);
+/** Height of the continuous damp sand lip where land eases into the water. */
+const SHORE_LIP_HEIGHT = 0.018;
+/** Water-coverage iso-value matching the rendered water plane's land crossing. */
+const SHORE_FOAM_COVERAGE = 0.45;
 
 const TERRAIN_SAMPLE_RADIUS = 2;
 const TERRAIN_SAMPLE_SIGMA = 0.85;
@@ -110,8 +154,9 @@ function terrainCellHeight(
     case "hill":
       return (
         HILL_CELL_HEIGHT +
-        Math.sin(x * 1.3 + z * 0.9 + phase) * 0.032 +
-        Math.sin(x * 0.6 - z * 1.7 + phase * 1.3) * 0.018
+        Math.sin(x * 1.05 + z * 0.74 + phase) * 0.065 +
+        Math.sin(x * 0.48 - z * 1.32 + phase * 1.3) * 0.04 +
+        Math.sin((x + z) * 1.9 + phase * 0.7) * 0.015
       );
     case "meadow":
     default:
@@ -182,9 +227,20 @@ function evaluateTerrainVertexHeight(
 
   // Remap the hill-to-lowland transition through an S-curve so hilltops
   // become broad, walkable plateaus and their flanks steepen into cliffs.
-  const hillFraction =
+  const rawHillFraction =
     accum.landWeightSum > 1e-6 ? accum.hillWeight / accum.landWeightSum : 0;
-  const cliffCurve = THREE.MathUtils.smoothstep(hillFraction, 0.26, 0.74);
+  // Low-frequency shoulder warp breaks the circular knoll contour so hills
+  // never read as a clean dome from any orbit.
+  const shoulder =
+    Math.sin(vx * 1.18 + vz * 0.72 + phase * 1.6) * 0.07 +
+    Math.sin(vx * 0.57 - vz * 1.41 + phase * 2.3) * 0.05;
+  const hillFraction = THREE.MathUtils.clamp(
+    rawHillFraction +
+      shoulder * rawHillFraction * (1 - rawHillFraction) * 1.7,
+    0,
+    1
+  );
+  const cliffCurve = THREE.MathUtils.smoothstep(hillFraction, 0.25, 0.76);
   const hillAvg =
     accum.hillWeight > 1e-6
       ? accum.hillHeightSum / accum.hillWeight
@@ -195,7 +251,21 @@ function evaluateTerrainVertexHeight(
       : hillAvg;
   let landHeight = THREE.MathUtils.lerp(nonHillAvg, hillAvg, cliffCurve);
 
-  // Deterministic rock-crag facets only along the steep cliff faces.
+  if (accum.hillWeight > 1e-6 && accum.weightSum > 1e-6) {
+    // Rolling asymmetric plateau under the crest.
+    const hillShare = THREE.MathUtils.clamp(
+      accum.hillWeight / accum.weightSum,
+      0,
+      1
+    );
+    const plateau =
+      Math.sin(vx * 1.75 + vz * 0.95 + phase * 1.1) * 0.026 +
+      Math.sin(vx * 0.85 - vz * 2.15 - phase * 0.9) * 0.02 +
+      Math.sin((vx + vz) * 2.9 + phase * 0.6) * 0.009;
+    landHeight += cliffCurve * hillShare * plateau;
+  }
+
+  // Deterministic rock-crag facets and long shoulder ridges down the flanks.
   const sideFactor = Math.sin(Math.PI * cliffCurve);
   if (sideFactor > 0.001) {
     const crag =
@@ -203,7 +273,11 @@ function evaluateTerrainVertexHeight(
       Math.sin(vx * 12.9 - vz * 9.7 + phase * 2.7) * 0.3 +
       Math.sin((vx + vz) * 19.1 + phase * 0.7) * 0.15;
     const facet = Math.abs(Math.sin(vx * 9.3 - vz * 8.1 + phase * 1.3));
-    landHeight += sideFactor * (crag * 0.06 + (facet - 0.5) * 0.025);
+    const ridge =
+      Math.sin(vx * 2.15 + vz * 1.35 + phase * 1.3) * 0.55 +
+      Math.sin(vx * 0.92 - vz * 2.45 + phase * 2.1) * 0.45;
+    landHeight +=
+      sideFactor * (crag * 0.07 + (facet - 0.5) * 0.03 + ridge * 0.05);
   }
 
   const waterCoverage =
@@ -219,6 +293,20 @@ function evaluateTerrainVertexHeight(
     accum.waterWeight > 1e-6
       ? accum.waterHeightSum / accum.waterWeight
       : WATER_CELL_HEIGHT;
+  // Ease low land down into a continuous damp-sand lip as it approaches the
+  // water so banks slope organically into the brook instead of stepping along
+  // the terrain grid.
+  if (waterMask < 0.999) {
+    const shorePull =
+      THREE.MathUtils.smoothstep(waterCoverage, 0.02, 0.3) * (1 - waterMask);
+    if (shorePull > 0.001) {
+      landHeight = THREE.MathUtils.lerp(
+        landHeight,
+        Math.min(landHeight, SHORE_LIP_HEIGHT),
+        shorePull
+      );
+    }
+  }
   // Carve the crisp sunken brook bed while keeping land banks smooth.
   const height = THREE.MathUtils.lerp(landHeight, waterBed, waterMask);
   return { height, hillFraction, cliffCurve, waterMask, waterCoverage };
@@ -318,6 +406,163 @@ export function sampleTerrainHeight(
   return hC * (tx + tz - 1) + hB * (1 - tx) + hD * (1 - tz);
 }
 
+interface ShoreContourPoint {
+  x: number;
+  z: number;
+}
+
+/**
+ * Marching-squares iso-contour over the terrain water-coverage lattice.
+ * Returns world-space polylines so shoreline foam hugs the same smooth painted
+ * bank curve the sculpted terrain renders instead of raw cell edges.
+ */
+function extractShoreContours(
+  values: Float32Array,
+  cols: number,
+  threshold: number,
+  originWorld: number,
+  step: number
+): Array<Array<ShoreContourPoint>> {
+  const rows = cols;
+  const edgePoint = new Map<number, ShoreContourPoint>();
+  const segments: Array<readonly [number, number]> = [];
+  const pointForEdge = (edgeId: number): ShoreContourPoint => {
+    const cached = edgePoint.get(edgeId);
+    if (cached) return cached;
+    const horizontal = (edgeId & 1) === 0;
+    const idx = horizontal ? edgeId / 2 : (edgeId - 1) / 2;
+    const k = idx % cols;
+    const j = Math.floor(idx / cols);
+    const va = values[j * cols + k] ?? 0;
+    const vb = horizontal
+      ? (values[j * cols + k + 1] ?? va)
+      : (values[(j + 1) * cols + k] ?? va);
+    const denom = vb - va;
+    const t = Math.abs(denom) > 1e-6 ? (threshold - va) / denom : 0.5;
+    const point: ShoreContourPoint = horizontal
+      ? {
+          x: originWorld + (k + t) * step,
+          z: originWorld + j * step,
+        }
+      : {
+          x: originWorld + k * step,
+          z: originWorld + (j + t) * step,
+        };
+    edgePoint.set(edgeId, point);
+    return point;
+  };
+  const horizontalEdge = (k: number, j: number): number => (j * cols + k) * 2;
+  const verticalEdge = (k: number, j: number): number =>
+    (j * cols + k) * 2 + 1;
+
+  for (let j = 0; j < rows - 1; j += 1) {
+    for (let k = 0; k < cols - 1; k += 1) {
+      const va = values[j * cols + k]!;
+      const vb = values[j * cols + k + 1]!;
+      const vc = values[(j + 1) * cols + k + 1]!;
+      const vd = values[(j + 1) * cols + k]!;
+      const mask =
+        (va > threshold ? 1 : 0) |
+        (vb > threshold ? 2 : 0) |
+        (vc > threshold ? 4 : 0) |
+        (vd > threshold ? 8 : 0);
+      if (mask === 0 || mask === 15) continue;
+      const top = horizontalEdge(k, j);
+      const bottom = horizontalEdge(k, j + 1);
+      const left = verticalEdge(k, j);
+      const right = verticalEdge(k + 1, j);
+      switch (mask) {
+        case 1:
+        case 14:
+          segments.push([top, left]);
+          break;
+        case 2:
+        case 13:
+          segments.push([top, right]);
+          break;
+        case 3:
+        case 12:
+          segments.push([left, right]);
+          break;
+        case 4:
+        case 11:
+          segments.push([right, bottom]);
+          break;
+        case 6:
+        case 9:
+          segments.push([top, bottom]);
+          break;
+        case 7:
+        case 8:
+          segments.push([left, bottom]);
+          break;
+        case 5:
+          segments.push([top, right], [left, bottom]);
+          break;
+        case 10:
+          segments.push([top, left], [right, bottom]);
+          break;
+        default:
+          break;
+      }
+    }
+  }
+
+  const adjacency = new Map<number, number[]>();
+  for (let s = 0; s < segments.length; s += 1) {
+    const [a, b] = segments[s]!;
+    const aList = adjacency.get(a);
+    if (aList) aList.push(s);
+    else adjacency.set(a, [s]);
+    const bList = adjacency.get(b);
+    if (bList) bList.push(s);
+    else adjacency.set(b, [s]);
+  }
+  const visited = new Uint8Array(segments.length);
+  const polylines: Array<Array<ShoreContourPoint>> = [];
+  const edgeList = (edge: number): number[] => adjacency.get(edge) ?? [];
+  for (let start = 0; start < segments.length; start += 1) {
+    if (visited[start]) continue;
+    visited[start] = 1;
+    const firstSeg = segments[start]!;
+    const chain: number[] = [firstSeg[0], firstSeg[1]];
+    let cursor = firstSeg[1];
+    for (;;) {
+      let nextSeg = -1;
+      for (const candidate of edgeList(cursor)) {
+        if (!visited[candidate]) {
+          nextSeg = candidate;
+          break;
+        }
+      }
+      if (nextSeg < 0) break;
+      visited[nextSeg] = 1;
+      const [sa, sb] = segments[nextSeg]!;
+      cursor = sa === cursor ? sb : sa;
+      chain.push(cursor);
+    }
+    cursor = firstSeg[0];
+    for (;;) {
+      let nextSeg = -1;
+      for (const candidate of edgeList(cursor)) {
+        if (!visited[candidate]) {
+          nextSeg = candidate;
+          break;
+        }
+      }
+      if (nextSeg < 0) break;
+      visited[nextSeg] = 1;
+      const [sa, sb] = segments[nextSeg]!;
+      cursor = sa === cursor ? sb : sa;
+      chain.unshift(cursor);
+    }
+    if (chain.length >= 2) {
+      polylines.push(chain.map((edge) => pointForEdge(edge)));
+    }
+  }
+  return polylines;
+}
+
 /** Where structures / trees sit on the sculpted surface (bridges at water level). */
 function structureHeightAt(
   state: VillageWorldState,
@@ -378,14 +623,31 @@ function gridPoint(
   return { x: wx, y: wy, z: wz };
 }
 
+export interface SimBuildingVisual {
+  lifecycle: BuildingLifecycleState;
+  wear?: BuildingWear;
+  season?: VillageSeason;
+}
+
 export interface VillageMeshLayer {
   group: THREE.Group;
   sync(world: VillageWorldState, plan: VillagePlan): void;
+  /** Applies live WorldSim lifecycle/wear overrides keyed by `"x,z"` cell. */
+  setSimBuildingVisuals(
+    visuals: ReadonlyMap<string, SimBuildingVisual> | null
+  ): void;
+  /** Eases the terrain/foliage/water season treatment toward sim season. */
+  setSeason(season: VillageSeason): void;
   update(dt: number, elapsed: number, dusk: boolean): void;
   dispose(): void;
 }
 
 const POP_DURATION = 0.3;
+
+const normalizedWear = (value: number | undefined): number =>
+  Number.isFinite(value)
+    ? Math.min(1, Math.max(0, value as number))
+    : 0;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -493,25 +755,63 @@ interface SmokePuff {
   phase: number;
 }
 
+interface LaundryPiece {
+  object: THREE.Object3D;
+  phase: number;
+  speed: number;
+  amp: number;
+  baseRotX: number;
+  baseRotZ: number;
+}
+
+interface SeasonalEntry {
+  object: THREE.Object3D;
+  sx: number;
+  sy: number;
+  sz: number;
+}
+
 interface BuiltBuilding {
   group: THREE.Group;
   spin: THREE.Object3D | null;
   spinSpeed: number;
   smoke?: SmokePuff[];
   smokeOrigin?: readonly [number, number, number];
+  laundry?: LaundryPiece[];
   beam?: THREE.Object3D;
   heroCottage?: HeroCottageInstance;
 }
 
 interface BuildingEntry {
   group: THREE.Group;
+  base: THREE.Group;
+  bounds: StateBounds;
+  seed: number;
+  cellX: number;
+  cellZ: number;
   age: number;
   spin: THREE.Object3D | null;
   spinSpeed: number;
   smoke?: SmokePuff[];
   smokeOrigin?: readonly [number, number, number];
+  laundry?: LaundryPiece[];
   beam?: THREE.Object3D;
   heroCottage?: HeroCottageInstance;
+  lifecycle: BuildingLifecycleState;
+  lifecycleRoot: THREE.Group | null;
+  fireOverlay: FireOverlayInstance | null;
+  wearRoot: THREE.Group | null;
+  wearAge: number;
+  wearScorch: number;
+  wearOvergrowth: number;
+  wearSeason: VillageSeason;
+}
+
+interface SeasonTintSpec {
+  material: THREE.MeshStandardMaterial;
+  base: THREE.Color;
+  highWater: THREE.Color;
+  winter: THREE.Color;
 }
 
 interface PopEntry {
@@ -546,6 +846,11 @@ interface TerrainBuild {
   waterMesh: THREE.Mesh | null;
   swayers: SwayEntry[];
   currents: BrookCurrentEntry[];
+  bloomDecor: SeasonalEntry[];
+  highWaterDecor: SeasonalEntry[];
+  winterDecor: SeasonalEntry[];
+  willowSites: WillowMarkSite[];
+  treeCells: string[];
 }
 
 export function createVillageMeshLayer(): VillageMeshLayer {
@@ -565,7 +870,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   gardensRoot.name = "village-gardens";
   const buildingsRoot = new THREE.Group();
   buildingsRoot.name = "village-buildings";
-  group.add(terrainRoot, pathsRoot, gardensRoot, buildingsRoot);
+  const marksRoot = new THREE.Group();
+  marksRoot.name = "village-paint-marks-root";
+  group.add(terrainRoot, marksRoot, pathsRoot, gardensRoot, buildingsRoot);
 
   // --- Shared materials ----------------------------------------------------
   const materialCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -586,77 +893,117 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   };
 
   const mats = {
-    cream: makeMaterial("cream", "#fff9ee", {
+    cream: makeMaterial("cream", PAINTED_PALETTE.plaster.lit, {
       map: textures.plaster,
       surfaceStyle: "plaster",
       hatchStrength: 0.28,
+      shadeColor: PAINTED_PALETTE.plaster.shade,
     }),
-    warmStone: makeMaterial("warmStone", "#fbf4e8", {
+    warmStone: makeMaterial("warmStone", PAINTED_PALETTE.stone.lit, {
       map: textures.stone,
       surfaceStyle: "stone",
       hatchStrength: 0.35,
+      shadeColor: PAINTED_PALETTE.stone.shade,
     }),
-    thatch: makeMaterial("thatch", "#ffefc8", {
+    thatch: makeMaterial("thatch", PAINTED_PALETTE.thatch.lit, {
       map: textures.thatch,
       surfaceStyle: "thatch",
       hatchStrength: 0.32,
+      shadeColor: PAINTED_PALETTE.thatch.shade,
     }),
-    terracotta: makeMaterial("terracotta", "#fff1e4", {
+    terracotta: makeMaterial("terracotta", PAINTED_PALETTE.tile.lit, {
       map: textures.shingle,
       surfaceStyle: "stone",
       hatchStrength: 0.35,
+      shadeColor: PAINTED_PALETTE.tile.shade,
     }),
-    roofTerracotta: makeMaterial("roofTerracotta", "#fff1e4", {
+    roofTerracotta: makeMaterial("roofTerracotta", PAINTED_PALETTE.tile.lit, {
       map: textures.shingle,
-      surfaceStyle: "thatch",
+      surfaceStyle: "tile",
       hatchStrength: 0.32,
+      shadeColor: PAINTED_PALETTE.tile.shade,
     }),
-    roofOchre: makeMaterial("roofOchre", "#fff3cf", {
+    roofOchre: makeMaterial("roofOchre", PAINTED_PALETTE.thatch.lit, {
       map: textures.thatch,
       surfaceStyle: "thatch",
       hatchStrength: 0.32,
+      shadeColor: PAINTED_PALETTE.thatch.shade,
     }),
-    sage: makeMaterial("sage", "#f2f8ea", {
+    sage: makeMaterial(
+      "sage",
+      mixPaintedHex(PAINTED_PALETTE.slate.lit, PAINTED_PALETTE.foliage.lit, 0.28),
+      {
+        map: textures.shingle,
+        surfaceStyle: "tile",
+        hatchStrength: 0.32,
+        shadeColor: PAINTED_PALETTE.slate.shade,
+      }
+    ),
+    slate: makeMaterial("slate", PAINTED_PALETTE.slate.lit, {
       map: textures.shingle,
-      surfaceStyle: "thatch",
+      surfaceStyle: "tile",
       hatchStrength: 0.32,
+      shadeColor: PAINTED_PALETTE.slate.shade,
     }),
-    slate: makeMaterial("slate", "#eef4fa", {
-      map: textures.shingle,
-      surfaceStyle: "thatch",
-      hatchStrength: 0.32,
-    }),
-    ochre: makeMaterial("ochre", "#d2a65f"),
-    rose: makeMaterial("rose", "#fff0eb", {
-      map: textures.shingle,
-      surfaceStyle: "thatch",
-      hatchStrength: 0.32,
-    }),
-    wood: makeMaterial("wood", "#f3e3d0", {
+    ochre: makeMaterial("ochre", mixPaintedHex(PAINTED_PALETTE.thatch.shade, PAINTED_PALETTE.tile.shade, 0.35)),
+    rose: makeMaterial(
+      "rose",
+      mixPaintedHex(PAINTED_PALETTE.tile.lit, PAINTED_PALETTE.plaster.lit, 0.38),
+      {
+        map: textures.shingle,
+        surfaceStyle: "tile",
+        hatchStrength: 0.32,
+        shadeColor: PAINTED_PALETTE.tile.shade,
+      }
+    ),
+    wood: makeMaterial("wood", PAINTED_PALETTE.timber.lit, {
       map: textures.timber,
       surfaceStyle: "timber",
       hatchStrength: 0.30,
+      shadeColor: PAINTED_PALETTE.timber.shade,
     }),
-    woodLight: makeMaterial("woodLight", "#fff5e8", {
+    woodLight: makeMaterial(
+      "woodLight",
+      mixPaintedHex(PAINTED_PALETTE.timber.lit, "#ffffff", 0.3),
+      {
+        map: textures.timber,
+        surfaceStyle: "timber",
+        hatchStrength: 0.30,
+        shadeColor: PAINTED_PALETTE.timber.shade,
+      }
+    ),
+    woodDark: makeMaterial(
+      "woodDark",
+      mixPaintedHex(PAINTED_PALETTE.timber.lit, PAINTED_PALETTE.timber.shade, 0.42),
+      {
+        map: textures.timber,
+        surfaceStyle: "timber",
+        hatchStrength: 0.30,
+        shadeColor: PAINTED_PALETTE.timber.shade,
+      }
+    ),
+    shutter: makeMaterial("shutter", PAINTED_PALETTE.shutter.lit, {
       map: textures.timber,
-      surfaceStyle: "timber",
-      hatchStrength: 0.30,
+      surfaceStyle: "shutter",
+      hatchStrength: 0.22,
+      shadeColor: PAINTED_PALETTE.shutter.shade,
     }),
-    woodDark: makeMaterial("woodDark", "#d9bfa5", {
-      map: textures.timber,
-      surfaceStyle: "timber",
-      hatchStrength: 0.30,
-    }),
-    stone: makeMaterial("stone", "#f2eadc", {
+    stone: makeMaterial("stone", PAINTED_PALETTE.stone.lit, {
       map: textures.stone,
       surfaceStyle: "stone",
       hatchStrength: 0.35,
+      shadeColor: PAINTED_PALETTE.stone.shade,
     }),
-    stoneDark: makeMaterial("stoneDark", "#d9cbb4", {
-      map: textures.stone,
-      surfaceStyle: "stone",
-      hatchStrength: 0.35,
-    }),
+    stoneDark: makeMaterial(
+      "stoneDark",
+      mixPaintedHex(PAINTED_PALETTE.stone.lit, PAINTED_PALETTE.stone.shade, 0.38),
+      {
+        map: textures.stone,
+        surfaceStyle: "stone",
+        hatchStrength: 0.35,
+        shadeColor: PAINTED_PALETTE.stone.shade,
+      }
+    ),
     window: makeMaterial("window", "#e9d7b4", {
       emissive: "#ffd479",
       emissiveIntensity: 0.05,
@@ -668,62 +1015,98 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       flatShading: false,
       surfaceStyle: "cliff",
       hatchStrength: 0.26,
+      pencilMask: 0,
     }),
-    soil: makeMaterial("soil", "#6b523c", { roughness: 0.98 }),
-    cabbage: makeMaterial("cabbage", "#9db67b", { roughness: 0.94 }),
-    carrot: makeMaterial("carrot", "#d47d4e", { roughness: 0.94 }),
-    trunk: makeMaterial("trunk", "#e2ccb4", {
-      map: textures.timber,
-      surfaceStyle: "timber",
-      hatchStrength: 0.30,
+    soil: makeMaterial(
+      "soil",
+      mixPaintedHex(PAINTED_PALETTE.timber.shade, PAINTED_PALETTE.bank.shade, 0.25),
+      { roughness: 0.98 }
+    ),
+    cabbage: makeMaterial(
+      "cabbage",
+      mixPaintedHex(PAINTED_PALETTE.meadow.lit, PAINTED_PALETTE.foliage.lit, 0.35),
+      { roughness: 0.94, pencilMask: 0 }
+    ),
+    carrot: makeMaterial("carrot", PAINTED_PALETTE.tile.shade, { roughness: 0.94 }),
+    trunk: makeMaterial(
+      "trunk",
+      mixPaintedHex(PAINTED_PALETTE.timber.lit, PAINTED_PALETTE.stone.lit, 0.22),
+      {
+        map: textures.timber,
+        surfaceStyle: "timber",
+        hatchStrength: 0.30,
+        shadeColor: PAINTED_PALETTE.timber.shade,
+      }
+    ),
+    // Painted foliage clumps share one palette; the red channel of each
+    // material color encodes clump role (0 deep inner, 0.5 shade, 1 lit).
+    foliageDeep: makeMaterial("foliageDeep", new THREE.Color(0, 0, 0), {
+      surfaceStyle: "foliage",
+      hatchStrength: 0,
+      wetEdgeStrength: 0,
+      grainStrength: 0,
+      washStrength: 0,
+      roughness: 0.97,
+      metalness: 0,
+      pencilMask: 0,
     }),
-    leafA: makeMaterial("leafA", "#eef4e0", {
-      map: textures.foliage,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-      transparent: false,
+    foliageShade: makeMaterial(
+      "foliageShade",
+      new THREE.Color(0.5, 0.5, 0.5),
+      {
+        surfaceStyle: "foliage",
+        hatchStrength: 0,
+        wetEdgeStrength: 0,
+        grainStrength: 0,
+        washStrength: 0,
+        roughness: 0.97,
+        metalness: 0,
+        pencilMask: 0,
+      }
+    ),
+    foliageLit: makeMaterial("foliageLit", new THREE.Color(1, 1, 1), {
+      surfaceStyle: "foliage",
+      hatchStrength: 0,
+      wetEdgeStrength: 0,
+      grainStrength: 0,
+      washStrength: 0,
+      pencilMask: 0,
+      roughness: 0.97,
+      metalness: 0,
     }),
-    leafB: makeMaterial("leafB", "#dfeccb", {
-      map: textures.foliage,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-      transparent: false,
-    }),
-    leafC: makeMaterial("leafC", "#d3e2bc", {
-      map: textures.foliage,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-      transparent: false,
-    }),
-    // Plain painterly green for garden tufts & cabbages (no leaf cutout).
-    brushGreen: makeMaterial("brushGreen", "#8aa873", { roughness: 0.94 }),
-    // Warm deep sage/olive inner canopy mass beneath the leaf-cluster cards.
-    canopyCore: makeMaterial("canopyCore", "#6f8456", { roughness: 0.94 }),
-    stem: makeMaterial("stem", "#6f8b5b"),
+    // Plain painterly green for garden tufts & cabbages.
+    brushGreen: makeMaterial(
+      "brushGreen",
+      mixPaintedHex(PAINTED_PALETTE.foliage.shade, PAINTED_PALETTE.meadow.lit, 0.4),
+      { roughness: 0.94, pencilMask: 0 }
+    ),
+    stem: makeMaterial("stem", PAINTED_PALETTE.foliage.shade, { pencilMask: 0 }),
     flowerPink: makeMaterial("flowerPink", "#e8a5a0"),
     flowerButter: makeMaterial("flowerButter", "#f0d27a"),
     flowerLilac: makeMaterial("flowerLilac", "#b7a2cc"),
     flowerCream: makeMaterial("flowerCream", "#f7f2e6"),
-    cobbleA: makeMaterial("cobbleA", "#d9c6a3"),
-    cobbleB: makeMaterial("cobbleB", "#cbb691"),
-    cobbleC: makeMaterial("cobbleC", "#e3d3b4"),
-    bread: makeMaterial("bread", "#d9a45b"),
-    fruitRed: makeMaterial("fruitRed", "#c56b5a"),
-    fruitGreen: makeMaterial("fruitGreen", "#8fae73"),
-    mossRock: makeMaterial("mossRock", "#8b9a7d"),
-    cattail: makeMaterial("cattail", "#6d4c39"),
-    pine: makeMaterial("pine", "#c6d9c2", {
-      map: textures.foliage,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-      transparent: false,
-    }),
-    willow: makeMaterial("willow", "#c8ddb8", {
-      map: textures.foliage,
-      alphaTest: 0.45,
-      side: THREE.DoubleSide,
-      transparent: false,
-    }),
+    cobbleA: makeMaterial(
+      "cobbleA",
+      mixPaintedHex(PAINTED_PALETTE.bank.lit, PAINTED_PALETTE.stone.lit, 0.35)
+    ),
+    cobbleB: makeMaterial(
+      "cobbleB",
+      mixPaintedHex(PAINTED_PALETTE.bank.shade, PAINTED_PALETTE.stone.shade, 0.35)
+    ),
+    cobbleC: makeMaterial(
+      "cobbleC",
+      mixPaintedHex(PAINTED_PALETTE.bank.lit, PAINTED_PALETTE.plaster.lit, 0.25)
+    ),
+    bread: makeMaterial(
+      "bread",
+      mixPaintedHex(PAINTED_PALETTE.thatch.shade, PAINTED_PALETTE.tile.lit, 0.45)
+    ),
+    fruitRed: makeMaterial("fruitRed", PAINTED_PALETTE.tile.shade),
+    fruitGreen: makeMaterial("fruitGreen", PAINTED_PALETTE.foliage.shade),
+    mossRock: makeMaterial(
+      "mossRock",
+      mixPaintedHex(PAINTED_PALETTE.stone.shade, PAINTED_PALETTE.foliage.shade, 0.35)
+    ),
     foam: makeMaterial("foam", "#fbf6e9", {
       transparent: true,
       opacity: 0.56,
@@ -731,6 +1114,20 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       emissive: "#fff6dd",
       emissiveIntensity: 0.1,
       depthWrite: false,
+    }),
+    foamStroke: makeMaterial("foamStroke", "#f7efdf", {
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.8,
+      roughness: 0.96,
+      metalness: 0,
+      emissive: "#f7efdf",
+      emissiveIntensity: 0.02,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      hatchStrength: 0,
+      wetEdgeStrength: 0.06,
+      washStrength: 0.55,
     }),
     current: makeMaterial("current", "#f2faf7", {
       transparent: true,
@@ -740,9 +1137,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       emissiveIntensity: 0.04,
       depthWrite: false,
     }),
-    smoke: makeMaterial("smoke", "#f4efe6", {
+    smoke: makeMaterial("smoke", "#efe6d6", {
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.28,
       roughness: 1,
       metalness: 0,
       depthWrite: false,
@@ -769,21 +1166,60 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   };
 
   const waterPlaneMaterial = createWashMaterial(
-    "#6aa2b5",
+    WATER_WASH_COLOR,
     washUniforms,
     {
       transparent: true,
       opacity: WATER_PLANE_OPACITY,
-      roughness: 0.35,
+      roughness: 0.92,
       metalness: 0.0,
-      emissive: "#6aa2b5",
-      emissiveIntensity: 0.08,
+      emissive: PAINTED_PALETTE.water.shade,
+      emissiveIntensity: 0.02,
       hatchStrength: 0,
+      wetEdgeStrength: 0,
+      washStrength: 0.85,
       surfaceStyle: "water",
     }
   );
-  waterPlaneMaterial.roughness = 0.35;
   materialCache.set("waterPlane", waterPlaneMaterial);
+
+  // Seasonal palette targets. Bloom targets equal each material's captured
+  // base color so the default look stays unchanged; high water deepens wet
+  // greens and winter frosts foliage/blossoms cool instead of drying them to
+  // cream, so the meadow stays readable in every season.
+  const seasonTintSpecs: SeasonTintSpec[] = [];
+  const highWaterPigment = new THREE.Color("#8fb18f");
+  const winterPigment = new THREE.Color("#b3c1bd");
+  const addSeasonTint = (
+    material: THREE.MeshStandardMaterial,
+    highWaterMix: number,
+    winterMix: number
+  ): void => {
+    const base = material.color.clone();
+    seasonTintSpecs.push({
+      material,
+      base,
+      highWater: base.clone().lerp(highWaterPigment, highWaterMix),
+      winter: base.clone().lerp(winterPigment, winterMix),
+    });
+  };
+  addSeasonTint(mats.brushGreen, 0.12, 0.26);
+  addSeasonTint(mats.flowerPink, 0.1, 0.42);
+  addSeasonTint(mats.flowerButter, 0.1, 0.4);
+  addSeasonTint(mats.flowerLilac, 0.1, 0.4);
+  addSeasonTint(mats.flowerCream, 0.12, 0.36);
+  addSeasonTint(mats.stem, 0.12, 0.28);
+  addSeasonTint(mats.mossRock, 0.14, 0.24);
+  const terrainBaseColor = mats.terrain.color.clone();
+  const terrainHighWaterColor = new THREE.Color(
+    SEASON_TERRAIN_TINT.high_water
+  );
+  const terrainWinterColor = new THREE.Color(SEASON_TERRAIN_TINT.winter);
+  const waterBaseColor = waterPlaneMaterial.color.clone();
+  const waterHighWaterColor = new THREE.Color(SEASON_WATER_TINT.high_water);
+  const waterWinterColor = new THREE.Color(SEASON_WATER_TINT.winter);
+  const seasonBlend: SeasonBlend = createSeasonBlend();
+  let seasonTarget: VillageSeason = DEFAULT_VILLAGE_SEASON;
 
   const roofMaterials = [
     mats.thatch,
@@ -794,10 +1230,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     mats.rose,
   ];
 
-  const inkLineMat = new THREE.LineBasicMaterial({
+  const inkLineMat = createInkStrokeMaterial({
     color: SEPIA_INK_COLOR,
-    transparent: true,
-    opacity: 0.82,
+    opacity: 0.64,
   });
 
   // --- Shared geometries (disposed once with the layer) --------------------
@@ -828,8 +1263,6 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   const flowerGeo = share(new THREE.SphereGeometry(0.05, 6, 5));
   const cobbleGeo = share(new THREE.SphereGeometry(0.5, 7, 4));
   const rockGeo = share(new THREE.SphereGeometry(1, 7, 5));
-  const reedGeo = share(new THREE.CylinderGeometry(0.01, 0.014, 1, 4));
-  const cattailGeo = share(new THREE.CylinderGeometry(0.018, 0.018, 0.09, 5));
   const carrotGeo = share(new THREE.ConeGeometry(0.018, 0.075, 6));
   const carrotTopGeo = share(new THREE.ConeGeometry(0.022, 0.085, 5));
   // Hand-wobbled icosahedron lobes for organic tree canopies, shrubs and
@@ -857,22 +1290,48 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       })
     ),
   ];
-  // Gently cupped 3x3 leaf-cluster card for painterly alpha-cutout canopies.
-  const foliageCardGeo = share(
-    (() => {
-      const geometry = new THREE.PlaneGeometry(1, 1, 3, 3);
-      const position = geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < position.count; i += 1) {
-        const x = position.getX(i);
-        const y = position.getY(i);
-        const r2 = x * x + y * y;
-        position.setZ(i, 0.06 * (0.25 - r2));
-      }
-      position.needsUpdate = true;
-      geometry.computeVertexNormals();
-      return geometry;
-    })()
-  );
+  // Coarser wobbled lobes for distant forest trees: same painted clump mass
+  // language with far fewer triangles and no leaf-level detail.
+  const canopyGeosLow = [
+    share(
+      wobbleGeometry(new THREE.IcosahedronGeometry(1, 1), {
+        amplitude: 0.2,
+        frequency: 2.3,
+        seed: 131,
+      })
+    ),
+    share(
+      wobbleGeometry(new THREE.IcosahedronGeometry(1, 1), {
+        amplitude: 0.17,
+        frequency: 2.9,
+        seed: 149,
+      })
+    ),
+  ];
+  // Lumpy low-poly leaf sprays that break up tree silhouettes at the rim.
+  const canopySprayGeos = [
+    share(
+      wobbleGeometry(new THREE.IcosahedronGeometry(1, 1), {
+        amplitude: 0.28,
+        frequency: 3.4,
+        seed: 211,
+      })
+    ),
+    share(
+      wobbleGeometry(new THREE.IcosahedronGeometry(1, 1), {
+        amplitude: 0.24,
+        frequency: 3.8,
+        seed: 223,
+      })
+    ),
+    share(
+      wobbleGeometry(new THREE.IcosahedronGeometry(1, 1), {
+        amplitude: 0.26,
+        frequency: 4.2,
+        seed: 239,
+      })
+    ),
+  ];
   const cabbageGeo = share(
     wobbleGeometry(new THREE.IcosahedronGeometry(1, 1), {
       amplitude: 0.2,
@@ -1583,7 +2042,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         0.036,
         0.098,
         0.02,
-        mats.wood,
+        mats.shutter,
         sx * 0.058,
         0.088,
         0.088,
@@ -1615,6 +2074,105 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       outline: false,
       castShadow: false,
     });
+  };
+
+  /** Deterministic little wash line fluttering beside lived-in buildings. */
+  const addLaundryLine = (
+    parent: THREE.Group,
+    building: ResolvedBuilding
+  ): LaundryPiece[] => {
+    const roll = stringHash(`${building.id}:laundry`) % 100;
+    if (roll >= 62) return [];
+    const root = new THREE.Group();
+    root.name = "laundry-line";
+    root.userData.dynamic = true;
+    parent.add(root);
+
+    const side = roll % 2 === 0 ? 1 : -1;
+    const lineZ = 0.54;
+    const lineY = 0.47;
+    const span = 0.28;
+    const centerX = side * 0.06;
+    for (const endX of [-span, span]) {
+      makeCylinder(
+        root,
+        0.009,
+        0.013,
+        0.5,
+        5,
+        mats.woodDark,
+        centerX + endX,
+        0.25,
+        lineZ,
+        {
+          outline: false,
+          castShadow: false,
+          receiveShadow: false,
+          seed: nextSketchSeed(),
+        }
+      );
+    }
+    // Slightly sagging clothesline.
+    const rope = makeCylinder(
+      root,
+      0.006,
+      0.006,
+      span * 2,
+      4,
+      mats.woodDark,
+      centerX,
+      lineY,
+      lineZ,
+      {
+        rotation: [0, 0, Math.PI / 2],
+        outline: false,
+        castShadow: false,
+        receiveShadow: false,
+        seed: nextSketchSeed(),
+      }
+    );
+    rope.rotation.z = Math.PI / 2 + 0.015;
+
+    const clothMaterials = [mats.cream, mats.rose, mats.ochre, mats.woodLight];
+    const pieces: LaundryPiece[] = [];
+    const clothCount = 3 + (roll % 2);
+    for (let i = 0; i < clothCount; i += 1) {
+      const offset = -0.17 + (i / Math.max(1, clothCount - 1)) * 0.34;
+      const pivot = new THREE.Group();
+      pivot.name = "laundry-cloth";
+      pivot.position.set(centerX + offset, lineY - 0.012, lineZ);
+      root.add(pivot);
+      const width = 0.062 + ((i * 13 + roll) % 5) * 0.006;
+      const height = 0.105 + ((i * 7 + roll) % 4) * 0.012;
+      makeBox(
+        pivot,
+        width,
+        height,
+        0.012,
+        clothMaterials[(i + roll) % clothMaterials.length]!,
+        0,
+        -height / 2,
+        0,
+        {
+          outline: false,
+          castShadow: false,
+          receiveShadow: true,
+          batter: 0.03,
+          belly: 0.02,
+          amplitude: 0.004,
+          seed: nextSketchSeed(),
+        }
+      );
+      pieces.push({
+        object: pivot,
+        phase: (i / clothCount) * Math.PI * 2 + (roll % 9) * 0.17,
+        speed: 1.45 + ((i + roll) % 4) * 0.22,
+        amp: 0.16 + ((i + roll) % 3) * 0.035,
+        baseRotX: 0,
+        baseRotZ: 0,
+      });
+    }
+    return pieces;
   };
 
   // --- Building builders ---------------------------------------------------
@@ -1802,7 +2360,37 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       addCrate(buildingGroup, 0.27, 0.015, 0.385, 0.9);
     }
 
-    return { group: buildingGroup, spin: null, spinSpeed: 0 };
+    // Soft watercolor chimney smoke wisps (dynamic, never batched).
+    const smokeOrigin = [0.18, 1.16, -0.1] as const;
+    const smokeRoot = new THREE.Group();
+    smokeRoot.name = "cottage-smoke";
+    smokeRoot.userData.dynamic = true;
+    buildingGroup.add(smokeRoot);
+    const smoke: SmokePuff[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const puff = addMesh(smokeRoot, bushSphere, mats.smoke, {
+        position: [smokeOrigin[0], smokeOrigin[1], smokeOrigin[2]],
+        scale: 0.001,
+        outline: false,
+        castShadow: false,
+        receiveShadow: false,
+      });
+      puff.userData.dynamic = true;
+      smoke.push({
+        mesh: puff,
+        phase: i / 3 + (building.paletteIndex % 5) * 0.06,
+      });
+    }
+    const laundry = addLaundryLine(buildingGroup, building);
+
+    return {
+      group: buildingGroup,
+      spin: null,
+      spinSpeed: 0,
+      smoke,
+      smokeOrigin,
+      laundry,
+    };
   };
 
   const buildTower = (building: ResolvedBuilding): BuiltBuilding => {
@@ -2182,7 +2770,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         x,
         1.07,
         0.04,
-        { rotation: [awningTilt, 0, 0], outline: true }
+        { rotation: [awningTilt, 0, 0], outline: false }
       );
       makeBox(
         marketGroup,
@@ -2193,7 +2781,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         x,
         0.973,
         0.4,
-        { outline: true }
+        { outline: false }
       );
     }
 
@@ -2551,7 +3139,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         0.365,
         {
           rotation: [0.42 + (i % 2 === 0 ? 0.035 : -0.03), 0, 0],
-          outline: true,
+          outline: false,
         }
       );
     }
@@ -2579,13 +3167,6 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       outline: false,
     });
 
-    // A tiny barrel or crate beside the bakery doorstep.
-    if ((building.paletteIndex + building.x + building.z) % 2 === 0) {
-      addCrate(bakeryGroup, -0.32, 0.015, 0.385, 0.88);
-    } else {
-      addBarrel(bakeryGroup, -0.32, 0.015, 0.385, 0.9);
-    }
-
     // Rising chimney smoke puffs (animated in update()).
     const smokeOrigin = [0.17, 1.205, -0.132] as const;
     const smoke: SmokePuff[] = [];
@@ -2597,10 +3178,19 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         castShadow: false,
         receiveShadow: false,
       });
+      puff.userData.dynamic = true;
       smoke.push({
         mesh: puff,
         phase: i / 4 + (building.paletteIndex % 5) * 0.06,
       });
+    }
+    const laundry = addLaundryLine(bakeryGroup, building);
+
+    // A tiny barrel or crate beside the bakery doorstep.
+    if ((building.paletteIndex + building.x + building.z) % 2 === 0) {
+      addCrate(bakeryGroup, -0.32, 0.015, 0.385, 0.88);
+    } else {
+      addBarrel(bakeryGroup, -0.32, 0.015, 0.385, 0.9);
     }
 
     return {
@@ -2609,6 +3199,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       spinSpeed: 0,
       smoke,
       smokeOrigin,
+      laundry,
     };
   };
 
@@ -2948,10 +3539,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   };
 
   // --- Tree builders -------------------------------------------------------
-  const leafMats = [mats.leafA, mats.leafB, mats.leafC];
   const blossomMats = [mats.flowerPink, mats.flowerCream, mats.flowerButter];
-  const pickLeaf = (rand: () => number): THREE.MeshStandardMaterial =>
-    leafMats[Math.floor(rand() * leafMats.length)]!;
 
   const addSketchTrunk = (
     tree: THREE.Group,
@@ -3015,130 +3603,97 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     });
   };
 
-  type FoliageTuftStyle = "horizontal" | "tilted" | "crossed" | "hanging";
+  type FoliageRole = 0 | 1 | 2;
 
-  const addFoliageTuft = (
+  const foliageMaterial = (role: FoliageRole): THREE.Material =>
+    role === 0
+      ? mats.foliageDeep
+      : role === 1
+        ? mats.foliageShade
+        : mats.foliageLit;
+
+  const addFoliageClump = (
     tree: THREE.Group,
     rand: () => number,
-    material: THREE.Material,
+    role: FoliageRole,
     position: readonly [number, number, number],
-    size: number,
-    style: FoliageTuftStyle,
-    aspectOverride?: number
+    scale: readonly [number, number, number],
+    lowDetail = false,
+    useSpray = false
   ): THREE.Mesh => {
-    const yaw = rand() * Math.PI * 2;
-    const jitter = (amount: number): number => (rand() - 0.5) * amount;
-    let rotX: number;
-    let rotZ: number;
-    switch (style) {
-      case "horizontal":
-        rotX = -Math.PI / 2 + jitter(0.42);
-        rotZ = jitter(0.28);
-        break;
-      case "tilted":
-        rotX = -Math.PI / 4 + jitter(0.5);
-        rotZ = jitter(0.36);
-        break;
-      case "hanging":
-        rotX = jitter(0.34);
-        rotZ = jitter(0.26);
-        break;
-      case "crossed":
-      default:
-        rotX = jitter(0.4);
-        rotZ = jitter(0.4);
-        break;
-    }
-    const aspect = aspectOverride ?? 0.82 + rand() * 0.3;
-    const mesh = addMesh(tree, foliageCardGeo, material, {
-      position,
-      scale: [size, size * aspect, size],
-      outline: false,
-    });
-    // Yaw around the vertical first so horizontal / 45° / crossed cards all
-    // fan around the crown instead of sharing one plane.
-    mesh.rotation.order = "YXZ";
-    mesh.rotation.set(rotX, yaw, rotZ);
-    return mesh;
-  };
-
-  const addCanopyCore = (
-    tree: THREE.Group,
-    rand: () => number,
-    position: readonly [number, number, number],
-    scale: readonly [number, number, number]
-  ): THREE.Mesh => {
-    const geometry =
-      canopyGeos[Math.floor(rand() * canopyGeos.length) % canopyGeos.length]!;
-    return addMesh(tree, geometry, mats.canopyCore, {
+    const pool = useSpray
+      ? canopySprayGeos
+      : lowDetail
+        ? canopyGeosLow
+        : canopyGeos;
+    const geometry = pool[Math.floor(rand() * pool.length) % pool.length]!;
+    return addMesh(tree, geometry, foliageMaterial(role), {
       position,
       rotation: [
+        (rand() - 0.5) * 0.46,
         rand() * Math.PI * 2,
-        rand() * Math.PI * 2,
-        rand() * Math.PI * 2,
+        (rand() - 0.5) * 0.46,
       ],
       scale,
       outline: false,
     });
   };
 
-  const buildShrub = (rand: () => number): THREE.Group => {
+  const buildShrub = (rand: () => number, lowDetail = false): THREE.Group => {
     const shrub = new THREE.Group();
     const scale = 0.72 + rand() * 0.48;
     shrub.scale.setScalar(scale);
     shrub.rotation.y = rand() * Math.PI * 2;
+    if (!lowDetail) {
+      addSketchTrunk(shrub, rand, 0.02, 0.038, 0.14, 0.07, [
+        (rand() - 0.5) * 0.08,
+        0,
+        (rand() - 0.5) * 0.12,
+      ]);
+    }
 
-    addSketchTrunk(shrub, rand, 0.024, 0.044, 0.18, 0.09, [
-      (rand() - 0.5) * 0.08,
-      0,
-      (rand() - 0.5) * 0.12,
-    ]);
-    for (let b = 0; b < 2; b += 1) {
-      addSketchBranch(
+    // Painted bush mass: darkest core, asymmetric cool lobes, sunlit crest.
+    addFoliageClump(shrub, rand, 0, [0, 0.15, 0], [0.18, 0.14, 0.17], lowDetail);
+    if (lowDetail) {
+      addFoliageClump(shrub, rand, 1, [0.11, 0.2, 0.04], [0.15, 0.12, 0.14], true);
+      addFoliageClump(shrub, rand, 2, [-0.04, 0.28, 0.04], [0.12, 0.1, 0.12], true);
+    } else {
+      addFoliageClump(shrub, rand, 1, [0.11, 0.2, 0.04], [0.15, 0.12, 0.14]);
+      addFoliageClump(shrub, rand, 1, [-0.12, 0.19, -0.05], [0.14, 0.11, 0.14]);
+      addFoliageClump(shrub, rand, 0, [-0.02, 0.18, 0.1], [0.12, 0.1, 0.12]);
+      addFoliageClump(shrub, rand, 2, [0.03, 0.29, 0.05], [0.13, 0.1, 0.12]);
+      addFoliageClump(
         shrub,
         rand,
-        0.11 + rand() * 0.05,
-        0.017,
-        [0, 0.09 + b * 0.03, 0],
-        [(rand() - 0.5) * 0.3, b * Math.PI + rand() * 0.8, 0.7 + rand() * 0.3]
+        1,
+        [0.17, 0.15, -0.06],
+        [0.09, 0.07, 0.09],
+        false,
+        true
       );
     }
-    const tuftCount = 9;
-    for (let i = 0; i < tuftCount; i += 1) {
-      const angle = (i / tuftCount) * Math.PI * 2 + rand() * 0.7;
-      const layer = i % 3;
-      const radius = layer === 2 ? 0.04 + rand() * 0.08 : 0.11 + rand() * 0.1;
-      const y = layer === 0 ? 0.11 + rand() * 0.05 : layer === 1 ? 0.19 + rand() * 0.05 : 0.24 + rand() * 0.05;
-      const style: FoliageTuftStyle =
-        layer === 2 ? "horizontal" : i % 3 === 0 ? "tilted" : i % 3 === 1 ? "crossed" : "horizontal";
-      addFoliageTuft(
-        shrub,
-        rand,
-        i === 0 ? mats.leafB : pickLeaf(rand),
-        [Math.cos(angle) * radius, y, Math.sin(angle) * radius],
-        0.23 + rand() * 0.09,
-        style
-      );
-    }
-    const blossomCount = 3 + Math.floor(rand() * 4);
-    for (let i = 0; i < blossomCount; i += 1) {
-      const angle = (i / blossomCount) * Math.PI * 2 + rand() * 0.7;
-      const radius = 0.10 + rand() * 0.17;
-      addMesh(shrub, flowerGeo, blossomMats[i % blossomMats.length]!, {
-        position: [
-          Math.cos(angle) * radius,
-          0.21 + rand() * 0.1,
-          Math.sin(angle) * radius,
-        ],
-        scale: 0.75 + rand() * 0.4,
-        outline: false,
-        castShadow: false,
-      });
+
+    if (!lowDetail) {
+      const blossomCount = 2 + Math.floor(rand() * 3);
+      for (let i = 0; i < blossomCount; i += 1) {
+        const angle = (i / blossomCount) * Math.PI * 2 + rand() * 0.7;
+        const radius = 0.08 + rand() * 0.12;
+        addMesh(shrub, flowerGeo, blossomMats[i % blossomMats.length]!, {
+          position: [
+            Math.cos(angle) * radius,
+            0.27 + rand() * 0.08,
+            Math.sin(angle) * radius,
+          ],
+          scale: 0.7 + rand() * 0.35,
+          outline: false,
+          castShadow: false,
+        });
+      }
     }
     return shrub;
   };
 
-  const buildWillow = (rand: () => number): THREE.Group => {
+  const buildWillow = (rand: () => number, lowDetail = false): THREE.Group => {
     const tree = new THREE.Group();
     const scale = 0.8 + rand() * 0.45;
     tree.scale.setScalar(scale);
@@ -3148,212 +3703,273 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       0,
       0.1 + (rand() - 0.5) * 0.08,
     ]);
-    // Arching weeping limbs.
-    for (let b = 0; b < 3; b += 1) {
-      addSketchBranch(
-        tree,
-        rand,
-        0.25 + rand() * 0.1,
-        0.02,
-        [0, 0.34 + b * 0.05, 0],
-        [
-          (rand() - 0.5) * 0.25,
-          b * ((Math.PI * 2) / 3) + rand() * 0.6,
-          0.9 + rand() * 0.45,
-        ]
-      );
+    if (!lowDetail) {
+      // Arching weeping limbs fanning out under the umbrella crown.
+      for (let b = 0; b < 4; b += 1) {
+        addSketchBranch(
+          tree,
+          rand,
+          0.24 + rand() * 0.12,
+          0.021 - b * 0.0015,
+          [0, 0.32 + b * 0.045, 0],
+          [
+            (rand() - 0.5) * 0.3,
+            b * ((Math.PI * 2) / 4) + rand() * 0.55,
+            0.82 + rand() * 0.48,
+          ]
+        );
+      }
     }
-    // Soft painterly inner canopy mass so no bald gaps show through the crown.
-    addCanopyCore(tree, rand, [0, 0.74, 0], [0.32, 0.26, 0.32]);
-    addCanopyCore(tree, rand, [0.14, 0.84, -0.08], [0.24, 0.2, 0.24]);
-    addCanopyCore(tree, rand, [-0.13, 0.88, 0.1], [0.22, 0.19, 0.22]);
-    // 8 lush overlapping upper crown cards in a full billowing dome.
-    const crownCount = 8;
-    for (let i = 0; i < crownCount; i += 1) {
-      const layer = i % 2;
-      const angle = i * 2.399963 + rand() * 0.45;
-      const radius = layer === 0 ? 0.16 + rand() * 0.12 : 0.08 + rand() * 0.1;
-      const style: FoliageTuftStyle =
-        i % 3 === 0 ? "horizontal" : i % 3 === 1 ? "tilted" : "crossed";
-      addFoliageTuft(
+
+    if (lowDetail) {
+      addFoliageClump(tree, rand, 0, [0, 0.69, 0], [0.34, 0.18, 0.3], true);
+      addFoliageClump(tree, rand, 1, [0.17, 0.75, 0.04], [0.22, 0.14, 0.2], true);
+      addFoliageClump(tree, rand, 1, [-0.15, 0.78, -0.05], [0.2, 0.13, 0.19], true);
+      addFoliageClump(tree, rand, 2, [0.03, 0.88, 0.02], [0.16, 0.11, 0.15], true);
+      addFoliageClump(tree, rand, 1, [0.26, 0.55, 0.08], [0.1, 0.19, 0.1], true);
+      addFoliageClump(tree, rand, 1, [-0.23, 0.54, -0.08], [0.09, 0.17, 0.09], true);
+      return tree;
+    }
+
+    // Deep flattened under-canopy so the crown reads as a broad umbrella.
+    addFoliageClump(tree, rand, 0, [0, 0.68, 0], [0.34, 0.17, 0.3]);
+    addFoliageClump(tree, rand, 0, [0.13, 0.74, -0.06], [0.24, 0.14, 0.21]);
+    // Cool shade lobes billowing asymmetrically around the rim.
+    for (let i = 0; i < 4; i += 1) {
+      const angle = (i / 4) * Math.PI * 2 + rand() * 0.5;
+      const radius = 0.17 + rand() * 0.09;
+      addFoliageClump(
         tree,
         rand,
-        i % 2 === 0 ? mats.willow : mats.leafC,
+        1,
         [
           Math.cos(angle) * radius,
-          (layer === 0 ? 0.74 : 0.88) + rand() * 0.08,
+          0.73 + rand() * 0.08,
           Math.sin(angle) * radius,
         ],
-        0.58 + rand() * 0.24,
-        style
+        [0.21 + rand() * 0.05, 0.13 + rand() * 0.03, 0.2 + rand() * 0.05]
       );
     }
-    // 5 weeping hanging leaf curtains draped around the rim.
-    const strandCount = 5;
-    for (let i = 0; i < strandCount; i += 1) {
-      const angle = (i / strandCount) * Math.PI * 2 + rand() * 0.35;
+    // Sunlit crest pads riding the upper crown.
+    for (let i = 0; i < 3; i += 1) {
+      const angle = i * 2.399963 + rand() * 0.6;
+      const radius = 0.07 + rand() * 0.13;
+      addFoliageClump(
+        tree,
+        rand,
+        2,
+        [
+          Math.cos(angle) * radius,
+          0.86 + rand() * 0.07,
+          Math.sin(angle) * radius,
+        ],
+        [0.16 + rand() * 0.04, 0.11 + rand() * 0.025, 0.15 + rand() * 0.04]
+      );
+    }
+    // Weeping hanging pads draped around the outer rim.
+    for (let i = 0; i < 4; i += 1) {
+      const angle = (i / 4) * Math.PI * 2 + rand() * 0.5;
       const radius = 0.24 + rand() * 0.08;
-      addFoliageTuft(
+      addFoliageClump(
         tree,
         rand,
-        i % 2 === 0 ? mats.willow : mats.leafC,
+        i % 2 === 0 ? 1 : 2,
         [
           Math.cos(angle) * radius,
-          0.52 + rand() * 0.1,
+          0.5 + rand() * 0.08,
           Math.sin(angle) * radius,
         ],
-        0.55 + rand() * 0.09,
-        "hanging",
-        1.35 + rand() * 0.3
+        [0.1 + rand() * 0.035, 0.19 + rand() * 0.065, 0.1 + rand() * 0.035]
+      );
+    }
+    // Feathery outer sprays to break the round silhouette.
+    for (let i = 0; i < 2; i += 1) {
+      const angle = i * 2.6 + rand() * 1.4;
+      const radius = 0.29 + rand() * 0.06;
+      addFoliageClump(
+        tree,
+        rand,
+        i === 0 ? 1 : 2,
+        [
+          Math.cos(angle) * radius,
+          0.66 + rand() * 0.12,
+          Math.sin(angle) * radius,
+        ],
+        [0.11 + rand() * 0.04, 0.06 + rand() * 0.02, 0.08 + rand() * 0.03],
+        false,
+        true
       );
     }
     return tree;
   };
 
-  const buildPine = (rand: () => number): THREE.Group => {
+  const buildPine = (rand: () => number, lowDetail = false): THREE.Group => {
     const tree = new THREE.Group();
     const scale = 0.8 + rand() * 0.45;
     tree.scale.setScalar(scale);
     tree.rotation.y = rand() * Math.PI * 2;
-    const leafMat = pickLeaf(rand);
-    const lowerMat = rand() < 0.5 ? mats.pine : leafMat;
     addSketchTrunk(tree, rand, 0.033, 0.066, 0.64, 0.29, [
       0.025,
       0,
       (rand() - 0.5) * 0.09,
     ]);
-    // Whorls of crooked uphill-reaching branches.
-    for (let b = 0; b < 3; b += 1) {
-      addSketchBranch(
-        tree,
-        rand,
-        0.2 - b * 0.03 + rand() * 0.04,
-        0.018 - b * 0.002,
-        [0, 0.36 + b * 0.13, 0],
-        [
-          (rand() - 0.5) * 0.25,
-          b * 2.1 + rand() * 0.7,
-          0.95 + rand() * 0.3,
-        ]
-      );
-    }
-    // Soft painterly inner canopy mass stacked down the conifer spine.
-    addCanopyCore(tree, rand, [0, 0.58, 0], [0.28, 0.22, 0.28]);
-    addCanopyCore(tree, rand, [0, 0.78, 0], [0.24, 0.19, 0.24]);
-    addCanopyCore(tree, rand, [0, 0.98, 0], [0.18, 0.17, 0.18]);
-    addCanopyCore(tree, rand, [0, 1.1, 0], [0.12, 0.13, 0.12]);
-    // 13 lush tapered tiers of generously overlapping leaf-cluster cards.
-    const tiers: Array<{
-      y: number;
-      radius: number;
-      count: number;
-      size: number;
-      mats: THREE.Material[];
-    }> = [
-      { y: 0.56, radius: 0.2, count: 4, size: 0.7, mats: [lowerMat, leafMat] },
-      { y: 0.77, radius: 0.16, count: 4, size: 0.62, mats: [leafMat, mats.pine] },
-      {
-        y: 0.97,
-        radius: 0.11,
-        count: 3,
-        size: 0.57,
-        mats: [mats.pine, mats.leafC, leafMat],
-      },
-      { y: 1.12, radius: 0.04, count: 2, size: 0.55, mats: [mats.leafC, mats.pine] },
-    ];
-    let cardIndex = 0;
-    for (const tier of tiers) {
-      for (let i = 0; i < tier.count; i += 1) {
-        const angle =
-          (i / tier.count) * Math.PI * 2 + cardIndex * 1.37 + rand() * 0.5;
-        const style: FoliageTuftStyle =
-          cardIndex % 4 === 0
-            ? "horizontal"
-            : cardIndex % 4 === 1
-              ? "tilted"
-              : cardIndex % 4 === 2
-                ? "crossed"
-                : "tilted";
-        addFoliageTuft(
+    if (!lowDetail) {
+      for (let b = 0; b < 3; b += 1) {
+        addSketchBranch(
           tree,
           rand,
-          tier.mats[cardIndex % tier.mats.length]!,
+          0.2 - b * 0.03 + rand() * 0.04,
+          0.018 - b * 0.002,
+          [0, 0.36 + b * 0.13, 0],
           [
-            Math.cos(angle) * tier.radius,
-            tier.y + (rand() - 0.5) * 0.05,
-            Math.sin(angle) * tier.radius,
-          ],
-          tier.size + rand() * 0.06,
-          style
+            (rand() - 0.5) * 0.25,
+            b * 2.1 + rand() * 0.7,
+            0.95 + rand() * 0.3,
+          ]
         );
-        cardIndex += 1;
       }
     }
+    // Stacked ragged conifer tiers (wobbled cones) instead of stacked balls.
+    const addTier = (
+      role: FoliageRole,
+      y: number,
+      radius: number,
+      height: number,
+      offsetX: number,
+      offsetZ: number
+    ): void => {
+      addMesh(tree, unitCone, foliageMaterial(role), {
+        position: [offsetX, y, offsetZ],
+        rotation: [
+          (rand() - 0.5) * 0.14,
+          rand() * Math.PI * 2,
+          (rand() - 0.5) * 0.14,
+        ],
+        scale: [radius, height, radius],
+        outline: false,
+      });
+    };
+    if (lowDetail) {
+      addTier(0, 0.55, 0.23, 0.32, -0.015, 0.01);
+      addTier(1, 0.8, 0.17, 0.28, 0.02, -0.015);
+      addTier(2, 1.02, 0.1, 0.24, 0, 0.015);
+      return tree;
+    }
+    addTier(0, 0.48, 0.25, 0.32, -0.02, 0.015);
+    addTier(0, 0.65, 0.22, 0.3, 0.035, -0.02);
+    addTier(1, 0.82, 0.18, 0.28, -0.025, 0.025);
+    addTier(1, 0.98, 0.13, 0.25, 0.02, -0.01);
+    addTier(2, 1.13, 0.08, 0.2, -0.01, 0.01);
+    // Asymmetric branch pads breaking the cone outline.
+    addFoliageClump(tree, rand, 1, [0.17, 0.56, 0.08], [0.11, 0.07, 0.1]);
+    addFoliageClump(tree, rand, 2, [-0.13, 0.74, -0.06], [0.1, 0.07, 0.09]);
     return tree;
   };
 
-  const buildOak = (rand: () => number): THREE.Group => {
+  const buildOak = (rand: () => number, lowDetail = false): THREE.Group => {
     const tree = new THREE.Group();
     const scale = 0.8 + rand() * 0.45;
     tree.scale.setScalar(scale);
     tree.rotation.y = rand() * Math.PI * 2;
-    const mainMat = rand() < 0.5 ? mats.leafA : mats.leafB;
-    const highlightMat = rand() < 0.5 ? mats.leafC : mats.leafB;
     addSketchTrunk(tree, rand, 0.055, 0.088, 0.52, 0.23, [
       (rand() - 0.5) * 0.08,
       0,
       0.06 + (rand() - 0.5) * 0.12,
     ]);
-    // Crooked, wildly angled limbs reaching into the leafy crown.
-    for (let b = 0; b < 3; b += 1) {
-      addSketchBranch(
+    if (!lowDetail) {
+      // Crooked, wildly angled limbs reaching into the leafy crown.
+      for (let b = 0; b < 4; b += 1) {
+        addSketchBranch(
+          tree,
+          rand,
+          0.26 + rand() * 0.11,
+          0.024 - b * 0.0025,
+          [0, 0.29 + b * 0.045, 0],
+          [
+            (rand() - 0.5) * 0.34,
+            b * 1.75 + rand() * 0.9,
+            0.62 + rand() * 0.35,
+          ]
+        );
+      }
+    }
+    const crownX = (rand() - 0.5) * 0.12;
+    const crownZ = (rand() - 0.5) * 0.12;
+    if (lowDetail) {
+      addFoliageClump(tree, rand, 0, [crownX - 0.05, 0.73, crownZ], [0.3, 0.22, 0.28], true);
+      addFoliageClump(tree, rand, 1, [crownX + 0.17, 0.76, crownZ + 0.04], [0.21, 0.16, 0.2], true);
+      addFoliageClump(tree, rand, 1, [crownX - 0.17, 0.8, crownZ - 0.06], [0.19, 0.15, 0.2], true);
+      addFoliageClump(tree, rand, 2, [crownX + 0.07, 0.93, crownZ - 0.02], [0.17, 0.13, 0.16], true);
+      addFoliageClump(tree, rand, 2, [crownX - 0.09, 0.95, crownZ + 0.06], [0.13, 0.1, 0.13], true);
+      addFoliageClump(tree, rand, 1, [crownX + 0.25, 0.64, crownZ + 0.1], [0.12, 0.13, 0.12], true);
+      return tree;
+    }
+    // Deep inner crown mass, offset to break the lollipop symmetry.
+    addFoliageClump(tree, rand, 0, [crownX - 0.04, 0.72, crownZ + 0.02], [0.31, 0.24, 0.29]);
+    addFoliageClump(tree, rand, 0, [crownX + 0.13, 0.77, crownZ - 0.06], [0.23, 0.18, 0.22]);
+    // Cool shade crown lobes ringing the mass asymmetrically.
+    for (let i = 0; i < 4; i += 1) {
+      const angle = (i / 4) * Math.PI * 2 + rand() * 0.55;
+      const radius = 0.17 + rand() * 0.08;
+      addFoliageClump(
         tree,
         rand,
-        0.26 + rand() * 0.11,
-        0.024 - b * 0.003,
-        [0, 0.29 + b * 0.055, 0],
+        1,
         [
-          (rand() - 0.5) * 0.32,
-          b * 2.3 + rand() * 0.9,
-          0.62 + rand() * 0.35,
-        ]
+          crownX + Math.cos(angle) * radius,
+          0.78 + rand() * 0.09,
+          crownZ + Math.sin(angle) * radius,
+        ],
+        [0.21 + rand() * 0.05, 0.16 + rand() * 0.04, 0.2 + rand() * 0.05]
       );
     }
-    // Soft painterly inner canopy mass filling the heart of the crown.
-    addCanopyCore(tree, rand, [0, 0.78, 0], [0.36, 0.3, 0.36]);
-    addCanopyCore(tree, rand, [0.15, 0.86, 0.08], [0.26, 0.22, 0.26]);
-    addCanopyCore(tree, rand, [-0.16, 0.84, -0.1], [0.25, 0.22, 0.25]);
-    addCanopyCore(tree, rand, [0.02, 0.97, -0.05], [0.22, 0.2, 0.22]);
-    // 13 large, generously overlapping leaf-cluster cards around the crown.
-    const tuftCount = 13;
-    for (let i = 0; i < tuftCount; i += 1) {
-      const layer = i % 3;
-      const azimuth = i * 2.399963 + rand() * 0.5;
-      const ringRadius =
-        layer === 2 ? 0.1 + rand() * 0.12 : 0.2 + rand() * 0.13;
-      const y =
-        layer === 0
-          ? 0.6 + rand() * 0.1
-          : layer === 1
-            ? 0.78 + rand() * 0.11
-            : 0.94 + rand() * 0.08;
-      const style: FoliageTuftStyle =
-        layer === 2
-          ? "horizontal"
-          : i % 3 === 0
-            ? "horizontal"
-            : i % 3 === 1
-              ? "tilted"
-              : "crossed";
-      const material =
-        i === 0 ? mainMat : i % 4 === 0 ? highlightMat : pickLeaf(rand);
-      addFoliageTuft(
+    // Sunlit outer/top clumps clustered toward the warm side.
+    for (let i = 0; i < 4; i += 1) {
+      const angle = i * 2.399963 + rand() * 0.5;
+      const radius = 0.08 + rand() * 0.15;
+      addFoliageClump(
         tree,
         rand,
-        material,
-        [Math.cos(azimuth) * ringRadius, y, Math.sin(azimuth) * ringRadius],
-        0.58 + rand() * 0.26,
-        style
+        2,
+        [
+          crownX + Math.cos(angle) * radius,
+          0.9 + rand() * 0.1,
+          crownZ + Math.sin(angle) * radius,
+        ],
+        [0.16 + rand() * 0.045, 0.12 + rand() * 0.035, 0.15 + rand() * 0.045]
+      );
+    }
+    // Low skirt clumps and feathery outer sprays soften the silhouette edge.
+    for (let i = 0; i < 2; i += 1) {
+      const angle = rand() * Math.PI * 2;
+      const radius = 0.24 + rand() * 0.06;
+      addFoliageClump(
+        tree,
+        rand,
+        i === 0 ? 0 : 1,
+        [
+          crownX + Math.cos(angle) * radius,
+          0.56 + rand() * 0.07,
+          crownZ + Math.sin(angle) * radius,
+        ],
+        [0.14 + rand() * 0.04, 0.11 + rand() * 0.035, 0.13 + rand() * 0.04]
+      );
+    }
+    for (let i = 0; i < 2; i += 1) {
+      const angle = i * 2.7 + rand() * 1.6;
+      const radius = 0.28 + rand() * 0.06;
+      addFoliageClump(
+        tree,
+        rand,
+        i === 0 ? 1 : 2,
+        [
+          crownX + Math.cos(angle) * radius,
+          0.7 + rand() * 0.14,
+          crownZ + Math.sin(angle) * radius,
+        ],
+        [0.11 + rand() * 0.04, 0.065 + rand() * 0.025, 0.085 + rand() * 0.03],
+        false,
+        true
       );
     }
     return tree;
@@ -3375,30 +3991,34 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     const cellKinds = new Array<TerrainKind>(cellCount);
     const colorScratch = new THREE.Color();
     const washScratch = new THREE.Color();
-    // Vertex washes carry the luminous watercolor pigments directly now that
-    // no tiled rock map is multiplied across the meadow.
-    const waterColor = new THREE.Color("#5b8fa3");
-    const bankColor = new THREE.Color("#e7d8ba");
-    const meadowColorA = new THREE.Color("#83a963");
-    const meadowColorB = new THREE.Color("#9abd76");
-    // Organic meadow clearings + damp hollows (Beatrix Potter washes).
-    const meadowButterColor = new THREE.Color("#c9b872");
-    const meadowOchreColor = new THREE.Color("#bea967");
-    const meadowSageColor = new THREE.Color("#7b9a73");
-    const hillColorA = new THREE.Color("#8fa564");
-    const hillColorB = new THREE.Color("#9c9c76");
-    const hillHeatherColor = new THREE.Color("#a396a8");
-    const dampMossColor = new THREE.Color("#6f8b63");
-    const dampUmberColor = new THREE.Color("#8d7e5d");
-    const dryGrassColor = new THREE.Color("#bdb27a");
-    const cliffColorA = new THREE.Color("#d2ba92");
-    const cliffColorB = new THREE.Color("#bfa47a");
+    // Vertex washes read from the shared painted palette: every terrain kind
+    // mixes between one lit and one shade pigment so the island stays a single
+    // harmonised picture instead of many unrelated greens.
+    const waterLit = new THREE.Color(PAINTED_PALETTE.water.lit);
+    const waterShade = new THREE.Color(PAINTED_PALETTE.water.shade);
+    const bankLit = new THREE.Color(PAINTED_PALETTE.bank.lit);
+    const bankShade = new THREE.Color(PAINTED_PALETTE.bank.shade);
+    const meadowLit = new THREE.Color(PAINTED_PALETTE.meadow.lit);
+    const meadowShade = new THREE.Color(PAINTED_PALETTE.meadow.shade);
+    const hillLit = new THREE.Color(PAINTED_PALETTE.hill.lit);
+    const hillShade = new THREE.Color(PAINTED_PALETTE.hill.shade);
+    const hillDryLit = new THREE.Color(
+      mixPaintedHex(PAINTED_PALETTE.hill.lit, PAINTED_PALETTE.plaster.lit, 0.22)
+    );
+    const stoneLit = new THREE.Color(PAINTED_PALETTE.stone.lit);
+    const stoneShade = new THREE.Color(PAINTED_PALETTE.stone.shade);
     // Damp wet-sand / pebble bank lip where land meets water.
-    const wetSandColor = new THREE.Color("#b39a74");
-    const pebbleColor = new THREE.Color("#94836a");
+    const wetSandColor = new THREE.Color(
+      mixPaintedHex(PAINTED_PALETTE.bank.shade, PAINTED_PALETTE.stone.shade, 0.22)
+    );
+    const pebbleColor = new THREE.Color(
+      mixPaintedHex(PAINTED_PALETTE.stone.shade, PAINTED_PALETTE.bank.shade, 0.28)
+    );
     // Cool pooled pigment for the carved brook bed beneath the water plane.
-    const waterBedColor = new THREE.Color("#4d8195");
-    const waterBedDeepColor = new THREE.Color("#3f6f83");
+    const waterBedColor = waterShade.clone();
+    const waterBedDeepColor = new THREE.Color(
+      mixPaintedHex(PAINTED_PALETTE.water.shade, PAINTED_PALETTE.slate.shade, 0.35)
+    );
 
     for (let z = 0; z < size; z += 1) {
       for (let x = 0; x < size; x += 1) {
@@ -3409,68 +4029,36 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         cellHeights[index] = terrainCellHeight(kind, x, z, phase);
         if (kind === "water") {
           colorScratch
-            .copy(waterColor)
-            .lerp(waterBedDeepColor, terrainWashNoise(x * 0.5, z * 0.5, seed, 0x21) * 0.22);
+            .copy(waterLit)
+            .lerp(
+              waterShade,
+              terrainWashNoise(x * 0.5, z * 0.5, seed, 0x21) * 0.42
+            );
         } else if (kind === "bank") {
           const bankWash = terrainWashNoise(x * 0.35, z * 0.35, seed, 0x22);
-          colorScratch.copy(bankColor).lerp(wetSandColor, bankWash * 0.28);
+          colorScratch
+            .copy(bankLit)
+            .lerp(bankShade, bankWash)
+            .lerp(wetSandColor, 0.18 + bankWash * 0.12);
         } else if (kind === "hill") {
-          const hillWash = terrainWashFbm(x * 0.24 + 2.1, z * 0.24 - 1.4, seed, 0x23);
-          const heatherWash = terrainWashNoise(x * 0.5 - 4.6, z * 0.5 + 3.7, seed, 0x24);
-          colorScratch.copy(hillColorA).lerp(hillColorB, hillWash);
-          if (heatherWash > 0.54) {
-            colorScratch.lerp(
-              hillHeatherColor,
-              ((heatherWash - 0.54) / 0.46) * 0.42
-            );
-          }
-          colorScratch.lerp(dryGrassColor, THREE.MathUtils.smoothstep(hillWash, 0.55, 0.9) * 0.3);
+          const hillWash = terrainWashFbm(
+            x * 0.24 + 2.1,
+            z * 0.24 - 1.4,
+            seed,
+            0x23
+          );
+          const hillPool = THREE.MathUtils.smoothstep(hillWash, 0.34, 0.68);
+          colorScratch.copy(hillShade).lerp(hillLit, 0.2 + hillPool * 0.6);
         } else {
-          const t =
-            0.5 +
-            0.5 *
-              Math.sin(
-                x * 0.93 + z * 0.71 + phase + Math.sin((x + z * 0.6) * 0.37) * 1.3
-              );
-          colorScratch.copy(meadowColorA).lerp(meadowColorB, t);
-          const clearingWash = terrainWashFbm(
-            x * 0.2 + 4.3,
-            z * 0.2 - 2.6,
+          const shadeField = terrainWashFbm(
+            x * 0.22 + 4.3,
+            z * 0.22 - 2.6,
             seed,
             0x25
           );
-          const hollowWash = terrainWashFbm(
-            x * 0.26 - 7.1,
-            z * 0.26 + 5.4,
-            seed,
-            0x26
-          );
-          const clearing = THREE.MathUtils.smoothstep(clearingWash, 0.52, 0.82);
-          if (clearing > 0.001) {
-            const butterMix = terrainWashNoise(
-              x * 0.46 + 1.7,
-              z * 0.46 + 6.2,
-              seed,
-              0x27
-            );
-            washScratch
-              .copy(meadowButterColor)
-              .lerp(meadowOchreColor, butterMix * 0.8);
-            colorScratch.lerp(washScratch, clearing * 0.46);
-          }
-          const hollow = THREE.MathUtils.smoothstep(hollowWash, 0.5, 0.8);
-          if (hollow > 0.001) {
-            const mossMix = terrainWashNoise(
-              x * 0.52 - 3.3,
-              z * 0.52 + 1.9,
-              seed,
-              0x28
-            );
-            washScratch
-              .copy(meadowSageColor)
-              .lerp(dampMossColor, mossMix * 0.55);
-            colorScratch.lerp(washScratch, hollow * 0.42);
-          }
+          colorScratch
+            .copy(meadowLit)
+            .lerp(meadowShade, THREE.MathUtils.smoothstep(shadeField, 0.34, 0.68));
         }
         cellColors[index * 3] = colorScratch.r;
         cellColors[index * 3 + 1] = colorScratch.g;
@@ -3496,6 +4084,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     const shoreLipMasks = new Float32Array(position.count);
     const hillBlends = new Float32Array(position.count);
     const dampMasks = new Float32Array(position.count);
+    const waterCoverages = new Float32Array(position.count);
     const sigmaDenom = 2 * TERRAIN_SAMPLE_SIGMA * TERRAIN_SAMPLE_SIGMA;
     const shoreSigmaDenom = 2 * SHORE_SAMPLE_SIGMA * SHORE_SAMPLE_SIGMA;
 
@@ -3588,21 +4177,23 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           1 - (waterWeight + bankWeight) / weightSum
         );
         waterMasks[i] = sample.waterMask;
+        waterCoverages[i] = sample.waterCoverage;
         shoreLipMasks[i] =
           (1 - sample.waterMask) *
-          THREE.MathUtils.smoothstep(sample.waterCoverage, 0.05, 0.28);
+          THREE.MathUtils.smoothstep(sample.waterCoverage, 0.03, 0.32);
         hillBlends[i] = sample.cliffCurve;
-        const nearWater = (bankWeight + waterWeight * 0.65) / weightSum;
+        const nearWater = (bankWeight + waterWeight * 0.7) / weightSum;
         dampMasks[i] =
-          THREE.MathUtils.smoothstep(nearWater, 0.1, 0.46) *
+          THREE.MathUtils.smoothstep(nearWater, 0.08, 0.44) *
           (1 - sample.waterMask);
       } else {
         position.setY(i, MEADOW_CELL_HEIGHT);
-        vertexColors[i * 3] = meadowColorA.r;
-        vertexColors[i * 3 + 1] = meadowColorA.g;
-        vertexColors[i * 3 + 2] = meadowColorA.b;
+        vertexColors[i * 3] = meadowLit.r;
+        vertexColors[i * 3 + 1] = meadowLit.g;
+        vertexColors[i * 3 + 2] = meadowLit.b;
         landMask[i] = 1;
         waterMasks[i] = 0;
+        waterCoverages[i] = 0;
         shoreLipMasks[i] = 0;
         hillBlends[i] = 0;
         dampMasks[i] = 0;
@@ -3630,103 +4221,59 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       const visibleLand = 1 - waterMasks[i]!;
 
       if (land > 0.001) {
-        // Broad sunlit buttercup / ochre meadow clearing wash.
-        const clearingNoise = terrainWashFbm(
-          vx * 0.32 + 2.7,
-          vz * 0.32 - 1.9,
-          seed,
-          0x31
-        );
-        const clearingStrength =
-          THREE.MathUtils.smoothstep(clearingNoise, 0.54, 0.82) * 0.42 * land;
-        if (clearingStrength > 0.001) {
-          const butterMix = terrainWashNoise(
-            vx * 0.58 + 5.1,
-            vz * 0.58 + 2.3,
-            seed,
-            0x32
-          );
-          washScratch
-            .copy(meadowButterColor)
-            .lerp(meadowOchreColor, butterMix * 0.78);
-          r = THREE.MathUtils.lerp(r, washScratch.r, clearingStrength);
-          g = THREE.MathUtils.lerp(g, washScratch.g, clearingStrength);
-          b = THREE.MathUtils.lerp(b, washScratch.b, clearingStrength);
-        }
-
-        // Cool sage / mossy hollows pooling between sunlit rises.
-        const hollowNoise = terrainWashFbm(
-          vx * 0.27 - 6.4,
-          vz * 0.27 + 8.1,
-          seed,
-          0x33
-        );
-        const hollowStrength =
-          THREE.MathUtils.smoothstep(hollowNoise, 0.5, 0.8) * 0.38 * land;
-        if (hollowStrength > 0.001) {
-          const mossMix = terrainWashNoise(
-            vx * 0.7 - 3.3,
-            vz * 0.7 + 6.2,
-            seed,
-            0x34
-          );
-          washScratch
-            .copy(meadowSageColor)
-            .lerp(dampMossColor, mossMix * 0.55);
-          r = THREE.MathUtils.lerp(r, washScratch.r, hollowStrength);
-          g = THREE.MathUtils.lerp(g, washScratch.g, hollowStrength);
-          b = THREE.MathUtils.lerp(b, washScratch.b, hollowStrength);
-        }
-
-        // Soft heather / olive washes + sun-baked dry grass on high hilltops.
+        // Hill crests lift toward the shared lit hill pigment while their
+        // lower slopes rest in the cool shade tone.
         const hillBlend = hillBlends[i]!;
         if (hillBlend > 0.001) {
-          const hillNoise = terrainWashFbm(
-            vx * 0.42 + 1.5,
-            vz * 0.42 + 4.9,
-            seed,
-            0x35
-          );
-          const heatherTint = terrainWashNoise(
-            vx * 0.85 - 2.1,
-            vz * 0.85 + 1.4,
-            seed,
-            0x36
-          );
-          washScratch.copy(hillColorA).lerp(hillColorB, hillNoise);
-          if (heatherTint > 0.56) {
-            washScratch.lerp(
-              hillHeatherColor,
-              ((heatherTint - 0.56) / 0.44) * 0.42
-            );
+          const crest =
+            THREE.MathUtils.smoothstep(position.getY(i), 0.78, 1.06) *
+            hillBlend *
+            land;
+          if (crest > 0.001) {
+            r = THREE.MathUtils.lerp(r, hillLit.r, crest * 0.32);
+            g = THREE.MathUtils.lerp(g, hillLit.g, crest * 0.32);
+            b = THREE.MathUtils.lerp(b, hillLit.b, crest * 0.32);
           }
-          const hilltopDry = THREE.MathUtils.smoothstep(
-            position.getY(i),
-            0.72,
-            1.04
+          // Broken wash: pooled cool hollows, sunlit dry-brush ridges and
+          // streaked pigment so each knoll keeps painted form in every season.
+          const hillPatch = terrainWashFbm(
+            vx * 0.72 + 5.3,
+            vz * 0.72 - 2.1,
+            seed,
+            0x43
           );
-          if (hilltopDry > 0.001) {
-            washScratch.lerp(dryGrassColor, hilltopDry * 0.36);
+          const hillDry = terrainWashFbm(
+            vx * 1.55 - 3.7,
+            vz * 0.82 + 6.9,
+            seed,
+            0x47
+          );
+          const hillPool = THREE.MathUtils.smoothstep(hillPatch, 0.3, 0.72);
+          const dryBrush = THREE.MathUtils.smoothstep(hillDry, 0.55, 0.86);
+          colorScratch.copy(hillShade).lerp(hillLit, 0.18 + hillPool * 0.62);
+          const hillWashWeight = hillBlend * land * 0.42;
+          r = THREE.MathUtils.lerp(r, colorScratch.r, hillWashWeight);
+          g = THREE.MathUtils.lerp(g, colorScratch.g, hillWashWeight);
+          b = THREE.MathUtils.lerp(b, colorScratch.b, hillWashWeight);
+          if (dryBrush > 0.001) {
+            const streakWeight = dryBrush * hillBlend * land * 0.26;
+            r = THREE.MathUtils.lerp(r, hillDryLit.r, streakWeight);
+            g = THREE.MathUtils.lerp(g, hillDryLit.g, streakWeight);
+            b = THREE.MathUtils.lerp(b, hillDryLit.b, streakWeight);
           }
-          const hillStrength = Math.min(1, hillBlend * 0.46) * land;
-          r = THREE.MathUtils.lerp(r, washScratch.r, hillStrength);
-          g = THREE.MathUtils.lerp(g, washScratch.g, hillStrength);
-          b = THREE.MathUtils.lerp(b, washScratch.b, hillStrength);
         }
       }
 
-      // Moisture-aware damp moss / umber staining near brook banks.
+      // Moisture pulls banks gently toward the shared cool bank shade.
       const damp = dampMasks[i]! * visibleLand;
       if (damp > 0.001) {
-        const dampNoise = terrainWashFbm(
+        const dampNoise = terrainWashNoise(
           vx * 0.86 + 7.7,
           vz * 0.86 - 4.1,
           seed,
           0x37
         );
-        washScratch
-          .copy(dampMossColor)
-          .lerp(dampUmberColor, THREE.MathUtils.smoothstep(dampNoise, 0.36, 0.74));
+        washScratch.copy(bankShade).lerp(stoneShade, dampNoise * 0.28);
         const dampStrength = damp * 0.4;
         r = THREE.MathUtils.lerp(r, washScratch.r, dampStrength);
         g = THREE.MathUtils.lerp(g, washScratch.g, dampStrength);
@@ -3743,7 +4290,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
                 phase * 0.7 +
                 Math.sin((vx - vz) * 0.55) * 1.1
             );
-        colorScratch.copy(cliffColorA).lerp(cliffColorB, t);
+        colorScratch.copy(stoneLit).lerp(stoneShade, t);
         r = THREE.MathUtils.lerp(r, colorScratch.r, cliffBlend);
         g = THREE.MathUtils.lerp(g, colorScratch.g, cliffBlend);
         b = THREE.MathUtils.lerp(b, colorScratch.b, cliffBlend);
@@ -3760,8 +4307,19 @@ export function createVillageMeshLayer(): VillageMeshLayer {
                 phase * 2.1 +
                 Math.sin(vx * 5.3 - vz * 6.7) * 1.4
             );
-        colorScratch.copy(wetSandColor).lerp(pebbleColor, pebbleMix * 0.55);
-        const lipBlend = Math.min(1, shoreLip * 0.94);
+        // Fine pebble stipple breaks the damp sand lip into painted flecks.
+        const pebbleSpeckle = THREE.MathUtils.smoothstep(
+          terrainWashNoise(vx * 5.2 + 2.3, vz * 5.2 - 4.1, seed, 0x54),
+          0.56,
+          0.8
+        );
+        colorScratch
+          .copy(wetSandColor)
+          .lerp(
+            pebbleColor,
+            Math.min(1, pebbleMix * 0.5 + pebbleSpeckle * 0.45)
+          );
+        const lipBlend = Math.min(1, shoreLip * 0.98);
         r = THREE.MathUtils.lerp(r, colorScratch.r, lipBlend);
         g = THREE.MathUtils.lerp(g, colorScratch.g, lipBlend);
         b = THREE.MathUtils.lerp(b, colorScratch.b, lipBlend);
@@ -3917,7 +4475,237 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       });
     };
 
-    // Painterly brook currents, soft bank-edge foam, river stones and reeds.
+    // --- Painted foam brush strokes (batched into one transparent mesh) ----
+    // Each stroke is a soft tapered ribbon with per-vertex alpha that fades
+    // across its width and ends, so shoreline foam reads as a cream wash
+    // hugging the bank rather than a row of hard white dashes.
+    const foamPositions: number[] = [];
+    const foamColors: number[] = [];
+    const foamIndices: number[] = [];
+    const foamAcross = [-1, -0.35, 0.35, 1];
+    const foamAcrossAlpha = [0, 0.9, 0.9, 0];
+    const foamCols = foamAcross.length;
+    const foamRows = 7;
+    const addFoamRibbon = (
+      startX: number,
+      startZ: number,
+      endX: number,
+      endZ: number,
+      controlX: number,
+      controlZ: number,
+      halfWidth: number,
+      alpha: number,
+      y: number,
+      taper = 0.58
+    ): void => {
+      const baseVertex = foamPositions.length / 3;
+      for (let row = 0; row <= foamRows; row += 1) {
+        const t = row / foamRows;
+        const omt = 1 - t;
+        const px =
+          omt * omt * startX + 2 * omt * t * controlX + t * t * endX;
+        const pz =
+          omt * omt * startZ + 2 * omt * t * controlZ + t * t * endZ;
+        const tx =
+          2 * omt * (controlX - startX) + 2 * t * (endX - controlX);
+        const tz =
+          2 * omt * (controlZ - startZ) + 2 * t * (endZ - controlZ);
+        const tangentLength = Math.hypot(tx, tz) || 1;
+        const nx = -tz / tangentLength;
+        const nz = tx / tangentLength;
+        const alongFade = Math.pow(Math.sin(Math.PI * t), taper);
+        const width = halfWidth * (0.4 + 0.6 * alongFade);
+        for (let col = 0; col < foamCols; col += 1) {
+          const across = foamAcross[col]!;
+          foamPositions.push(
+            px + nx * across * width,
+            y,
+            pz + nz * across * width
+          );
+          const a = alpha * alongFade * foamAcrossAlpha[col]!;
+          foamColors.push(1, 0.985, 0.945, a);
+        }
+      }
+      for (let row = 0; row < foamRows; row += 1) {
+        for (let col = 0; col < foamCols - 1; col += 1) {
+          const a = baseVertex + row * foamCols + col;
+          const b = a + 1;
+          const c = a + foamCols;
+          const d = c + 1;
+          foamIndices.push(a, b, c, b, d, c);
+        }
+      }
+    };
+
+    // --- Contour-hugging painted foam along every smooth shoreline --------
+    // Extract iso-contours from the same water-coverage lattice that sculpts
+    // the banks, then paint tapered cream strokes just inside the water edge.
+    const contourCols = segments + 1;
+    const contourStep = TILE_SIZE / TERRAIN_MESH_SEGMENTS_PER_TILE;
+    const contourOrigin = -(offset + 0.5 * TILE_SIZE);
+    const coverageGrid = new Float32Array(contourCols * contourCols);
+    for (let i = 0; i < position.count; i += 1) {
+      const k = Math.round((position.getX(i) - contourOrigin) / contourStep);
+      const j = Math.round((position.getZ(i) - contourOrigin) / contourStep);
+      if (k >= 0 && k < contourCols && j >= 0 && j < contourCols) {
+        coverageGrid[j * contourCols + k] = waterCoverages[i] ?? 0;
+      }
+    }
+    const sampleCoverage = (wx: number, wz: number): number => {
+      const fx = (wx - contourOrigin) / contourStep;
+      const fz = (wz - contourOrigin) / contourStep;
+      const x0 = Math.max(0, Math.min(contourCols - 1, Math.floor(fx)));
+      const z0 = Math.max(0, Math.min(contourCols - 1, Math.floor(fz)));
+      const x1 = Math.min(contourCols - 1, x0 + 1);
+      const z1 = Math.min(contourCols - 1, z0 + 1);
+      const tx = Math.max(0, Math.min(1, fx - x0));
+      const tz = Math.max(0, Math.min(1, fz - z0));
+      const v00 = coverageGrid[z0 * contourCols + x0] ?? 0;
+      const v10 = coverageGrid[z0 * contourCols + x1] ?? 0;
+      const v01 = coverageGrid[z1 * contourCols + x0] ?? 0;
+      const v11 = coverageGrid[z1 * contourCols + x1] ?? 0;
+      return (
+        (v00 * (1 - tx) + v10 * tx) * (1 - tz) +
+        (v01 * (1 - tx) + v11 * tx) * tz
+      );
+    };
+    const waterSideNormal = (wx: number, wz: number): [number, number] => {
+      const eps = contourStep;
+      const dx =
+        sampleCoverage(wx + eps, wz) - sampleCoverage(wx - eps, wz);
+      const dz =
+        sampleCoverage(wx, wz + eps) - sampleCoverage(wx, wz - eps);
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-5) return [0, 0];
+      return [dx / len, dz / len];
+    };
+    const shoreContours = extractShoreContours(
+      coverageGrid,
+      contourCols,
+      SHORE_FOAM_COVERAGE,
+      contourOrigin,
+      contourStep
+    );
+    for (let contourIndex = 0; contourIndex < shoreContours.length; contourIndex += 1) {
+      const contour = shoreContours[contourIndex]!;
+      if (contour.length < 2) continue;
+      const cumulative: number[] = [0];
+      for (let i = 1; i < contour.length; i += 1) {
+        const prev = contour[i - 1]!;
+        const cur = contour[i]!;
+        cumulative.push(
+          cumulative[i - 1]! + Math.hypot(cur.x - prev.x, cur.z - prev.z)
+        );
+      }
+      const totalLength = cumulative[cumulative.length - 1]!;
+      if (totalLength < 0.32) continue;
+      const pointAt = (s: number): readonly [number, number] => {
+        const dist = Math.max(0, Math.min(totalLength, s));
+        let lo = 0;
+        let hi = cumulative.length - 1;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >> 1;
+          if (cumulative[mid]! <= dist) lo = mid;
+          else hi = mid;
+        }
+        const a = contour[lo]!;
+        const b = contour[hi]!;
+        const span = cumulative[hi]! - cumulative[lo]!;
+        const t = span > 1e-6 ? (dist - cumulative[lo]!) / span : 0;
+        return [a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t];
+      };
+      let cursor = 0.05;
+      while (cursor < totalLength - 0.08) {
+        const cursorPoint = pointAt(cursor);
+        const strokeRand = mulberry32(
+          hashCellInt(
+            Math.round(cursorPoint[0] * 17),
+            Math.round(cursorPoint[1] * 17),
+            state.seed,
+            0x5b0
+          ) >>> 0
+        );
+        const skip = strokeRand();
+        const strokeLength = Math.min(
+          0.34 + strokeRand() * 0.5,
+          totalLength - cursor
+        );
+        const gap = 0.14 + strokeRand() * 0.34;
+        if (skip > 0.16 && strokeLength > 0.18) {
+          const s0 = cursor;
+          const sm = cursor + strokeLength * 0.5;
+          const s1 = cursor + strokeLength;
+          const p0 = pointAt(s0);
+          const pm = pointAt(sm);
+          const p1 = pointAt(s1);
+          const n0 = waterSideNormal(p0[0], p0[1]);
+          const nm = waterSideNormal(pm[0], pm[1]);
+          const n1 = waterSideNormal(p1[0], p1[1]);
+          const startX = p0[0] + n0[0] * (0.028 + strokeRand() * 0.03);
+          const startZ = p0[1] + n0[1] * (0.028 + strokeRand() * 0.03);
+          const midInset = 0.05 + strokeRand() * 0.06;
+          const midX = pm[0] + nm[0] * midInset;
+          const midZ = pm[1] + nm[1] * midInset;
+          const endX = p1[0] + n1[0] * (0.028 + strokeRand() * 0.03);
+          const endZ = p1[1] + n1[1] * (0.028 + strokeRand() * 0.03);
+          const bulge = 0.015 + strokeRand() * 0.035;
+          const bowX = midX + nm[0] * bulge * 0.5;
+          const bowZ = midZ + nm[1] * bulge * 0.5;
+          addFoamRibbon(
+            startX,
+            startZ,
+            endX,
+            endZ,
+            2 * bowX - 0.5 * (startX + endX),
+            2 * bowZ - 0.5 * (startZ + endZ),
+            0.026 + strokeRand() * 0.03,
+            0.5 + strokeRand() * 0.34,
+            WATER_PLANE_Y + 0.02,
+            0.62
+          );
+          if (strokeRand() < 0.3) {
+            const wispStart = Math.min(
+              totalLength,
+              s0 + strokeLength * (0.2 + strokeRand() * 0.35)
+            );
+            const wispEnd = Math.min(
+              totalLength,
+              wispStart + strokeLength * 0.5
+            );
+            if (wispEnd - wispStart > 0.15) {
+              const a = pointAt(wispStart);
+              const b = pointAt(wispEnd);
+              const ma = pointAt((wispStart + wispEnd) * 0.5);
+              const na = waterSideNormal(a[0], a[1]);
+              const nm2 = waterSideNormal(ma[0], ma[1]);
+              const nb = waterSideNormal(b[0], b[1]);
+              const inner = 0.11 + strokeRand() * 0.06;
+              const ax = a[0] + na[0] * inner;
+              const az = a[1] + na[1] * inner;
+              const mx = ma[0] + nm2[0] * inner;
+              const mz = ma[1] + nm2[1] * inner;
+              const bx = b[0] + nb[0] * inner;
+              const bz = b[1] + nb[1] * inner;
+              addFoamRibbon(
+                ax,
+                az,
+                bx,
+                bz,
+                2 * mx - 0.5 * (ax + bx),
+                2 * mz - 0.5 * (az + bz),
+                0.016 + strokeRand() * 0.016,
+                0.3 + strokeRand() * 0.22,
+                WATER_PLANE_Y + 0.014,
+                0.7
+              );
+            }
+          }
+        }
+        cursor += strokeLength + gap;
+      }
+    }
+
+    // Painterly brook currents, river stones and reeds in the wash.
     for (let z = 0; z < size; z += 1) {
       for (let x = 0; x < size; x += 1) {
         if (kindAt(x, z) !== "water") continue;
@@ -3983,50 +4771,16 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         const tangentX = -bankDir[1];
         const tangentZ = bankDir[0];
 
-        // Soft elongated cream foam hugging the bank edge.
-        if (rand() < 0.7) {
-          const along = (rand() - 0.5) * 0.42;
-          const foamX =
-            waterPoint.x + bankDir[0] * 0.42 + tangentX * along;
-          const foamZ =
-            waterPoint.z + bankDir[1] * 0.42 + tangentZ * along;
-          const tangentAngle = Math.atan2(tangentZ, tangentX);
-          const bankFoam = addMesh(terrainGroup, foamStreakGeo, mats.foam, {
-            position: [foamX, WATER_PLANE_Y + 0.02, foamZ],
-            rotation: [0, -tangentAngle, 0],
-            scale: [0.13 + rand() * 0.15, 1, 0.022 + rand() * 0.02],
-            outline: false,
-            castShadow: false,
-            receiveShadow: false,
-          });
-          bankFoam.renderOrder = 2;
-          if (rand() < 0.36) {
-            const second = addMesh(terrainGroup, foamStreakGeo, mats.foam, {
-              position: [
-                waterPoint.x + bankDir[0] * 0.54 + tangentX * (along + 0.08),
-                WATER_PLANE_Y + 0.015,
-                waterPoint.z + bankDir[1] * 0.54 + tangentZ * (along + 0.08),
-              ],
-              rotation: [0, -tangentAngle, 0],
-              scale: [0.08 + rand() * 0.09, 1, 0.016 + rand() * 0.014],
-              outline: false,
-              castShadow: false,
-              receiveShadow: false,
-            });
-            second.renderOrder = 2;
-          }
-        }
-
-        // Smooth river stone breaking the surface near the brook edge.
+        // Smooth river stone nestled in the wash, ringed by a foam crescent.
         if (rand() < 0.08) {
           const along = (rand() - 0.5) * 0.5;
           const stoneX =
             waterPoint.x + bankDir[0] * 0.32 + tangentX * along;
           const stoneZ =
             waterPoint.z + bankDir[1] * 0.32 + tangentZ * along;
-          const sx = 0.04 + rand() * 0.045;
-          const sy = 0.026 + rand() * 0.026;
-          const sz = 0.04 + rand() * 0.04;
+          const sx = 0.045 + rand() * 0.05;
+          const sy = 0.028 + rand() * 0.028;
+          const sz = 0.045 + rand() * 0.045;
           const stoneRoll = rand();
           const stoneMat =
             stoneRoll < 0.35
@@ -4035,57 +4789,42 @@ export function createVillageMeshLayer(): VillageMeshLayer {
                 ? mats.stoneDark
                 : mats.stone;
           addMesh(terrainGroup, rockGeo, stoneMat, {
-            position: [stoneX, WATER_PLANE_Y - 0.006, stoneZ],
+            position: [stoneX, WATER_PLANE_Y - sy * 0.35, stoneZ],
             rotation: [0, rand() * Math.PI * 2, 0],
             scale: [sx, sy, sz],
             outline: false,
             castShadow: false,
           });
-        }
-
-        // Delicate reed / cattail tuft in the shallows.
-        if (rand() < 0.13) {
-          const along = (rand() - 0.5) * 0.44;
-          const tuftX = waterPoint.x + bankDir[0] * 0.35 + tangentX * along;
-          const tuftZ = waterPoint.z + bankDir[1] * 0.35 + tangentZ * along;
-          const tuft = new THREE.Group();
-          tuft.position.set(tuftX, WATER_PLANE_Y - 0.015, tuftZ);
-          const stemCount = 4 + Math.floor(rand() * 4);
-          for (let i = 0; i < stemCount; i += 1) {
-            const lx = (rand() - 0.5) * 0.17;
-            const lz = (rand() - 0.5) * 0.17;
-            const h = 0.22 + rand() * 0.24;
-            const leanX = (rand() - 0.5) * 0.18;
-            const leanZ = (rand() - 0.5) * 0.18;
-            addMesh(tuft, reedGeo, mats.stem, {
-              position: [lx, h / 2, lz],
-              rotation: [leanX, 0, leanZ],
-              scale: [1, h, 1],
-              outline: false,
-              castShadow: false,
-            });
-            if (rand() < 0.45) {
-              addMesh(tuft, cattailGeo, mats.cattail, {
-                position: [lx, h - 0.015, lz],
-                rotation: [leanX, 0, leanZ],
-                outline: false,
-                castShadow: false,
-              });
-            }
+          const arcRadius = Math.max(sx, sz) * 1.28 + 0.016;
+          const arcCount = rand() < 0.45 ? 2 : 1;
+          for (let arc = 0; arc < arcCount; arc += 1) {
+            const arcAngle = rand() * Math.PI * 2;
+            const arcHalf = 0.5 + rand() * 0.4;
+            const a0 = arcAngle - arcHalf;
+            const a1 = arcAngle + arcHalf;
+            const arcStartX = stoneX + Math.cos(a0) * arcRadius;
+            const arcStartZ = stoneZ + Math.sin(a0) * arcRadius;
+            const arcEndX = stoneX + Math.cos(a1) * arcRadius;
+            const arcEndZ = stoneZ + Math.sin(a1) * arcRadius;
+            const controlR = arcRadius * (2 - Math.cos(arcHalf));
+            addFoamRibbon(
+              arcStartX,
+              arcStartZ,
+              arcEndX,
+              arcEndZ,
+              stoneX + Math.cos(arcAngle) * controlR,
+              stoneZ + Math.sin(arcAngle) * controlR,
+              0.02 + rand() * 0.016,
+              0.5 + rand() * 0.32,
+              WATER_PLANE_Y + 0.021,
+              0.5
+            );
           }
-          terrainGroup.add(tuft);
-          addSway(
-            tuft,
-            rand() * Math.PI * 2,
-            1.4 + rand() * 0.7,
-            0.06 + rand() * 0.05
-          );
         }
       }
     }
 
-    // Painterly cream-white sea-foam / wave strokes curling around rocky
-    // outcrops, cliff bases and shorelines.
+    // Weathered rocky outcrops breaking the water at cliff feet.
     for (let z = 0; z < size; z += 1) {
       for (let x = 0; x < size; x += 1) {
         if (kindAt(x, z) !== "water") continue;
@@ -4093,45 +4832,12 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         for (let dirIndex = 0; dirIndex < cardinals.length; dirIndex += 1) {
           const dir = cardinals[dirIndex]!;
           const neighborKind = kindAt(x + dir[0], z + dir[1]);
-          if (!neighborKind || neighborKind === "water") continue;
+          if (neighborKind !== "hill") continue;
           const rand = cellRand(x, z, state.seed, 0x202 + dirIndex * 17);
-          const isCliffBase = neighborKind === "hill";
           const tangentX = -dir[1];
           const tangentZ = dir[0];
-          const tangentAngle = Math.atan2(tangentZ, tangentX);
-          const strokeCount = isCliffBase
-            ? 3
-            : neighborKind === "bank"
-              ? 1
-              : 2;
-          for (let i = 0; i < strokeCount; i += 1) {
-            const along = (rand() - 0.5) * 0.58;
-            const outward = 0.43 + rand() * 0.12 + i * 0.035;
-            const foam = addMesh(
-              terrainGroup,
-              foamStreakGeo,
-              isCliffBase && i === 0 ? mats.current : mats.foam,
-              {
-                position: [
-                  waterPoint.x + dir[0] * outward + tangentX * along,
-                  WATER_PLANE_Y + 0.014 + i * 0.002,
-                  waterPoint.z + dir[1] * outward + tangentZ * along,
-                ],
-                rotation: [0, -tangentAngle + (rand() - 0.5) * 0.2, 0],
-                scale: [
-                  (isCliffBase ? 0.17 : 0.12) + rand() * 0.16 + i * 0.025,
-                  1,
-                  0.018 + rand() * 0.018,
-                ],
-                outline: false,
-                castShadow: false,
-                receiveShadow: false,
-              }
-            );
-            foam.renderOrder = 2;
-          }
           // Weathered rocky outcrop breaking the water at the cliff foot.
-          if (isCliffBase && rand() < 0.34) {
+          if (rand() < 0.34) {
             const along = (rand() - 0.5) * 0.5;
             const rockX =
               waterPoint.x + dir[0] * (0.32 + rand() * 0.1) + tangentX * along;
@@ -4195,41 +4901,48 @@ export function createVillageMeshLayer(): VillageMeshLayer {
                 : mats.stone;
           const bx0 = bx;
           const bz0 = bz;
+          const boulderY = sampleTerrainHeight(
+            state,
+            bx0 + offset,
+            bz0 + offset
+          );
           addMesh(terrainGroup, rockGeo, rockMat, {
-            position: [bx0, BANK_CELL_HEIGHT + sy * 0.55, bz0],
+            position: [bx0, boulderY + sy * 0.45, bz0],
             rotation: [0, rand() * Math.PI * 2, 0],
             scale: [sx, sy, sz],
             outline: false,
           });
-          // Soft pale foam lapping around the boulder base.
+          // Soft pale foam lapping around the boulder's water side.
           if (rand() < 0.56) {
-            const tangentAngle = Math.atan2(tangentZ, tangentX);
-            const boulderFoam = addMesh(
-              terrainGroup,
-              foamStreakGeo,
-              mats.foam,
-              {
-                position: [
-                  bx0 + dir[0] * 0.015 + tangentX * ((rand() - 0.5) * 0.05),
-                  WATER_PLANE_Y + 0.018,
-                  bz0 + dir[1] * 0.015 + tangentZ * ((rand() - 0.5) * 0.05),
-                ],
-                rotation: [0, -tangentAngle, 0],
-                scale: [
-                  sx * 1.55 + rand() * 0.04,
-                  1,
-                  sz * 0.8 + rand() * 0.02,
-                ],
-                outline: false,
-                castShadow: false,
-                receiveShadow: false,
-              }
-            );
-            boulderFoam.renderOrder = 2;
+            const baseAngle = Math.atan2(dir[1], dir[0]);
+            const arcRadius = Math.max(sx, sz) * 1.35 + 0.03;
+            for (let side = -1; side <= 1; side += 1) {
+              const centerAngle = baseAngle + side * 0.55;
+              const arcHalf = 0.42;
+              const a0 = centerAngle - arcHalf;
+              const a1 = centerAngle + arcHalf;
+              const arcStartX = bx0 + Math.cos(a0) * arcRadius;
+              const arcStartZ = bz0 + Math.sin(a0) * arcRadius;
+              const arcEndX = bx0 + Math.cos(a1) * arcRadius;
+              const arcEndZ = bz0 + Math.sin(a1) * arcRadius;
+              const controlR = arcRadius * (2 - Math.cos(arcHalf));
+              addFoamRibbon(
+                arcStartX,
+                arcStartZ,
+                arcEndX,
+                arcEndZ,
+                bx0 + Math.cos(centerAngle) * controlR,
+                bz0 + Math.sin(centerAngle) * controlR,
+                0.022 + rand() * 0.018,
+                0.46 + rand() * 0.28,
+                WATER_PLANE_Y + 0.018,
+                0.6
+              );
+            }
           }
           if (rand() < 0.42) {
             addMesh(terrainGroup, bushSphere, mats.brushGreen, {
-              position: [bx0, BANK_CELL_HEIGHT + sy * 1.05, bz0],
+              position: [bx0, boulderY + sy * 0.95, bz0],
               rotation: [0, rand() * Math.PI, 0],
               scale: [sx * 0.62, sy * 0.28, sz * 0.62],
               outline: false,
@@ -4238,6 +4951,34 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           }
         }
       }
+    }
+
+    // Finalize the merged painted foam mesh for the whole island.
+    if (foamPositions.length > 0) {
+      const foamGeometry = new THREE.BufferGeometry();
+      foamGeometry.setAttribute(
+        "position",
+        new THREE.Float32BufferAttribute(foamPositions, 3)
+      );
+      foamGeometry.setAttribute(
+        "color",
+        new THREE.Float32BufferAttribute(foamColors, 4)
+      );
+      const foamNormals = new Float32Array(foamPositions.length);
+      for (let i = 1; i < foamNormals.length; i += 3) foamNormals[i] = 1;
+      foamGeometry.setAttribute(
+        "normal",
+        new THREE.BufferAttribute(foamNormals, 3)
+      );
+      foamGeometry.setIndex(foamIndices);
+      foamGeometry.computeBoundingSphere();
+      geometryOwner.set(foamGeometry, "owned");
+      const foamMesh = new THREE.Mesh(foamGeometry, mats.foamStroke);
+      foamMesh.name = "village-brook-foam";
+      foamMesh.renderOrder = 2;
+      foamMesh.castShadow = false;
+      foamMesh.receiveShadow = false;
+      terrainGroup.add(foamMesh);
     }
 
     // --- Lush multi-species woodland framing the open central glade --------
@@ -4359,6 +5100,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       x: number;
       z: number;
     }> = [];
+    const willowSites: WillowMarkSite[] = [];
+    const treeCells: string[] = [];
     for (const candidate of wildCandidateMap.values()) {
       if (candidate.presenceRoll >= candidate.probability) continue;
       let blocked = false;
@@ -4392,9 +5135,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       const py = sampleTerrainHeight(state, item.x, item.z);
       const propRand = cellRand(item.x, item.z, state.seed, 0x501);
       const swayRand = cellRand(item.x, item.z, state.seed, 0x502);
+      // Outer-ring woodland uses fewer, coarser painted clumps.
+      const lowDetail = Math.hypot(item.x - center, item.z - center) > 7.4;
       if (item.species === "shrub") {
         // Flowering wild shrub tucked along outer bends.
-        const shrub = buildShrub(propRand);
+        const shrub = buildShrub(propRand, lowDetail);
         shrub.position.set(px, py, pz);
         terrainGroup.add(shrub);
         addSway(
@@ -4408,7 +5153,13 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       let tree: THREE.Group;
       if (item.species === "willow") {
         // Weeping brook willow.
-        tree = buildWillow(propRand);
+        tree = buildWillow(propRand, lowDetail);
+        willowSites.push({
+          x: px,
+          y: py,
+          z: pz,
+          scale: tree.scale.x,
+        });
         addSway(
           tree,
           swayRand() * Math.PI * 2,
@@ -4417,7 +5168,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         );
       } else if (item.species === "pine") {
         // Tapered hilltop pine.
-        tree = buildPine(propRand);
+        tree = buildPine(propRand, lowDetail);
         addSway(
           tree,
           swayRand() * Math.PI * 2,
@@ -4425,8 +5176,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           0.012 + swayRand() * 0.01
         );
       } else {
-        // Rounded layered oak in sage / olive washes.
-        tree = buildOak(propRand);
+        // Rounded orchard / broadleaf oak in shared foliage washes.
+        tree = buildOak(propRand, lowDetail);
         addSway(
           tree,
           swayRand() * Math.PI * 2,
@@ -4436,6 +5187,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       }
       tree.position.set(px, py, pz);
       terrainGroup.add(tree);
+      treeCells.push(`${item.x},${item.z}`);
     }
 
     // --- Player-planted trees from the painted world state -----------------
@@ -4461,6 +5213,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           plantSpeciesRoll < 0.5 ? buildOak(propRand) : buildPine(propRand);
         tree.position.set(px, py, pz);
         terrainGroup.add(tree);
+        treeCells.push(`${treeX},${treeZ}`);
         addSway(
           tree,
           swayRand() * Math.PI * 2,
@@ -4470,11 +5223,265 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       }
     }
 
+    // --- Seasonal dressing (bloom flowers, high-water reeds/wet sheen, winter frost & bare twigs) ---
+    const bloomRoot = new THREE.Group();
+    bloomRoot.name = "season-bloom-dressing";
+    bloomRoot.userData.dynamic = true;
+    const highWaterRoot = new THREE.Group();
+    highWaterRoot.name = "season-high-water-dressing";
+    highWaterRoot.userData.dynamic = true;
+    const winterRoot = new THREE.Group();
+    winterRoot.name = "season-winter-dressing";
+    winterRoot.userData.dynamic = true;
+    terrainGroup.add(bloomRoot, highWaterRoot, winterRoot);
+
+    const bloomDecor: SeasonalEntry[] = [];
+    const highWaterDecor: SeasonalEntry[] = [];
+    const winterDecor: SeasonalEntry[] = [];
+    const recordDecor = (
+      list: SeasonalEntry[],
+      object: THREE.Object3D
+    ): void => {
+      list.push({
+        object,
+        sx: object.scale.x,
+        sy: object.scale.y,
+        sz: object.scale.z,
+      });
+    };
+
+    const cardinalDirs: ReadonlyArray<readonly [number, number]> = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ];
+    const bloomFlowerMats = [
+      mats.flowerPink,
+      mats.flowerButter,
+      mats.flowerLilac,
+      mats.flowerCream,
+    ];
+
+    for (let z = 0; z < size; z += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const cell = state.terrain[z]?.[x];
+        if (!cell) continue;
+        const cellKey = `${x},${z}`;
+        const planted = worldTrees?.has(cellKey) ?? false;
+        const occupied = occupiedNear(x, z, 0);
+        const worldPos = gridPoint(x, z, size, 0);
+        const surfaceY =
+          cell.kind === "water"
+            ? WATER_PLANE_Y
+            : sampleTerrainHeight(state, x, z);
+
+        // Bloom wildflower clusters on open meadow and bank cells.
+        if (
+          !occupied &&
+          !planted &&
+          (cell.kind === "meadow" || cell.kind === "bank")
+        ) {
+          const bloomRoll = hashCell(x, z, state.seed, 0x710);
+          const centerDist = Math.hypot(x - center, z - center);
+          const bloomChance =
+            cell.kind === "meadow"
+              ? centerDist <= gladeRadius
+                ? 0.34
+                : 0.2
+              : 0.09;
+          if (bloomRoll < bloomChance) {
+            const cluster = new THREE.Group();
+            cluster.name = "season-bloom-cluster";
+            cluster.position.set(worldPos.x, surfaceY + 0.012, worldPos.z);
+            const rand = cellRand(x, z, state.seed, 0x711);
+            const count = 3 + Math.floor(rand() * 4);
+            for (let i = 0; i < count; i += 1) {
+              const angle = rand() * Math.PI * 2;
+              const radius = 0.05 + rand() * 0.22;
+              const fx = Math.cos(angle) * radius;
+              const fz = Math.sin(angle) * radius;
+              const h = 0.1 + rand() * 0.13;
+              addMesh(cluster, stemGeo, mats.stem, {
+                position: [fx, h * 0.5, fz],
+                scale: [1, h / 0.16, 1],
+                rotation: [
+                  (rand() - 0.5) * 0.2,
+                  0,
+                  (rand() - 0.5) * 0.2,
+                ],
+                outline: false,
+                castShadow: false,
+                receiveShadow: false,
+              });
+              addMesh(
+                cluster,
+                flowerGeo,
+                bloomFlowerMats[(i + x + z) % bloomFlowerMats.length]!,
+                {
+                  position: [fx, h + 0.012, fz],
+                  scale: 0.42 + rand() * 0.28,
+                  outline: false,
+                  castShadow: false,
+                  receiveShadow: false,
+                }
+              );
+            }
+            bloomRoot.add(cluster);
+            recordDecor(bloomDecor, cluster);
+          }
+        }
+
+        // High water: extra reed/cattail tufts in shallows and along banks.
+        const isHighWaterEdge =
+          cell.kind === "water"
+            ? cardinalDirs.some(
+                (dir) => kindAt(x + dir[0], z + dir[1]) === "bank"
+              )
+            : cell.kind === "bank" &&
+              cardinalDirs.some(
+                (dir) => kindAt(x + dir[0], z + dir[1]) === "water"
+              );
+        if (isHighWaterEdge) {
+          // Bank reeds themselves are world-locked paint marks (paintMarks.ts)
+          // that swell and wetten with the high-water season weight.
+
+          // Wet sheen streaks sliding over exposed bank lips.
+          if (cell.kind === "bank") {
+            const sheenRoll = hashCell(x, z, state.seed, 0x730);
+            if (sheenRoll < 0.42) {
+              const rand = cellRand(x, z, state.seed, 0x731);
+              let waterDir: readonly [number, number] | null = null;
+              for (const dir of cardinalDirs) {
+                if (kindAt(x + dir[0], z + dir[1]) === "water") {
+                  waterDir = dir;
+                  break;
+                }
+              }
+              const dir = waterDir ?? cardinalDirs[0]!;
+              const tangentX = -dir[1];
+              const tangentZ = dir[0];
+              const along = (rand() - 0.5) * 0.45;
+              const sheen = addMesh(
+                highWaterRoot,
+                foamStreakGeo,
+                mats.current,
+                {
+                  position: [
+                    worldPos.x + dir[0] * 0.18 + tangentX * along,
+                    surfaceY + 0.018,
+                    worldPos.z + dir[1] * 0.18 + tangentZ * along,
+                  ],
+                  rotation: [
+                    0,
+                    -Math.atan2(tangentZ, tangentX) + (rand() - 0.5) * 0.2,
+                    0,
+                  ],
+                  scale: [0.14 + rand() * 0.12, 1, 0.035 + rand() * 0.025],
+                  outline: false,
+                  castShadow: false,
+                  receiveShadow: false,
+                }
+              );
+              sheen.name = "season-wet-sheen";
+              sheen.renderOrder = 2;
+              sheen.visible = false;
+              recordDecor(highWaterDecor, sheen);
+            }
+          }
+        }
+
+        // Winter: pale frost washes + bare twig clumps on open ground.
+        if (
+          !occupied &&
+          !planted &&
+          (cell.kind === "meadow" ||
+            cell.kind === "bank" ||
+            cell.kind === "hill")
+        ) {
+          const frostRoll = hashCell(x, z, state.seed, 0x740);
+          const frostChance =
+            cell.kind === "hill" ? 0.28 : cell.kind === "meadow" ? 0.17 : 0.12;
+          if (frostRoll < frostChance) {
+            const rand = cellRand(x, z, state.seed, 0x741);
+            const drift = new THREE.Group();
+            drift.name = "season-frost-drift";
+            drift.position.set(worldPos.x, surfaceY + 0.008, worldPos.z);
+            const patchCount = 1 + Math.floor(rand() * 2);
+            for (let i = 0; i < patchCount; i += 1) {
+              const angle = rand() * Math.PI * 2;
+              const radius = i === 0 ? 0 : 0.12 + rand() * 0.14;
+              addMesh(
+                drift,
+                bushSphere,
+                i === 0 ? mats.foam : mats.flowerCream,
+                {
+                  position: [
+                    Math.cos(angle) * radius,
+                    0.006 + rand() * 0.006,
+                    Math.sin(angle) * radius,
+                  ],
+                  rotation: [0, rand() * Math.PI, 0],
+                  scale:
+                    i === 0
+                      ? [0.17 + rand() * 0.16, 0.012, 0.11 + rand() * 0.12]
+                      : [0.07 + rand() * 0.07, 0.016, 0.055 + rand() * 0.05],
+                  outline: false,
+                  castShadow: false,
+                  receiveShadow: false,
+                }
+              );
+            }
+            winterRoot.add(drift);
+            drift.visible = false;
+            recordDecor(winterDecor, drift);
+          }
+
+          const twigRoll = hashCell(x, z, state.seed, 0x750);
+          if (twigRoll < 0.11) {
+            const rand = cellRand(x, z, state.seed, 0x751);
+            const twigs = new THREE.Group();
+            twigs.name = "season-bare-twigs";
+            twigs.position.set(worldPos.x, surfaceY + 0.006, worldPos.z);
+            const twigCount = 3 + Math.floor(rand() * 3);
+            for (let i = 0; i < twigCount; i += 1) {
+              const angle = (i / twigCount) * Math.PI * 2 + rand() * 0.7;
+              const h = 0.18 + rand() * 0.2;
+              addMesh(twigs, stemGeo, mats.woodDark, {
+                position: [
+                  Math.cos(angle) * 0.025,
+                  h * 0.5,
+                  Math.sin(angle) * 0.025,
+                ],
+                rotation: [
+                  Math.sin(angle) * 0.5 + (rand() - 0.5) * 0.2,
+                  0,
+                  -Math.cos(angle) * 0.5 + (rand() - 0.5) * 0.2,
+                ],
+                scale: [1.6, h / 0.16, 1.6],
+                outline: false,
+                castShadow: false,
+                receiveShadow: false,
+              });
+            }
+            winterRoot.add(twigs);
+            twigs.visible = false;
+            recordDecor(winterDecor, twigs);
+          }
+        }
+      }
+    }
+
     return {
       group: terrainGroup,
       waterMesh,
       swayers: terrainSwayers,
       currents: brookCurrents,
+      bloomDecor,
+      highWaterDecor,
+      winterDecor,
+      willowSites,
+      treeCells,
     };
   };
 
@@ -4683,6 +5690,66 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   // --- Layer state ---------------------------------------------------------
   let currentTerrainSignature: string | null = null;
   let terrainBuild: TerrainBuild | null = null;
+  let latestSimVisuals: ReadonlyMap<string, SimBuildingVisual> | null = null;
+  let flowTime = 0;
+  let markLayer: PaintMarkLayer | null = null;
+  let currentMarkSignature: string | null = null;
+
+  const disposeMarkLayer = (): void => {
+    if (!markLayer) return;
+    marksRoot.remove(markLayer.group);
+    markLayer.dispose();
+    markLayer = null;
+    currentMarkSignature = null;
+  };
+
+  const occupiedCells = (
+    world: VillageWorldState,
+    plan: VillagePlan
+  ): Set<string> => {
+    const occupied = new Set<string>();
+    for (const building of plan.buildings) {
+      occupied.add(`${building.x},${building.z}`);
+    }
+    for (const path of plan.paths) {
+      occupied.add(`${path.x},${path.z}`);
+    }
+    for (const garden of plan.gardens) {
+      occupied.add(`${garden.x},${garden.z}`);
+    }
+    const trees = (world as VillageWorldStateWithTrees).trees;
+    if (trees) {
+      for (const key of trees) occupied.add(key);
+    }
+    for (const key of terrainBuild?.treeCells ?? []) occupied.add(key);
+    return occupied;
+  };
+
+  const syncPaintMarks = (
+    world: VillageWorldState,
+    plan: VillagePlan
+  ): void => {
+    const occupied = occupiedCells(world, plan);
+    const willowKey = (terrainBuild?.willowSites ?? [])
+      .map((site) => `${site.x.toFixed(2)},${site.z.toFixed(2)}`)
+      .join(";");
+    const nextSignature = `${terrainSignature(world)}|${[...occupied]
+      .sort()
+      .join(";")}|${willowKey}`;
+    if (currentMarkSignature === nextSignature && markLayer) return;
+    disposeMarkLayer();
+    const marks = collectVillagePaintMarks(
+      createPaintMarkQuery(
+        world,
+        occupied,
+        terrainBuild?.willowSites ?? [],
+        (gx, gz) => sampleTerrainHeight(world, gx, gz)
+      )
+    );
+    markLayer = createPaintMarkLayer(marks);
+    marksRoot.add(markLayer.group);
+    currentMarkSignature = nextSignature;
+  };
 
   const buildingEntries = new Map<string, BuildingEntry>();
   const gardenEntries = new Map<string, PopEntry>();
@@ -4691,6 +5758,136 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   let glowAmount = 0;
   const windowDay = new THREE.Color("#e9d7b4");
   const windowDusk = new THREE.Color("#ffd479");
+
+  const clearLifecycleDressing = (entry: BuildingEntry): void => {
+    if (entry.fireOverlay) {
+      entry.group.remove(entry.fireOverlay.group);
+      entry.fireOverlay.dispose();
+      entry.fireOverlay = null;
+    }
+    if (entry.lifecycleRoot) {
+      entry.group.remove(entry.lifecycleRoot);
+      disposeOwnedGeometries(entry.lifecycleRoot);
+      entry.lifecycleRoot = null;
+    }
+  };
+
+  const clearWearDressing = (entry: BuildingEntry): void => {
+    if (entry.wearRoot) {
+      entry.group.remove(entry.wearRoot);
+      disposeOwnedGeometries(entry.wearRoot);
+      entry.wearRoot = null;
+    }
+  };
+
+  const applyBuildingVisual = (
+    entry: BuildingEntry,
+    visual: SimBuildingVisual | undefined
+  ): void => {
+    const lifecycle = visual?.lifecycle ?? "complete";
+    if (lifecycle !== entry.lifecycle) {
+      clearLifecycleDressing(entry);
+      entry.lifecycle = lifecycle;
+      entry.base.visible = lifecycle !== "ruined";
+      entry.base.traverse((object) => {
+        object.visible = true;
+      });
+      if (lifecycle === "building") {
+        // Partial shell: keep the lower walls, hide the roof so scaffolding
+        // reads as a house still going up rather than a finished cottage.
+        const roofCutoff = entry.bounds.totalHeight * 0.48;
+        entry.base.traverse((object) => {
+          const mesh = object as THREE.Mesh;
+          if (mesh.isMesh !== true) return;
+          if (mesh.position.y >= roofCutoff) mesh.visible = false;
+        });
+        const overlay = new THREE.Group();
+        overlay.name = "state-scaffolding";
+        addScaffolding(overlay, heroKit, entry.bounds, entry.seed + 17);
+        entry.group.add(overlay);
+        entry.lifecycleRoot = overlay;
+      } else if (lifecycle === "ruined") {
+        const overlay = new THREE.Group();
+        overlay.name = "state-ruin";
+        const ruinBounds: StateBounds = {
+          ...entry.bounds,
+          groundHeight: Math.min(
+            0.42,
+            Math.max(0.18, entry.bounds.totalHeight * 0.22)
+          ),
+        };
+        addRubbleAndOvergrowth(overlay, heroKit, ruinBounds, entry.seed + 91);
+        entry.group.add(overlay);
+        entry.lifecycleRoot = overlay;
+      } else if (lifecycle === "burning") {
+        const fire = createFireOverlay(entry.bounds, entry.seed + 137);
+        entry.group.add(fire.group);
+        entry.fireOverlay = fire;
+      }
+    }
+
+    const wear = visual?.wear;
+    const wearSeason = visual?.season ?? seasonTarget;
+    const nextAge = normalizedWear(wear?.age);
+    const nextScorch = normalizedWear(wear?.scorch);
+    const nextOvergrowth = normalizedWear(wear?.overgrowth);
+    if (
+      Math.abs(nextAge - entry.wearAge) > 0.04 ||
+      Math.abs(nextScorch - entry.wearScorch) > 0.04 ||
+      Math.abs(nextOvergrowth - entry.wearOvergrowth) > 0.04 ||
+      wearSeason !== entry.wearSeason
+    ) {
+      clearWearDressing(entry);
+      entry.wearAge = nextAge;
+      entry.wearScorch = nextScorch;
+      entry.wearOvergrowth = nextOvergrowth;
+      entry.wearSeason = wearSeason;
+      if (nextAge > 0.08 || nextScorch > 0.06 || nextOvergrowth > 0.06) {
+        const wearGroup = addWearDressing(
+          entry.group,
+          heroKit,
+          entry.bounds,
+          {
+            age: nextAge,
+            scorch: nextScorch,
+            overgrowth: nextOvergrowth,
+          },
+          entry.seed + 211,
+          { season: wearSeason }
+        );
+        if (wearGroup.children.length > 0) {
+          entry.wearRoot = wearGroup;
+        } else {
+          entry.group.remove(wearGroup);
+        }
+      }
+    }
+  };
+
+  const disposeBuildingEntry = (entry: BuildingEntry): void => {
+    clearLifecycleDressing(entry);
+    clearWearDressing(entry);
+    if (entry.heroCottage) {
+      entry.heroCottage.dispose();
+    } else {
+      disposeOwnedGeometries(entry.base);
+    }
+    buildingsRoot.remove(entry.group);
+  };
+
+  const setSimBuildingVisuals = (
+    visuals: ReadonlyMap<string, SimBuildingVisual> | null
+  ): void => {
+    latestSimVisuals = visuals;
+    for (const entry of buildingEntries.values()) {
+      const visual = visuals?.get(`${entry.cellX},${entry.cellZ}`);
+      applyBuildingVisual(entry, visual);
+    }
+  };
+
+  const setSeason = (season: VillageSeason): void => {
+    seasonTarget = season;
+  };
 
   const sync = (world: VillageWorldState, plan: VillagePlan): void => {
     const size = world.size;
@@ -4710,6 +5907,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       terrainRoot.add(terrainBuild.group);
       currentTerrainSignature = nextTerrainSignature;
     }
+    syncPaintMarks(world, plan);
 
     // --- Paths -------------------------------------------------------------
     const wantedPaths = new Set<string>();
@@ -4770,12 +5968,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     }
     for (const [key, entry] of buildingEntries) {
       if (!wantedBuildings.has(key)) {
-        buildingsRoot.remove(entry.group);
-        if (entry.heroCottage) {
-          entry.heroCottage.dispose();
-        } else {
-          disposeOwnedGeometries(entry.group);
-        }
+        disposeBuildingEntry(entry);
         buildingEntries.delete(key);
       }
     }
@@ -4791,26 +5984,83 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         continue;
       }
       const built = buildBuilding(building);
-      built.group.name = `building-${building.id}`;
-      built.group.position.set(wx, wy, wz);
-      built.group.rotation.y = rotationY;
-      built.group.scale.setScalar(0.001);
-      buildingsRoot.add(built.group);
-      buildingEntries.set(key, {
-        group: built.group,
+      const seedForVisual = stringHash(building.id);
+      built.group.updateMatrixWorld(true);
+      const localBox = new THREE.Box3().setFromObject(built.group);
+      const boxSize = localBox.getSize(new THREE.Vector3());
+      const bounds: StateBounds = {
+        width: Math.max(0.32, boxSize.x),
+        depth: Math.max(0.32, boxSize.z),
+        groundHeight: Math.min(
+          0.42,
+          Math.max(0.16, boxSize.y * 0.2)
+        ),
+        totalHeight: Math.max(0.42, boxSize.y),
+      };
+      const container = new THREE.Group();
+      container.name = `building-${building.id}`;
+      container.add(built.group);
+      container.position.set(wx, wy, wz);
+      container.rotation.y = rotationY;
+      container.scale.setScalar(0.001);
+      buildingsRoot.add(container);
+      const entry: BuildingEntry = {
+        group: container,
+        base: built.group,
+        bounds,
+        seed: seedForVisual,
+        cellX: building.x,
+        cellZ: building.z,
         age: 0,
         spin: built.spin,
         spinSpeed: built.spinSpeed,
         smoke: built.smoke,
         smokeOrigin: built.smokeOrigin,
+        laundry: built.laundry,
         beam: built.beam,
         heroCottage: built.heroCottage,
-      });
+        lifecycle: "complete",
+        lifecycleRoot: null,
+        fireOverlay: null,
+        wearRoot: null,
+        wearAge: -1,
+        wearScorch: -1,
+        wearOvergrowth: -1,
+        wearSeason: seasonTarget,
+      };
+      buildingEntries.set(key, entry);
+      applyBuildingVisual(entry, latestSimVisuals?.get(`${building.x},${building.z}`));
     }
   };
 
   const update = (dt: number, elapsed: number, dusk: boolean): void => {
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
+
+    // Season weights ease smoothly between bloom / high water / winter.
+    stepSeasonBlend(seasonBlend, seasonTarget, safeDt);
+    const swayScale = seasonValue(seasonBlend, SEASON_SWAY_SCALE);
+    const flowScale = seasonValue(seasonBlend, SEASON_WATER_FLOW_SPEED);
+    flowTime += safeDt * flowScale;
+
+    // Seasonal pigments: bloom keeps the captured base colors exactly,
+    // high water deepens wet greens, winter dries blossoms and foliage.
+    for (const spec of seasonTintSpecs) {
+      spec.material.color.copy(spec.base);
+      if (seasonBlend.highWater > 1e-4) {
+        spec.material.color.lerp(spec.highWater, seasonBlend.highWater);
+      }
+      if (seasonBlend.winter > 1e-4) {
+        spec.material.color.lerp(spec.winter, seasonBlend.winter);
+      }
+    }
+    mats.terrain.color
+      .copy(terrainBaseColor)
+      .lerp(terrainHighWaterColor, seasonBlend.highWater)
+      .lerp(terrainWinterColor, seasonBlend.winter);
+    waterPlaneMaterial.color
+      .copy(waterBaseColor)
+      .lerp(waterHighWaterColor, seasonBlend.highWater)
+      .lerp(waterWinterColor, seasonBlend.winter);
 
     // Window glow eases toward dusk.
     glowAmount +=
@@ -4833,16 +6083,20 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     // streaks drift continuously downstream and fade in/out at the wrap.
     if (terrainBuild) {
       for (const sway of terrainBuild.swayers) {
-        const swing = Math.sin(elapsed * sway.speed + sway.phase) * sway.amount;
+        const swing =
+          Math.sin(elapsed * sway.speed + sway.phase) *
+          sway.amount *
+          swayScale;
         sway.object.rotation.z = sway.baseZ + swing;
         sway.object.rotation.x =
           sway.baseX +
           Math.sin(elapsed * sway.speed * 0.73 + sway.phase * 1.7) *
             sway.amount *
-            0.55;
+            0.55 *
+            swayScale;
       }
       for (const current of terrainBuild.currents) {
-        const cycle = (elapsed * current.speed + current.phase) % 1;
+        const cycle = (flowTime * current.speed + current.phase) % 1;
         const drift = (cycle - 0.5) * current.span;
         const fade = Math.sin(Math.PI * cycle);
         current.object.position.x =
@@ -4856,11 +6110,51 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         current.object.scale.z =
           current.baseScaleZ * (0.45 + 0.55 * fade);
       }
+
+      // Seasonal dressing pools scale in/out per-object so nothing reshuffles.
+      const bloomWeight = seasonBlend.bloom;
+      const highWaterWeight = seasonBlend.highWater;
+      const winterWeight = seasonBlend.winter;
+      for (const item of terrainBuild.bloomDecor) {
+        const visible = bloomWeight > 0.01;
+        item.object.visible = visible;
+        if (visible) {
+          item.object.scale.set(
+            item.sx * bloomWeight,
+            item.sy * bloomWeight,
+            item.sz * bloomWeight
+          );
+        }
+      }
+      for (const item of terrainBuild.highWaterDecor) {
+        const visible = highWaterWeight > 0.01;
+        item.object.visible = visible;
+        if (visible) {
+          item.object.scale.set(
+            item.sx * highWaterWeight,
+            item.sy * highWaterWeight,
+            item.sz * highWaterWeight
+          );
+        }
+      }
+      for (const item of terrainBuild.winterDecor) {
+        const visible = winterWeight > 0.01;
+        item.object.visible = visible;
+        if (visible) {
+          item.object.scale.set(
+            item.sx * winterWeight,
+            item.sy * winterWeight,
+            item.sz * winterWeight
+          );
+        }
+      }
     }
 
-    // Shimmering continuous water plane.
+    // Shimmering continuous water plane, tinted by season wetness.
     waterPlaneMaterial.opacity =
-      WATER_PLANE_OPACITY + Math.sin(elapsed * 1.6) * 0.035;
+      WATER_PLANE_OPACITY +
+      seasonValue(seasonBlend, SEASON_WATER_OPACITY_OFFSET) +
+      Math.sin(elapsed * 1.6) * 0.035;
     if (terrainBuild?.waterMesh) {
       terrainBuild.waterMesh.position.y =
         WATER_PLANE_Y + Math.sin(elapsed * 1.1) * 0.012;
@@ -4877,31 +6171,57 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       if (entry.spin) {
         entry.spin.rotation.z -= safeDt * entry.spinSpeed;
       }
-      // Bakery chimney smoke drift.
+      // Chimney smoke drift: stretched, curling watercolor wash puffs.
       if (entry.smoke && entry.smokeOrigin) {
         const origin = entry.smokeOrigin;
         for (const puff of entry.smoke) {
           const life = (elapsed * 0.22 + puff.phase) % 1;
           const fade = Math.sin(Math.PI * life);
+          const swirl = life * 5 + puff.phase * 6.283;
           puff.mesh.position.set(
-            origin[0] +
-              Math.sin(life * 5 + puff.phase * 6.283) * 0.045 * life,
+            origin[0] + Math.sin(swirl) * 0.045 * life,
             origin[1] + life * 0.52,
-            origin[2] +
-              Math.cos(life * 4 + puff.phase * 6.283) * 0.035 * life
+            origin[2] + Math.cos(swirl * 0.8) * 0.035 * life
           );
-          const puffScale = fade * (0.035 + life * 0.075);
-          puff.mesh.scale.setScalar(Math.max(0.0001, puffScale));
+          const puffScale = Math.max(0.0001, fade * (0.04 + life * 0.09));
+          puff.mesh.scale.set(
+            puffScale * (1.15 + life * 0.55),
+            puffScale * (0.62 + life * 0.55),
+            puffScale * (1.1 + life * 0.5)
+          );
+        }
+      }
+      // Laundry flutters like wet pigment on the line.
+      if (entry.laundry) {
+        for (const piece of entry.laundry) {
+          const phase = elapsed * piece.speed + piece.phase;
+          piece.object.rotation.x =
+            piece.baseRotX + Math.sin(phase) * piece.amp * 0.55;
+          piece.object.rotation.z =
+            piece.baseRotZ + Math.sin(phase * 1.37 + piece.phase) * piece.amp;
+          piece.object.scale.x =
+            1 - Math.sin(phase * 1.9 + piece.phase) * 0.035;
+          piece.object.scale.y =
+            1 + Math.sin(phase * 1.6 + piece.phase * 0.6) * 0.055;
         }
       }
       // Lighthouse amber beam sweep.
       if (entry.beam) {
         entry.beam.rotation.y = elapsed * 0.75;
       }
+      // Burning raid fire overlay.
+      if (entry.fireOverlay) {
+        entry.fireOverlay.update(elapsed);
+      }
       // Hero cottage inn: curling chimney smoke + window dusk glow.
       if (entry.heroCottage) {
         entry.heroCottage.update(elapsed, glowAmount);
       }
+    }
+
+    if (markLayer) {
+      markLayer.setSeasonBlend(seasonBlend);
+      markLayer.update(elapsed, swayScale);
     }
 
     // Garden pop-in.
@@ -4916,12 +6236,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
   const dispose = (): void => {
     for (const entry of buildingEntries.values()) {
-      if (entry.heroCottage) {
-        entry.heroCottage.dispose();
-      } else {
-        disposeOwnedGeometries(entry.group);
-      }
-      buildingsRoot.remove(entry.group);
+      disposeBuildingEntry(entry);
     }
     buildingEntries.clear();
     for (const entry of gardenEntries.values()) {
@@ -4939,8 +6254,10 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       disposeOwnedGeometries(terrainBuild.group);
       terrainBuild = null;
     }
+    disposeMarkLayer();
     currentTerrainSignature = null;
     terrainRoot.clear();
+    marksRoot.clear();
     pathsRoot.clear();
     gardensRoot.clear();
     buildingsRoot.clear();
@@ -4955,5 +6272,12 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     heroKit.dispose();
   };
 
-  return { group, sync, update, dispose };
+  return {
+    group,
+    sync,
+    setSimBuildingVisuals,
+    setSeason,
+    update,
+    dispose,
+  };
 }

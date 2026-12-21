@@ -10,7 +10,6 @@ import {
   decodeYDoc,
   DEFAULT_LAYER_ID,
   readSceneStateFromYDoc,
-  readVillageWorldFromYDoc,
 } from "@blocks/core";
 
 import worker from "../index";
@@ -993,55 +992,28 @@ describe("Blocks multi-tenant MCP Streamable HTTP server", () => {
     clientDoc.destroy();
   });
 
-  it("inspects and co-builds a village room, and rejects invalid village commands", async () => {
-    const roomId = "village-live-1";
-    const models: Record<string, MockDbModel> = {
-      [roomId]: {
-        id: roomId,
-        name: "Meadow",
-        authorId: "u_alice",
-        published: true,
-        data: createEmptyEncodedDocument(),
-      },
-    };
-    installWebAppFetchMock({
-      tokens: {
-        blk_alice: {
-          userId: "u_alice",
-          userName: "Alice",
-          tokenName: "Laptop",
-          scopedModelId: null,
-        },
-        blk_bob: {
-          userId: "u_bob",
-          userName: "Bob",
-          tokenName: "Bob Key",
-          scopedModelId: null,
-        },
-      },
-      models,
+  it("rejects retired shared-village tools with local guidance while keeping studio tools working", async () => {
+    const { env, rooms } = createTestWorkerEnv({
+      MCP_API_TOKEN: "admin-override-token",
+      WEB_APP_URL: undefined,
     });
-
-    const { env, rooms } = createTestWorkerEnv();
-    const auth = { Authorization: "Bearer blk_alice" };
-    const bobAuth = { Authorization: "Bearer blk_bob" };
+    const auth = { Authorization: "Bearer admin-override-token" };
 
     const callTool = async (
       id: number,
       name: string,
-      args: Record<string, unknown>,
-      headers: Record<string, string> = auth
+      args: Record<string, unknown>
     ) => {
       const res = await mcpPost(
         env,
-        `/${roomId}/mcp`,
+        "/village-live-1/mcp",
         {
           jsonrpc: "2.0",
           id,
           method: "tools/call",
           params: { name, arguments: args },
         },
-        headers
+        auth
       );
       const json = (await res.json()) as {
         result: { isError?: boolean; content: Array<{ text: string }> };
@@ -1053,106 +1025,17 @@ describe("Blocks multi-tenant MCP Streamable HTTP server", () => {
       };
     };
 
-    await callTool(1, "get_room_status", {});
-    const liveRoom = rooms.get(roomId)!;
-    const browserSocket = new FakeSocket();
-    browserSocket.serializeAttachment({ roomId, clientIds: [7] });
-    liveRoom.mock.sockets.push(browserSocket);
-
-    const denied = await liveRoom.room.fetch(
-      new Request(`https://internal/${roomId}/_mcp/village`)
-    );
-    expect(denied.status).toBe(401);
-
     const inspect = await callTool(2, "inspect_village", {});
     expect(inspect.status).toBe(200);
-    expect(inspect.isError).toBe(false);
-    const inspectPayload = JSON.parse(inspect.text) as {
-      roomId: string;
-      description: {
-        mode: string;
-        timeOfDay: string;
-        landBounds: unknown;
-        waterCellsCount: number;
-        commandExamples: Array<{ type: string }>;
-      };
-      diagnostics: {
-        bridgeCount: number;
-        gateCount: number;
-        summary: string;
-        disconnectedBuildings: unknown[];
-      };
-      commandExamples: Array<{ type: string }>;
-    };
-    expect(inspectPayload.roomId).toBe(roomId);
-    expect(inspectPayload.description.mode).toBe("sandbox");
-    expect(inspectPayload.description.timeOfDay).toBe("day");
-    expect(inspectPayload.description.landBounds).not.toBeNull();
-    expect(inspectPayload.description.waterCellsCount).toBeGreaterThan(0);
-    expect(inspectPayload.diagnostics.bridgeCount).toBeGreaterThan(0);
-    expect(inspectPayload.diagnostics.summary).toEqual(expect.any(String));
-    expect(
-      inspectPayload.commandExamples.map((command) => command.type)
-    ).toEqual(
-      inspectPayload.description.commandExamples.map((command) => command.type)
-    );
-    expect(inspectPayload.commandExamples.map((command) => command.type)).toEqual(
-      expect.arrayContaining([
-        "paint_terrain",
-        "draw_path",
-        "place_building",
-        "load_preset",
-      ])
-    );
+    expect(inspect.isError).toBe(true);
+    expect(inspect.text).toContain("/village");
+    expect(inspect.text).toContain("npm run village -- inspect");
+    expect(inspect.text).toContain("scripts/village-mcp.mjs");
+    expect(inspect.text).toMatch(/shared village rooms/i);
+    expect(inspect.text).toContain("retired");
 
-    const directInspect = await liveRoom.room.fetch(
-      new Request(`https://internal/${roomId}/_mcp/village`, {
-        headers: { Authorization: "Bearer test-sync-secret" },
-      })
-    );
-    expect(directInspect.status).toBe(200);
-    const directBody = (await directInspect.json()) as {
-      world: { seed: number; timeOfDay: string };
-      description: { timeOfDay: string };
-      diagnostics: { summary: string };
-    };
-    expect(directBody.world.seed).toBe(42);
-    expect(directBody.world.timeOfDay).toBe("day");
-    expect(directBody.description.timeOfDay).toBe("day");
-    expect(directBody.diagnostics.summary.length).toBeGreaterThan(0);
-
-    const clientDoc = new Y.Doc();
-    for (const frame of browserSocket.sent) {
-      const decoder = decoding.createDecoder(frame);
-      const msgType = decoding.readVarUint(decoder);
-      if (msgType !== 0) continue;
-      syncProtocol.readSyncMessage(
-        decoder,
-        encoding.createEncoder(),
-        clientDoc,
-        null
-      );
-    }
-    browserSocket.sent.length = 0;
-    expect(readVillageWorldFromYDoc(clientDoc)?.timeOfDay).toBe("day");
-    expect(liveRoom.mock.getStoredMeta().dirty).toBe(true);
-
-    const bobWrite = await callTool(
-      3,
-      "apply_village_commands",
-      {
-        commands: [{ type: "set_time_of_day", timeOfDay: "dusk" }],
-      },
-      bobAuth
-    );
-    expect(bobWrite.isError).toBe(true);
-    expect(bobWrite.text).toContain("Only the model owner can edit this room");
-    expect(browserSocket.sent).toHaveLength(0);
-
-    const applied = await callTool(4, "apply_village_commands", {
+    const applied = await callTool(3, "apply_village_commands", {
       commands: [
-        { type: "set_time_of_day", timeOfDay: "dusk" },
-        { type: "set_mode", mode: "flow" },
         {
           type: "place_building",
           id: "ai-cottage",
@@ -1163,65 +1046,36 @@ describe("Blocks multi-tenant MCP Streamable HTTP server", () => {
         },
       ],
     });
-    expect(applied.isError).toBe(false);
-    const appliedPayload = JSON.parse(applied.text) as {
-      roomId: string;
-      applied: number;
-      diagnostics: { summary: string; buildingCount: number };
-    };
-    expect(appliedPayload.roomId).toBe(roomId);
-    expect(appliedPayload.applied).toBe(3);
-    expect(appliedPayload.diagnostics.buildingCount).toBeGreaterThan(0);
-    expect(browserSocket.sent.length).toBeGreaterThan(0);
+    expect(applied.status).toBe(200);
+    expect(applied.isError).toBe(true);
+    expect(applied.text).toContain("npm run village -- apply");
+    expect(applied.text).toMatch(/shared village rooms/i);
+    // Retired room tools must not touch or initialize any Durable Object.
+    expect(rooms.has("village-live-1")).toBe(false);
 
-    for (const frame of browserSocket.sent) {
-      const decoder = decoding.createDecoder(frame);
-      const msgType = decoding.readVarUint(decoder);
-      if (msgType !== 0) continue;
-      syncProtocol.readSyncMessage(
-        decoder,
-        encoding.createEncoder(),
-        clientDoc,
-        null
-      );
-    }
-    browserSocket.sent.length = 0;
-    const liveWorld = readVillageWorldFromYDoc(clientDoc);
-    expect(liveWorld?.timeOfDay).toBe("dusk");
-    expect(liveWorld?.mode).toBe("flow");
-    expect(liveWorld?.buildings["ai-cottage"]).toMatchObject({
-      gx: 12,
-      gz: 10,
-      kind: "cottage",
-      color: "terracotta",
-    });
+    // Studio construction tools keep working on the same endpoint.
+    const catalog = await callTool(4, "get_catalog", {});
+    expect(catalog.status).toBe(200);
+    expect(catalog.isError).toBe(false);
+    expect(catalog.text.length).toBeGreaterThan(0);
 
-    const invalid = await callTool(5, "apply_village_commands", {
-      commands: [{ type: "place_building", gx: 1 }],
-    });
-    expect(invalid.isError).toBe(true);
-    const invalidPayload = JSON.parse(invalid.text) as { error?: string };
-    expect(invalidPayload.error).toMatch(/Invalid command at index 0/);
-    expect(browserSocket.sent).toHaveLength(0);
-
-    const empty = await callTool(6, "apply_village_commands", { commands: [] });
-    expect(empty.isError).toBe(true);
-    expect(empty.text).toContain("1..200");
-
-    const after = await callTool(7, "inspect_village", {});
-    const afterPayload = JSON.parse(after.text) as {
-      description: {
-        timeOfDay: string;
-        mode: string;
-        buildings: Array<{ id: string }>;
-      };
-    };
-    expect(afterPayload.description.timeOfDay).toBe("dusk");
-    expect(afterPayload.description.mode).toBe("flow");
-    expect(afterPayload.description.buildings.map((building) => building.id)).toContain(
-      "ai-cottage"
+    const listRes = await mcpPost(
+      env,
+      "/mcp",
+      { jsonrpc: "2.0", id: 5, method: "tools/list" },
+      auth
     );
-
-    clientDoc.destroy();
+    const listJson = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; description: string }> };
+    };
+    const villageTools = listJson.result.tools.filter(
+      (tool) =>
+        tool.name === "inspect_village" || tool.name === "apply_village_commands"
+    );
+    expect(villageTools).toHaveLength(2);
+    for (const tool of villageTools) {
+      expect(tool.description).toContain("local");
+      expect(tool.description).toContain("scripts/village-mcp.mjs");
+    }
   });
 });

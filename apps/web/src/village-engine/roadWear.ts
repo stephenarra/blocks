@@ -16,6 +16,16 @@
 import * as THREE from "three";
 
 import { TILE_SIZE, sampleTerrainHeight } from "./buildings";
+import {
+  DEFAULT_VILLAGE_SEASON,
+  SEASON_ROAD_WEAR_OPACITY,
+  SEASON_ROAD_WEAR_TINT,
+  createSeasonBlend,
+  seasonValue,
+  stepSeasonBlend,
+  type SeasonBlend,
+  type VillageSeason,
+} from "./seasonVisuals";
 import { GRID_SIZE, type VillageWorldState } from "./world";
 
 // ---------------------------------------------------------------------------
@@ -208,6 +218,7 @@ const ROAD_WEAR_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uOchreColor;
   uniform vec3 uLaneColor;
   uniform float uTime;
+  uniform float uSeasonOpacity;
 
   float hash21(vec2 p){
     p=fract(p*vec2(127.1,311.7));
@@ -238,30 +249,31 @@ const ROAD_WEAR_FRAGMENT_SHADER = /* glsl */ `
     float wear=clamp(texture2D(uWear,vGridUv).r,0.,1.);
     vec2 p=vWorldPos.xz;
 
-    // Organic warped footprint: calm shared FBM field plus a slow breath so
-    // overlapping cells melt into one continuous watercolor trail. Light wear
-    // (>= 0.08) already opens a readable footprint; zero wear stays grass.
+    // Break the blocky wear grid into meandering trodden patches: zero-wear
+    // grass stays clean, light wear opens small footpath cores (>= ~0.16), and
+    // heavy lanes pool richer packed-earth pigment without carpeting a tile.
+    float patchField=fbm(p*2.15+vec2(-1.7,3.4))-.5;
     float edge=fbm(p*1.35+vec2(2.7,-1.9))-.5;
     float breath=sin(uTime*.28+edge*4.)*.006;
-    float patch=wear+edge*.08+breath;
-    float mask=smoothstep(.04,.14,patch);
+    float wearPatch=wear*(1.+patchField*.6)+edge*.06+breath;
+    float mask=smoothstep(.15,.34,wearPatch);
     if(mask<=.002)discard;
 
     float grain=fbm(p*2.1+vec2(-3.4,1.6));
     float breakup=smoothstep(.18,.85,grain);
-    float density=mask*(.84+.16*breakup);
+    float density=mask*(.72+.28*breakup);
 
-    // Wear-level transition: warm earthy ochre footpath (>= 0.08) -> crisp
-    // packed-earth cobble lane (>= 0.45) with pale flecks.
-    float earthMix=smoothstep(.04,.30,wear);
-    float ochreMix=smoothstep(.08,.38,wear);
-    float laneMix=smoothstep(.45,.80,wear);
+    // Wear-level transition: warm earthy footpath -> packed-earth lane with
+    // sparse pale flecks only on the deepest lanes.
+    float earthMix=smoothstep(.12,.42,wear);
+    float ochreMix=smoothstep(.26,.62,wear);
+    float laneMix=smoothstep(.62,.94,wear);
     vec3 color=mix(uEarthColor,uOchreColor,ochreMix);
     color=mix(color,uLaneColor,laneMix);
     color=mix(vec3(dot(color,vec3(.299,.587,.114))),color,clamp(earthMix+.25,0.,1.));
 
     // Subtle sepia edge definition along the worn footprint boundary.
-    float sepiaEdge=smoothstep(.05,.16,wear)*(1.-smoothstep(.16,.34,wear));
+    float sepiaEdge=smoothstep(.10,.22,wear)*(1.-smoothstep(.22,.40,wear));
     vec3 sepia=vec3(.46,.34,.22);
     color=mix(color,sepia,clamp(sepiaEdge*(.35+abs(edge)*.9),0.,.38));
 
@@ -271,14 +283,14 @@ const ROAD_WEAR_FRAGMENT_SHADER = /* glsl */ `
     float cobbleJitter=vnoise(cobbleCell*1.31+vec2(3.7,9.2))*.22;
     vec2 cobbleF=fract(cobbleUv)+cobbleJitter-.11;
     float cobble=smoothstep(.58,.82,vnoise(cobbleF*.9+cobbleCell*.17));
-    float fleck=cobble*laneMix*smoothstep(.5,.92,wear);
+    float fleck=cobble*laneMix*smoothstep(.66,.96,wear);
     color=mix(color,vec3(.93,.89,.79),fleck*.55);
     color*=1.+(grain-.5)*.1;
     color*=1.+(vnoise(p*11.5)-.5)*.05;
 
-    float opacity=mix(.58,.74,earthMix);
-    opacity=mix(opacity,.82,laneMix);
-    float alpha=density*opacity;
+    float opacity=mix(.30,.40,earthMix);
+    opacity=mix(opacity,.46,laneMix);
+    float alpha=density*opacity*clamp(uSeasonOpacity,0.,1.);
     if(alpha<.004)discard;
 
     gl_FragColor=vec4(color,alpha);
@@ -289,7 +301,7 @@ const ROAD_WEAR_FRAGMENT_SHADER = /* glsl */ `
 export interface RoadWearOverlay {
   readonly group: THREE.Group;
   /** Refresh the pooled wear texture and animate subtle watercolor breathing. */
-  update(dt: number): void;
+  update(dt: number, season?: VillageSeason): void;
   /**
    * Drive the rendered wear texture from `@blocks/core` `WorldSimState` tiles
    * instead of the local foot-traffic grid.
@@ -352,6 +364,18 @@ export function createRoadWearOverlay(
   wearTexture.generateMipmaps = false;
   wearTexture.needsUpdate = true;
 
+  const baseEarthColor = new THREE.Color(ROAD_WEAR_EARTH_COLOR);
+  const baseOchreColor = new THREE.Color(ROAD_WEAR_OCHRE_COLOR);
+  const baseLaneColor = new THREE.Color(ROAD_WEAR_LANE_COLOR);
+  const highWaterTint = new THREE.Color(SEASON_ROAD_WEAR_TINT.high_water.color);
+  const winterTint = new THREE.Color(SEASON_ROAD_WEAR_TINT.winter.color);
+  const earthScratch = new THREE.Color();
+  const ochreScratch = new THREE.Color();
+  const laneScratch = new THREE.Color();
+  const seasonBlend: SeasonBlend = createSeasonBlend();
+  let seasonTarget: VillageSeason = DEFAULT_VILLAGE_SEASON;
+  let seasonInitialized = false;
+
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -362,10 +386,11 @@ export function createRoadWearOverlay(
     uniforms: {
       uWear: { value: wearTexture },
       uWorldSize: { value: worldSize },
-      uEarthColor: { value: new THREE.Color(ROAD_WEAR_EARTH_COLOR) },
-      uOchreColor: { value: new THREE.Color(ROAD_WEAR_OCHRE_COLOR) },
-      uLaneColor: { value: new THREE.Color(ROAD_WEAR_LANE_COLOR) },
+      uEarthColor: { value: baseEarthColor.clone() },
+      uOchreColor: { value: baseOchreColor.clone() },
+      uLaneColor: { value: baseLaneColor.clone() },
       uTime: { value: 0 },
+      uSeasonOpacity: { value: 1 },
     },
     vertexShader: ROAD_WEAR_VERTEX_SHADER,
     fragmentShader: ROAD_WEAR_FRAGMENT_SHADER,
@@ -380,8 +405,6 @@ export function createRoadWearOverlay(
   let disposed = false;
   let elapsed = 0;
   let lastTerrainSignature = "";
-  const syncedWear = new Float32Array(cols * rows);
-  let hasSyncedWear = false;
 
   const syncWorldSimWear = (source: RoadWearTileSource): void => {
     if (disposed) return;
@@ -398,10 +421,13 @@ export function createRoadWearOverlay(
           Math.floor(((gx + 0.5) / cols) * width)
         );
         const tile = source.tiles[ty * width + tx];
-        syncedWear[gz * cols + gx] = clamp01(tile ? tile.roadWear : 0);
+        const idx = gz * cols + gx;
+        const simWear = clamp01(tile ? tile.roadWear : 0);
+        if (simWear > (defaultGrid.wear[idx] ?? 0)) {
+          defaultGrid.wear[idx] = simWear;
+        }
       }
     }
-    hasSyncedWear = true;
   };
 
   const syncTerrain = (nextState: VillageWorldState): void => {
@@ -421,13 +447,47 @@ export function createRoadWearOverlay(
     position.needsUpdate = true;
   };
 
-  const update = (dt: number): void => {
+  const update = (dt: number, season?: VillageSeason): void => {
     if (disposed) return;
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
     elapsed += safeDt;
     material.uniforms.uTime!.value = elapsed;
 
-    const wear = hasSyncedWear ? syncedWear : defaultGrid.wear;
+    if (season !== undefined) seasonTarget = season;
+    if (!seasonInitialized || safeDt === 0) {
+      seasonBlend.bloom = seasonTarget === "bloom" ? 1 : 0;
+      seasonBlend.highWater = seasonTarget === "high_water" ? 1 : 0;
+      seasonBlend.winter = seasonTarget === "winter" ? 1 : 0;
+      seasonInitialized = true;
+    } else {
+      stepSeasonBlend(seasonBlend, seasonTarget, safeDt);
+    }
+    const highWaterMix =
+      seasonBlend.highWater * SEASON_ROAD_WEAR_TINT.high_water.mix;
+    const winterMix =
+      seasonBlend.winter * SEASON_ROAD_WEAR_TINT.winter.mix;
+    earthScratch.copy(baseEarthColor);
+    ochreScratch.copy(baseOchreColor);
+    laneScratch.copy(baseLaneColor);
+    if (seasonBlend.highWater > 1e-4) {
+      earthScratch.lerp(highWaterTint, highWaterMix);
+      ochreScratch.lerp(highWaterTint, highWaterMix);
+      laneScratch.lerp(highWaterTint, highWaterMix);
+    }
+    if (seasonBlend.winter > 1e-4) {
+      earthScratch.lerp(winterTint, winterMix);
+      ochreScratch.lerp(winterTint, winterMix);
+      laneScratch.lerp(winterTint, winterMix);
+    }
+    material.uniforms.uEarthColor!.value.copy(earthScratch);
+    material.uniforms.uOchreColor!.value.copy(ochreScratch);
+    material.uniforms.uLaneColor!.value.copy(laneScratch);
+    material.uniforms.uSeasonOpacity!.value = seasonValue(
+      seasonBlend,
+      SEASON_ROAD_WEAR_OPACITY
+    );
+
+    const wear = defaultGrid.wear;
     for (let i = 0; i < textureData.length; i += 1) {
       const value = wear[i] ?? 0;
       textureData[i] = value <= 0 ? 0 : Math.min(255, Math.round(value * 255));

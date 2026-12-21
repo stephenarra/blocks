@@ -46,12 +46,13 @@ All scene data and mutations flow through `packages/core`:
 
 ## Village (`/village`)
 
-`/village` is a single local sandbox: a watercolor settlement builder driven by a deterministic territory/personality simulation. Follow [`docs/village/WORKFLOW.md`](docs/village/WORKFLOW.md), [`docs/VILLAGE.md`](docs/VILLAGE.md) and [`.agents/skills/village-craft/SKILL.md`](.agents/skills/village-craft/SKILL.md) before editing. The retired Play/Sandbox storybook implementation and its docs are archived in [`docs/village/archive/legacy-storybook/`](docs/village/archive/legacy-storybook/); do not recreate `apps/web/src/components/village/` or the old routes. Shared village rooms and public village visits are not available for now (`/village/<roomId>` redirects to `/village`).
+`/village` is a single local 24×24 sandbox: a watercolor settlement builder driven by a deterministic territory/personality simulation. Read [`docs/village/CONTRACT.md`](docs/village/CONTRACT.md), [`docs/village/WORKFLOW.md`](docs/village/WORKFLOW.md), [`docs/VILLAGE.md`](docs/VILLAGE.md) and [`.agents/skills/village-craft/SKILL.md`](.agents/skills/village-craft/SKILL.md) before editing. The retired Play/Sandbox storybook implementation and its docs are archived in [`docs/village/archive/legacy-storybook/`](docs/village/archive/legacy-storybook/); do not recreate `apps/web/src/components/village/` or the old routes. Shared village rooms and public village visits are not available (`/village/<roomId>` redirects to `/village`), and the old Cloudflare 20×20 `VillageCommand` MCP tools are retired for live village work.
 
-- **Core domain (`packages/core/src/village/`)**: Zero-UI simulation and rules. The live engine steps `worldSim.ts`, `personalities.ts` and related deterministic modules; keep outcomes here, not in the renderer.
-- **Renderer (`apps/web/src/village-engine/`)**: Plain Three.js controller (`scene.ts`), React shell (`VillageSandbox.tsx`), terrain world (`world.ts`, `resolve.ts`), architecture/critter layers and layers for fabric, roads, high water, ambient details, seasons and post-processing. Hero Studio lives at `/village?studio=<id>`.
-- **Persistence** is local (`localStorage` key `blocks.village.v1` via `storage.ts`). Build tools are Build/Land/Water/Trees; camera orbit/pan/zoom, undo/redo, cohort presets, 1×/2×/4× speed, Day/Dusk, mute and Postcard capture live in the HUD.
-- **Visual craft**: Shared material kit, modular parts, static batching, lifecycle states and hero assets follow [`docs/village/HERO_CRAFT.md`](docs/village/HERO_CRAFT.md), [`.agents/skills/village-craft/SKILL.md`](.agents/skills/village-craft/SKILL.md), and the reference drawings in [`docs/art-direction/`](docs/art-direction/README.md). Authored GLBs live under `apps/web/public/models/village/hero/`.
+- **Core domain (`packages/core/src/village/`)**: Zero-UI simulation and rules. The live engine steps `worldSim.ts`, `personalities.ts`, `territory.ts` and exposes `inspectWorldSim.ts`; keep outcomes here, not in the renderer. See [`packages/core/src/village/AGENTS.md`](packages/core/src/village/AGENTS.md) for live vs leftover storybook modules.
+- **Renderer (`apps/web/src/village-engine/`)**: Plain Three.js controller (`scene.ts`), React shell (`VillageSandbox.tsx`), terrain world (`world.ts`, `resolve.ts`), headless `session.ts`, architecture/critter layers and layers for fabric, roads, high water, ambient details, seasons and post-processing. Hero Studio lives at `/village?studio=<id>` with capture params (`dusk`, `state`, `anim`, `prop`, `accessory`); dev builds expose `window.__villageInspect()`. See [`apps/web/src/village-engine/AGENTS.md`](apps/web/src/village-engine/AGENTS.md).
+- **Persistence** is local (`localStorage` key `blocks.village.v1` via `storage.ts`); CLI/MCP load/save the same SerializedVillage v1 JSON as files. Build tools are Build/Land/Water/Trees; camera orbit/pan/zoom, undo/redo, cohort presets, 1×/2×/4× speed, Day/Dusk, mute and Postcard capture live in the HUD.
+- **Agent surfaces**: `npm run village -- inspect|apply|step|reset|studio-list` (headless CLI, no canvas), local stdio MCP `node scripts/village-mcp.mjs` (registered in `.cursor/mcp.json` as `blocks-village`), optional studio captures via `node scripts/village-capture.mjs` → `.village-proof/`, and fixture actions under `fixtures/village/`.
+- **Visual craft**: Shared material kit, modular parts, static batching, lifecycle states and hero assets follow [`docs/village/HERO_CRAFT.md`](docs/village/HERO_CRAFT.md), [`.agents/skills/village-craft/SKILL.md`](.agents/skills/village-craft/SKILL.md), and the reference drawings in [`docs/art-direction/`](docs/art-direction/README.md). Authored GLBs live under `apps/web/public/models/village/hero/` with sizes in `manifest.json` (`node scripts/village-asset-manifest.mjs`).
 - Keep simulation outcomes in core; keep rendering, input, audio and disposal in `village-engine`. Every scene layer must expose and call `dispose()`.
 
 ## Verification Commands
@@ -66,13 +67,18 @@ npm run check:village  # Fast targeted loop: @blocks/core build + village core t
 Individual commands:
 
 ```bash
-npm run typecheck    # TypeScript check across all workspaces (tsgo)
-npm run lint         # Oxlint across all workspaces (.oxlintrc.json)
-npm run test:unit    # Hermetic Vitest unit tests (core, web frontend/server, ws-server)
-npm run build        # Full production build (requires .env or SKIP_ENV_VALIDATION=1 for web)
-npm run test:e2e     # Playwright e2e tests (requires Postgres and running web/ws servers)
-npm run test:smoke   # Playwright sync & save smoke test (apps/web/playwright/sync-save.spec.ts)
-npm run doctor       # One-command stack diagnostic (local by default; pass -- --prod [--model <id>])
+npm run typecheck      # TypeScript check across all workspaces (tsgo)
+npm run lint           # Oxlint across all workspaces (.oxlintrc.json)
+npm run test:unit      # Hermetic Vitest unit tests (core, web frontend/server, ws-server)
+npm run build          # Full production build (requires .env or SKIP_ENV_VALIDATION=1 for web)
+npm run test:e2e       # Playwright e2e tests (requires Postgres and running web/ws servers)
+npm run test:smoke     # Playwright sync & save smoke test (apps/web/playwright/sync-save.spec.ts)
+npm run doctor         # One-command stack diagnostic (local by default; pass -- --prod [--model <id>])
+npm run village -- inspect --seed 42 --json  # Headless village CLI (inspect/apply/step/reset/studio-list)
+npm run village:loop   # check:village + village inspect --json + optional studio capture
+node scripts/village-mcp.mjs  # Local stdio village MCP server (also registered in .cursor/mcp.json)
+node scripts/village-capture.mjs  # Optional Hero Studio screenshots → .village-proof/ (skips if server/Playwright unavailable)
+node scripts/village-asset-manifest.mjs  # Regenerate hero GLB manifest.json
 ```
 
 - **Local tooling notes**:

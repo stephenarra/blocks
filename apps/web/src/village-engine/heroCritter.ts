@@ -30,7 +30,11 @@ import { loadGlbCritter, type LoadedGlbCritter } from "./glbCritter";
 import type { VillageMaterialKit } from "./kit";
 import { createWashMaterial, washUniforms } from "./paint";
 import type { WashMaterialOptions } from "./paint";
-import { createInkEdges, wobbleGeometry } from "./sketchGeometry";
+import {
+  createInkEdges,
+  createInkStrokeMaterial,
+  wobbleGeometry,
+} from "./sketchGeometry";
 
 export type CritterSpecies = "rabbit" | "badger" | "hedgehog" | "otter";
 export type CritterAnimState = "idle" | "walk" | "carry" | "chat" | "celebrate";
@@ -578,10 +582,9 @@ export function createHeroCritter(
     return material;
   };
 
-  const inkMaterial = new THREE.LineBasicMaterial({
+  const inkMaterial = createInkStrokeMaterial({
     color: 0x3a2d24,
-    transparent: true,
-    opacity: 0.45,
+    opacity: 0.34,
   });
   materials.add(inkMaterial);
 
@@ -769,7 +772,7 @@ export function createHeroCritter(
     mesh: THREE.Mesh,
     geo: THREE.BufferGeometry,
     thresholdAngle = 32,
-  ): THREE.LineSegments => {
+  ): THREE.Mesh => {
     const ink = createInkEdges(geo, {
       thresholdAngle,
       seed: nextSeed(),
@@ -2584,7 +2587,11 @@ export function createHeroCritter(
 
     const meadowMat = providedKit
       ? providedKit.grass
-      : makeMat("#a9bf78", { hatchStrength: 0.16 });
+      : makeMat("#a9bf78", {
+          hatchStrength: 0.1,
+          wetEdgeStrength: 0.3,
+          surfaceStyle: "meadow",
+        });
     const cobbleMat = providedKit
       ? providedKit.apron
       : makeMat("#c8bea8", { hatchStrength: 0.2, surfaceStyle: "stone" });

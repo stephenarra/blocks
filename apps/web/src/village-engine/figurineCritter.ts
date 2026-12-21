@@ -19,12 +19,18 @@ import {
 } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 
+import {
+  createCritterMicroState,
+  evaluateCritterMicro,
+} from "./critterMicro";
 import type {
   CritterAccessoryKind,
   CritterAnimState,
   CritterPropKind,
   HeroCritterInstance,
 } from "./heroCritter";
+import { createPaintedCritterMaterial } from "./paint";
+import { PAINTED_PALETTE } from "./palette";
 
 export interface FigurineCritterOptions {
   targetHeight?: number;
@@ -33,6 +39,12 @@ export interface FigurineCritterOptions {
   initialProp?: CritterPropKind;
   /** Play embedded skeletal clips via AnimationMixer when present (default: true). */
   useSkeletalClips?: boolean;
+}
+
+interface MicroBoneState {
+  bone: THREE.Object3D;
+  rest: THREE.Quaternion;
+  last: THREE.Quaternion;
 }
 
 const DAY_TINT = new THREE.Color("#ffffff");
@@ -278,6 +290,35 @@ function loadCachedGltf(url: string): Promise<GLTF> {
   return promise;
 }
 
+/**
+ * Inverted-hull ink outline material for skinned GLB critters. Expands the
+ * skinned back faces along their skinned normals so the character keeps a
+ * clean dip-pen contour while the post pass adds finer crease ink.
+ */
+function createInkOutlineMaterial(thickness: number): THREE.MeshBasicMaterial {
+  const material = new THREE.MeshBasicMaterial({
+    color: PAINTED_PALETTE.critter.ink,
+    side: THREE.BackSide,
+    toneMapped: false,
+    fog: false,
+  });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uInkThickness = { value: thickness };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        "#include <common>\nuniform float uInkThickness;"
+      )
+      .replace(
+        "#include <skinning_vertex>",
+        `#include <skinning_vertex>\ntransformed += objectNormal * uInkThickness;`
+      );
+  };
+  material.customProgramCacheKey = () => "village-critter-ink-hull";
+  material.needsUpdate = true;
+  return material;
+}
+
 function mountPaintedGlb(
   container: THREE.Group,
   url: string,
@@ -462,8 +503,17 @@ export function createFigurineCritter(
   let leftHandBone: THREE.Object3D | null = null;
   let headBone: THREE.Object3D | null = null;
   let chestBone: THREE.Object3D | null = null;
+  let earLeftBone: THREE.Object3D | null = null;
+  let earRightBone: THREE.Object3D | null = null;
+  let headMicro: MicroBoneState | null = null;
+  let earLeftMicro: MicroBoneState | null = null;
+  let earRightMicro: MicroBoneState | null = null;
   let leftFootBone: THREE.Object3D | null = null;
   let rightFootBone: THREE.Object3D | null = null;
+  let microTime = 0;
+  const microState = createCritterMicroState();
+  const microEuler = new THREE.Euler();
+  const microQuat = new THREE.Quaternion();
   let mixer: THREE.AnimationMixer | null = null;
   const actions: Partial<Record<CritterAnimState, THREE.AnimationAction>> = {};
   let activeAction: THREE.AnimationAction | null = null;
@@ -498,13 +548,16 @@ export function createFigurineCritter(
       if (disposed) return;
       const root = cloneSkinned(gltf.scene);
       const clips = gltf.animations.map((c) => c.clone());
+      const skinnedMeshes: THREE.SkinnedMesh[] = [];
 
-      // Normalize materials to soft matte watercolor (prevent glTF default metallic=1)
+      // Normalize character materials to shared three-tone cel pigments
+      // (lit / shade / deep fold) while preserving their painted texture maps.
       root.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         obj.castShadow = true;
         obj.receiveShadow = true;
         obj.frustumCulled = false;
+        if (obj instanceof THREE.SkinnedMesh) skinnedMeshes.push(obj);
 
         const srcMats = Array.isArray(obj.material)
           ? obj.material
@@ -515,16 +568,12 @@ export function createFigurineCritter(
           if (map) {
             map.colorSpace = THREE.SRGBColorSpace;
           }
-          const matte = new THREE.MeshStandardMaterial({
+          const cel = createPaintedCritterMaterial({
             map,
-            color: DAY_TINT.clone(),
-            roughness: 0.96,
-            metalness: 0.0,
-            envMapIntensity: 0.15,
             side: THREE.DoubleSide,
           });
-          modelMaterials.push(matte);
-          return matte;
+          modelMaterials.push(cel);
+          return cel;
         });
 
         obj.material = Array.isArray(obj.material) ? nextMats : nextMats[0];
@@ -592,11 +641,61 @@ export function createFigurineCritter(
       );
       root.updateMatrixWorld(true);
 
+      // Clean dip-pen contour around the 3D character: inverted-hull outline
+      // sharing each skinned mesh's skeleton and geometry.
+      if (skinnedMeshes.length > 0) {
+        const inkMaterial = createInkOutlineMaterial(
+          Math.max(0.0005, size.y * 0.011)
+        );
+        ownedMats.push(inkMaterial);
+        for (const mesh of skinnedMeshes) {
+          if (!mesh.parent) continue;
+          const outline = new THREE.SkinnedMesh(mesh.geometry, inkMaterial);
+          outline.name = `${mesh.name || "critter"}_inkOutline`;
+          outline.bind(mesh.skeleton, mesh.bindMatrix);
+          outline.bindMode = mesh.bindMode;
+          outline.position.copy(mesh.position);
+          outline.quaternion.copy(mesh.quaternion);
+          outline.scale.copy(mesh.scale);
+          outline.matrixAutoUpdate = mesh.matrixAutoUpdate;
+          outline.frustumCulled = false;
+          outline.castShadow = false;
+          outline.receiveShadow = false;
+          outline.renderOrder = mesh.renderOrder;
+          mesh.parent.add(outline);
+        }
+      }
+
       // Track hand, head, chest, and foot bones for props, accessories, and grounding
       rightHandBone = findFirstBone(root, RIGHT_HAND_SOCKET_NAMES);
       leftHandBone = findFirstBone(root, LEFT_HAND_SOCKET_NAMES);
       headBone = findFirstBone(root, HEAD_BONE_NAMES);
       chestBone = findFirstBone(root, CHEST_BONE_NAMES);
+      const boneObjects: THREE.Object3D[] = [];
+      root.traverse((obj) => {
+        if ((obj as THREE.Bone).isBone === true) boneObjects.push(obj);
+      });
+      earLeftBone =
+        boneObjects.find((obj) => /(?:ear.*l|l.*ear)/i.test(obj.name)) ??
+        null;
+      earRightBone =
+        boneObjects.find(
+          (obj) =>
+            obj !== earLeftBone && /(?:ear.*r|r.*ear)/i.test(obj.name)
+        ) ?? null;
+      const makeMicroBone = (
+        bone: THREE.Object3D | null
+      ): MicroBoneState | null =>
+        bone
+          ? {
+              bone,
+              rest: bone.quaternion.clone(),
+              last: bone.quaternion.clone(),
+            }
+          : null;
+      headMicro = makeMicroBone(headBone);
+      earLeftMicro = makeMicroBone(earLeftBone);
+      earRightMicro = makeMicroBone(earRightBone);
       leftFootBone =
         root.getObjectByName("mixamorig:LeftToeBase") ??
         root.getObjectByName("mixamorigLeftToeBase") ??
@@ -616,7 +715,6 @@ export function createFigurineCritter(
     });
   }
 
-  const tmpColor = new THREE.Color();
   const tmpHandR = new THREE.Vector3();
   const tmpHandL = new THREE.Vector3();
   const tmpFootL = new THREE.Vector3();
@@ -624,6 +722,25 @@ export function createFigurineCritter(
   const tmpBonePos = new THREE.Vector3();
   const tmpBoneQuat = new THREE.Quaternion();
   const tmpPivotQuat = new THREE.Quaternion();
+
+  const applyMicroBoneDelta = (
+    state: MicroBoneState | null,
+    x: number,
+    y: number,
+    z: number
+  ): void => {
+    if (!state) return;
+    // Bones animated by the active clip are reset by the mixer each frame; if
+    // the mixer left this bone untouched, restore its rest pose so the small
+    // delta never accumulates into an unwanted spin.
+    if (state.bone.quaternion.equals(state.last)) {
+      state.bone.quaternion.copy(state.rest);
+    }
+    microEuler.set(x, y, z);
+    microQuat.setFromEuler(microEuler);
+    state.bone.quaternion.multiply(microQuat);
+    state.last.copy(state.bone.quaternion);
+  };
 
   return {
     group,
@@ -640,6 +757,11 @@ export function createFigurineCritter(
       syncAccessoryVisibility();
     },
     update(elapsed: number, dt: number, duskFactor: number) {
+      const stepDt = Number.isFinite(dt)
+        ? Math.min(Math.max(dt, 0), 0.1)
+        : 0;
+      microTime += stepDt;
+      evaluateCritterMicro(anim, microTime, microState);
       if (mixer && activeAction) {
         mixer.update(dt);
         bodyPivot.position.y = 0;
@@ -657,6 +779,37 @@ export function createFigurineCritter(
           loadedScene.position.y += soleClearance - lowestFootY;
           loadedScene.updateMatrixWorld(true);
         }
+        // Secondary micro motion: gentle breathing/sway, ear twitch, nods
+        // and celebrate bounce layered additively over the skeletal clip.
+        bodyPivot.position.y = microState.bob;
+        bodyPivot.scale.set(
+          1 - Math.abs(microState.breathe) * 0.006,
+          1 + microState.breathe * 0.014,
+          1 - Math.abs(microState.breathe) * 0.006
+        );
+        bodyPivot.rotation.set(
+          microState.nod * 0.6,
+          0,
+          microState.sway * 0.018
+        );
+        applyMicroBoneDelta(
+          headMicro,
+          microState.nod * 0.5,
+          0,
+          microState.sway * 0.01
+        );
+        applyMicroBoneDelta(
+          earLeftMicro,
+          microState.earLeftX,
+          0,
+          microState.earLeftZ
+        );
+        applyMicroBoneDelta(
+          earRightMicro,
+          microState.earRightX,
+          0,
+          microState.earRightZ
+        );
         // Position carried props: timber cradles across BOTH hands; basket/lantern hang from right hand
         if (prop === "timber" && rightHandBone && leftHandBone) {
           rightHandBone.getWorldPosition(tmpHandR);
@@ -703,6 +856,9 @@ export function createFigurineCritter(
             .multiply(tmpBoneQuat);
         }
       } else {
+        // Stationary fallback anims run on the accumulated micro clock so
+        // idle breathing/twitching never freezes between navigations.
+        const fallbackTime = anim === "walk" ? elapsed : microTime;
         let y = 0;
         let sx = 1;
         let sy = 1;
@@ -712,17 +868,17 @@ export function createFigurineCritter(
         let rz = 0;
 
         if (anim === "idle") {
-          const breath = Math.sin(elapsed * 2.1);
-          const sway = Math.sin(elapsed * 1.05);
+          const breath = Math.sin(fallbackTime * 2.1);
+          const sway = Math.sin(fallbackTime * 1.05);
           sy = 1 + breath * 0.018;
           sx = 1 - breath * 0.009;
           sz = 1 - breath * 0.009;
           rz = sway * 0.025;
-          ry = Math.sin(elapsed * 0.65) * 0.05;
+          ry = Math.sin(fallbackTime * 0.65) * 0.05;
         } else if (anim === "walk") {
-          const cycle = (elapsed * 2.35) % 1;
+          const cycle = (fallbackTime * 2.35) % 1;
           const hop = Math.sin(cycle * Math.PI);
-          const stepSign = Math.floor(elapsed * 2.35) % 2 === 0 ? 1 : -1;
+          const stepSign = Math.floor(fallbackTime * 2.35) % 2 === 0 ? 1 : -1;
           y = hop * hop * 0.095;
           const stretch = (hop - 0.35) * 0.09;
           sy = 1 + stretch;
@@ -732,9 +888,9 @@ export function createFigurineCritter(
           rz = stepSign * Math.sin(cycle * Math.PI) * 0.085;
           ry = stepSign * Math.sin(cycle * Math.PI) * 0.05;
         } else if (anim === "carry") {
-          const cycle = (elapsed * 1.7) % 1;
+          const cycle = (fallbackTime * 1.7) % 1;
           const hop = Math.sin(cycle * Math.PI);
-          const stepSign = Math.floor(elapsed * 1.7) % 2 === 0 ? 1 : -1;
+          const stepSign = Math.floor(fallbackTime * 1.7) % 2 === 0 ? 1 : -1;
           y = hop * hop * 0.042;
           const squash = -0.025 + (hop - 0.4) * 0.055;
           sy = 1 + squash;
@@ -743,26 +899,26 @@ export function createFigurineCritter(
           rx = 0.09;
           rz = stepSign * hop * 0.07;
         } else if (anim === "chat") {
-          const talk = Math.sin(elapsed * 5.2);
-          const nod = Math.sin(elapsed * 3.1);
-          const miniHop = Math.max(0, Math.sin(elapsed * 2.6)) ** 3;
+          const talk = Math.sin(fallbackTime * 5.2);
+          const nod = Math.sin(fallbackTime * 3.1);
+          const miniHop = Math.max(0, Math.sin(fallbackTime * 2.6)) ** 3;
           y = miniHop * 0.035;
           sy = 1 + talk * 0.02 + miniHop * 0.04;
           sx = 1 - talk * 0.01;
           sz = 1 - talk * 0.01;
           rx = nod * 0.045;
-          rz = Math.sin(elapsed * 1.8) * 0.06;
-          ry = Math.sin(elapsed * 1.4) * 0.14;
+          rz = Math.sin(fallbackTime * 1.8) * 0.06;
+          ry = Math.sin(fallbackTime * 1.4) * 0.14;
         } else if (anim === "celebrate") {
-          const cycle = (elapsed * 2.8) % 1;
+          const cycle = (fallbackTime * 2.8) % 1;
           const hop = Math.sin(cycle * Math.PI);
           y = hop * 0.15;
           const stretch = (hop - 0.3) * 0.14;
           sy = 1 + stretch;
           sx = 1 - stretch * 0.45;
           sz = 1 - stretch * 0.45;
-          rz = Math.sin(elapsed * 5.6) * 0.11;
-          ry = Math.sin(elapsed * 2.8) * 0.22;
+          rz = Math.sin(fallbackTime * 5.6) * 0.11;
+          ry = Math.sin(fallbackTime * 2.8) * 0.22;
         }
 
         bodyPivot.position.y = y;
@@ -774,12 +930,8 @@ export function createFigurineCritter(
         shadowMat.opacity = Math.max(0.12, 0.28 - y * 0.9);
       }
 
-      // Smooth dusk tinting
+      // Smooth dusk tinting is handled in the shared cel shader via uDusk.
       const clampedDusk = Math.max(0, Math.min(1, duskFactor));
-      tmpColor.copy(DAY_TINT).lerp(DUSK_TINT, clampedDusk);
-      for (const mat of modelMaterials) {
-        mat.color.copy(tmpColor);
-      }
 
       // Warm flickering dusk lantern glow
       const flicker = 0.9 + 0.1 * Math.sin(elapsed * 11.3);

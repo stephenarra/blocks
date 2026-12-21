@@ -16,6 +16,7 @@ import {
   type VillageDistrict,
   type VillagerSpecies,
   type WorldSimAgent,
+  type WorldSimIntent,
   type WorldSimState,
 } from "@blocks/core";
 
@@ -89,6 +90,7 @@ interface Waypoint {
 
 interface Critter {
   id: number;
+  simAgentId: string | null;
   species: CritterSpecies;
   profile: ProceduralVillager;
   speciesGroup: SpeciesGroup | null;
@@ -181,8 +183,6 @@ function findFirstNamedChild(
 }
 
 const CRITTER_COUNT = 7;
-/** Visual ceiling so a booming sim population still reads on the island. */
-const CRITTER_VISUAL_CAP = 16;
 const COHORT_SIM_DAYS = 6;
 const CHAT_DISTANCE = 0.65;
 const ARRIVE_EPS = 0.12;
@@ -203,6 +203,16 @@ const PLACEMENT_REACTION_TIME = 0.42;
 /** Footprint wear deposited per second while a critter walks. */
 const FOOT_TRAFFIC_PER_SECOND = 0.4;
 
+/** Ground speed multiplier per WorldSim intent while travelling. */
+const INTENT_SPEED_MULTIPLIERS: Record<WorldSimIntent, number> = {
+  explore: 1.35,
+  harvest: 1.25,
+  return_home: 1.7,
+  claim: 1.5,
+  socialize: 1.15,
+  rest: 1.1,
+};
+
 const BUILDING_ROUTINE_WEIGHTS: Record<BuildingKind, number> = {
   bakery: 6,
   market: 6,
@@ -222,7 +232,8 @@ const BLUEPRINT_TIMBER = 0x9a7a56;
 const BLUEPRINT_FIRST_DELAY = 14;
 const BLUEPRINT_COOLDOWN = 14;
 const BLUEPRINT_RETRY_DELAY = 3;
-const BLUEPRINT_MAX_BUILDINGS = 24;
+/** Maximum share of flat buildable land autonomous blueprints may occupy. */
+const BLUEPRINT_MAX_DENSITY = 0.35;
 const BLUEPRINT_WORK_SECONDS = 6;
 const BLUEPRINT_WORK_FPS = 12;
 const BLUEPRINT_HALF = TILE_SIZE * 0.44;
@@ -778,6 +789,7 @@ export function createVillageLife(
   let latestState: VillageWorldState | null = null;
   let latestPlan: VillagePlan | null = null;
   let boundWorldSimAgents: WorldSimAgent[] = [];
+  const boundWorldSimAgentsById = new Map<string, WorldSimAgent>();
   let boundWorldSimWidth = 12;
   let boundWorldSimHeight = 8;
   let activeBlueprint: ActiveBlueprint | null = null;
@@ -1060,7 +1072,25 @@ export function createVillageLife(
       const start = Math.floor(critter.rand() * speciesPeers.length);
       for (let i = 0; i < speciesPeers.length; i += 1) {
         const peer = speciesPeers[(start + i) % speciesPeers.length]!;
-        if (applyFresh(nearestRoamPointTo(peer))) return true;
+        const peerPoint = nearestRoamPointTo(peer);
+        if (!peerPoint) continue;
+        if (
+          !critter.simAgentId &&
+          peerPoint.x === from.x &&
+          peerPoint.z === from.z
+        ) {
+          // Already sharing a spot with a species peer: linger together
+          // instead of drifting off to a distant district cell.
+          critter.roamTarget = { x: from.x, z: from.z };
+          critter.waypoints = [];
+          const world = waypointWorld(from.x, from.z);
+          critter.targetPos.set(world.x, world.y, world.z);
+          critter.state = "idle";
+          critter.stateTimer = 0.8 + critter.rand() * 1.6;
+          critter.idleTimer = 0;
+          return true;
+        }
+        if (applyFresh(peerPoint)) return true;
       }
     }
 
@@ -1125,6 +1155,7 @@ export function createVillageLife(
 
     const critter: Critter = {
       id: index,
+      simAgentId: null,
       species,
       profile,
       speciesGroup: speciesGroupByVillagerId.get(profile.id) ?? null,
@@ -1332,7 +1363,21 @@ export function createVillageLife(
     const state = latestState;
     const plan = latestPlan;
     if (!state || !plan) return null;
-    if (plan.buildings.length >= BLUEPRINT_MAX_BUILDINGS) return null;
+
+    let buildableTileCount = 0;
+    for (let z = 0; z < state.size; z += 1) {
+      for (let x = 0; x < state.size; x += 1) {
+        const cell = state.terrain[z]?.[x];
+        if (!cell) continue;
+        if (cell.kind !== "meadow" && cell.kind !== "bank") continue;
+        if ((state.heights.get(keyOf(x, z)) ?? 0) !== 0) continue;
+        buildableTileCount += 1;
+      }
+    }
+    const maxBuildingsForTerrain = Math.floor(
+      buildableTileCount * BLUEPRINT_MAX_DENSITY
+    );
+    if (plan.buildings.length >= maxBuildingsForTerrain) return null;
 
     const pathKeys = new Set(plan.paths.map((path) => keyOf(path.x, path.z)));
     const buildingKeys = new Set(
@@ -1928,22 +1973,37 @@ export function createVillageLife(
           critter.state = "wander";
           assignWanderPath(critter);
         }
-      } else if (boundWorldSimAgents[critter.id]) {
+      } else if (
+        (critter.simAgentId && boundWorldSimAgentsById.has(critter.simAgentId)) ||
+        boundWorldSimAgents[critter.id]
+      ) {
         // 1:1 visual binding to @blocks/core WorldSimAgent.
-        // Map the sim grid onto the inhabited island interior (margin 0.66)
-        // and route via BFS waypoints so critters never walk across water.
-        const simAgent = boundWorldSimAgents[critter.id]!;
+        // Map the sim grid directly onto the full island and route via BFS
+        // waypoints so critters never walk across water.
+        const simAgent =
+          (critter.simAgentId
+            ? boundWorldSimAgentsById.get(critter.simAgentId)
+            : undefined) ?? boundWorldSimAgents[critter.id]!;
         const worldSpan = Math.max(1, worldSize * TILE_SIZE);
         const halfSpan = worldSpan * 0.5;
-        const margin = 0.66;
+        // Prefer the agent's intent target so critters visibly walk toward
+        // where the sim is heading; fall back to its current position when
+        // the target is missing or out of bounds.
+        const intentTargetValid =
+          Number.isFinite(simAgent.targetX) &&
+          Number.isFinite(simAgent.targetY) &&
+          simAgent.targetX >= 0 &&
+          simAgent.targetY >= 0 &&
+          simAgent.targetX <= Math.max(0, boundWorldSimWidth - 1) &&
+          simAgent.targetY <= Math.max(0, boundWorldSimHeight - 1);
+        const simX = intentTargetValid ? simAgent.targetX : simAgent.x;
+        const simY = intentTargetValid ? simAgent.targetY : simAgent.y;
         const targetX =
-          (((simAgent.x + 0.5) / Math.max(1, boundWorldSimWidth)) * worldSpan -
-            halfSpan) *
-          margin;
+          ((simX + 0.5) / Math.max(1, boundWorldSimWidth)) * worldSpan -
+          halfSpan;
         const targetZ =
-          (((simAgent.y + 0.5) / Math.max(1, boundWorldSimHeight)) * worldSpan -
-            halfSpan) *
-          margin;
+          ((simY + 0.5) / Math.max(1, boundWorldSimHeight)) * worldSpan -
+          halfSpan;
         if (latestState && latestPlan) {
           const offset = ((worldSize - 1) * TILE_SIZE) / 2;
           let goalX = Math.max(
@@ -1994,25 +2054,53 @@ export function createVillageLife(
               assignWanderPath(critter);
               critter.roamTarget = { x: goalX, z: goalZ };
             }
-          } else if (
-            critter.waypoints.length === 0 &&
-            simAgent.intent !== "rest"
-          ) {
-            if (simAgent.intent === "harvest") {
-              // Gentle foraging/harvesting bob while gathering on the tile.
-              nodPitch = Math.sin(elapsed * 5 + critter.id) * 0.08;
-            } else {
-              // Arrived at target and not resting: keep bustling nearby.
-              assignWanderPath(critter);
-              critter.roamTarget = { x: goalX, z: goalZ };
+          } else if (critter.waypoints.length === 0) {
+            // Arrived at the intent target: pose and linger by intent.
+            switch (simAgent.intent) {
+              case "rest":
+                // Settled with a slow breathing dip.
+                nodPitch = Math.sin(elapsed * 1.4 + critter.id) * 0.03;
+                break;
+              case "harvest":
+                // Gentle foraging/harvesting bob while gathering on the tile.
+                nodPitch = Math.sin(elapsed * 5 + critter.id) * 0.08;
+                break;
+              case "socialize":
+                // Friendly greeting nod while lingering near neighbours.
+                nodPitch = Math.sin(elapsed * 3 + critter.id) * 0.05;
+                break;
+              case "claim":
+                // Slowly survey the claimed ground.
+                nodPitch = Math.sin(elapsed * 2.2 + critter.id * 0.5) * 0.06;
+                break;
+              case "return_home":
+                // Drop-off done: head back out toward the village.
+                assignWanderPath(critter);
+                critter.roamTarget = { x: goalX, z: goalZ };
+                break;
+              case "explore":
+              default:
+                // Keep bustling nearby the explored area.
+                assignWanderPath(critter);
+                critter.roamTarget = { x: goalX, z: goalZ };
+                break;
             }
           }
-          const speedMult = yielding || simAgent.intent === "rest" ? 0 : 1.35;
+          const restingAtTarget =
+            simAgent.intent === "rest" && critter.waypoints.length === 0;
+          const speedMult =
+            yielding || restingAtTarget
+              ? 0
+              : INTENT_SPEED_MULTIPLIERS[simAgent.intent] ?? 1.35;
           const move = moveAlongWaypoints(critter, clampedDt, speedMult);
           moving = move.moving;
           if (move.moving) {
             desiredHeading = move.desiredHeading;
             moveSpeed = critter.speed * speedMult;
+            if (simAgent.intent === "return_home") {
+              // Slight urgent forward lean while hurrying home with a load.
+              nodPitch = 0.05;
+            }
           }
         } else {
           moving = false;
@@ -2233,37 +2321,60 @@ export function createVillageLife(
 
   const syncWorldSimAgents = (sim: WorldSimState): void => {
     boundWorldSimAgents = sim.agents;
+    boundWorldSimAgentsById.clear();
+    for (let i = 0; i < sim.agents.length; i += 1) {
+      const agent = sim.agents[i]!;
+      boundWorldSimAgentsById.set(agent.id, agent);
+    }
     boundWorldSimWidth = sim.width;
     boundWorldSimHeight = sim.height;
 
     // Newborn immigrants visibly join the island, matching their species rig,
-    // up to a legible visual ceiling.
-    const visibleCount = Math.min(sim.agents.length, CRITTER_VISUAL_CAP);
-    while (critters.length < visibleCount) {
-      const index = critters.length;
-      const agent = sim.agents[index]!;
-      const critter = makeCritter(index, agent.species);
-      if (roamPoints.length > 0) {
-        const point = roamPoints[index % roamPoints.length]!;
-        const world = waypointWorld(point.x, point.z);
-        critter.position.set(world.x, world.y, world.z);
-        critter.root.position.copy(critter.position);
-        critter.state = "wander";
-        assignWanderPath(critter);
+    // bounded only by available non-water land on the map.
+    let landTiles = 0;
+    for (let i = 0; i < sim.tiles.length; i += 1) {
+      if (sim.tiles[i]!.resource !== "water") landTiles += 1;
+    }
+    const visibleCount = Math.min(sim.agents.length, Math.max(8, landTiles));
+
+    const critterByAgentId = new Map<string, Critter>();
+    const freeCritters: Critter[] = [];
+    for (let i = 0; i < critters.length; i += 1) {
+      const critter = critters[i]!;
+      if (critter.simAgentId && boundWorldSimAgentsById.has(critter.simAgentId)) {
+        critterByAgentId.set(critter.simAgentId, critter);
+      } else {
+        critter.simAgentId = null;
+        critter.root.visible = false;
+        freeCritters.push(critter);
+      }
+    }
+
+    for (let i = 0; i < visibleCount; i += 1) {
+      const agent = sim.agents[i]!;
+      let critter = critterByAgentId.get(agent.id);
+      if (!critter) {
+        const reusableIdx = freeCritters.findIndex(
+          (candidate) => candidate.species === agent.species
+        );
+        if (reusableIdx >= 0) {
+          critter = freeCritters.splice(reusableIdx, 1)[0]!;
+        } else {
+          critter = makeCritter(critters.length, agent.species);
+          if (roamPoints.length > 0) {
+            const point = roamPoints[critter.id % roamPoints.length]!;
+            const world = waypointWorld(point.x, point.z);
+            critter.position.set(world.x, world.y, world.z);
+            critter.root.position.copy(critter.position);
+            critter.state = "wander";
+            assignWanderPath(critter);
+          }
+          critters.push(critter);
+        }
+        critter.simAgentId = agent.id;
+        critterByAgentId.set(agent.id, critter);
       }
       critter.root.visible = true;
-      critters.push(critter);
-    }
-
-    // Emigration or a matchup reset hides surplus critters instead of leaving
-    // frozen duplicates standing around.
-    for (let i = 0; i < critters.length; i += 1) {
-      critters[i]!.root.visible = i < sim.agents.length;
-    }
-
-    for (let i = 0; i < critters.length && i < sim.agents.length; i += 1) {
-      const critter = critters[i]!;
-      const agent = sim.agents[i]!;
       const mappedLoad: CritterLoad =
         agent.carriedResource === "timber" || agent.carriedResource === "stone"
           ? "timber"
@@ -2274,6 +2385,19 @@ export function createVillageLife(
       if (critter.load !== mappedLoad) {
         critter.load = mappedLoad;
         critter.rig.setLoad(mappedLoad);
+      }
+    }
+
+    // Remove and dispose any unbound critters that weren't reused for the
+    // current agent roster so dead/replaced species don't linger in memory.
+    if (freeCritters.length > 0) {
+      const toRemove = new Set(freeCritters);
+      for (let i = critters.length - 1; i >= 0; i -= 1) {
+        const unused = critters[i]!;
+        if (!toRemove.has(unused)) continue;
+        unused.rig.dispose();
+        group.remove(unused.root);
+        critters.splice(i, 1);
       }
     }
   };

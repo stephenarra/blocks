@@ -62,6 +62,9 @@ scripts/perf-results/
 # Generated art dumps (keep curated sheets and turnarounds, not raw model output)
 docs/art-direction/generated/
 
+# Local village proof artifacts (captures, serialized states)
+.village-proof/
+
 # Stray TypeScript output beside source configs
 packages/core/tsdown.config.js
 packages/core/tsdown.config.d.ts

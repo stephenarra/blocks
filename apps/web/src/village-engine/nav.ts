@@ -40,6 +40,10 @@ function buildingAt(
   return plan.buildings.find((building) => building.x === x && building.z === z);
 }
 
+function gardenAt(plan: VillagePlan, x: number, z: number): boolean {
+  return plan.gardens.some((garden) => garden.x === x && garden.z === z);
+}
+
 export function isWalkableCell(
   world: VillageWorldState,
   plan: VillagePlan,
@@ -53,6 +57,7 @@ export function isWalkableCell(
   if (cell.kind === "water") {
     return building?.kind === "bridge";
   }
+  if (gardenAt(plan, x, z)) return false;
   return !building;
 }
 

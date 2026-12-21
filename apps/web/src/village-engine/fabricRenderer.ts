@@ -345,14 +345,17 @@ export function createFabricLayer(): FabricLayer {
     pathSandstone: makeWash("#fff4e2", {
       map: textures.stone,
       surfaceStyle: "stone",
+      pencilMask: 0,
     }),
     stepStone: makeWash("#f8ecda", {
       map: textures.stone,
       surfaceStyle: "stone",
+      pencilMask: 0,
     }),
     lanternPlinth: makeWash("#faefde", {
       map: textures.stone,
       surfaceStyle: "stone",
+      pencilMask: 0,
     }),
     twineWalnut: makeWash("#4a3427"),
     fenceTimber: makeWash("#f5e2c9", {

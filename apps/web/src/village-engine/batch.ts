@@ -230,8 +230,8 @@ export function mergeStaticGroup(root: THREE.Group): BatchStats {
 
     const merged = new THREE.Mesh(geometry, material);
     merged.name = "merged-static";
-    merged.castShadow = true;
-    merged.receiveShadow = true;
+    merged.castShadow = material.userData["castShadow"] !== false;
+    merged.receiveShadow = material.userData["receiveShadow"] !== false;
     root.add(merged);
     mergedMeshes += 1;
   }

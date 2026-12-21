@@ -28,11 +28,24 @@ export type BuildingLifecycleState =
   | "burning"
   | "ruined";
 
+export interface BuildingWear {
+  /** 0..1 freshest -> weathered/crooked/shedding chips. */
+  age?: number;
+  /** 0..1 clean -> charred soot stains after fire/raids. */
+  scorch?: number;
+  /** 0..1 tended -> moss/ivy/wildflower overgrowth. */
+  overgrowth?: number;
+}
+
 export interface StateBounds {
   width: number;
   depth: number;
   groundHeight: number;
   totalHeight: number;
+}
+
+export interface WearDressingOptions {
+  season?: "bloom" | "high_water" | "winter";
 }
 
 export interface FireOverlayInstance {
@@ -72,14 +85,12 @@ function attachInk(
   kit: VillageMaterialKit,
   seed: number,
   thresholdAngle = INK_THRESHOLD
-): THREE.LineSegments {
+): THREE.Mesh {
   const ink = createInkEdges(geometry, {
     seed,
-    color: kit.inkLine.color.getHex(),
-    opacity: kit.inkLine.opacity,
     thresholdAngle,
   });
-  const tempMaterial = ink.material as THREE.LineBasicMaterial;
+  const tempMaterial = ink.material as THREE.Material;
   tempMaterial.dispose();
   ink.material = kit.inkLine;
   ink.castShadow = false;
@@ -725,7 +736,232 @@ export function addRubbleAndOvergrowth(
   return group;
 }
 
-interface FlameTongue {
+/**
+ * Deterministic wear dressing driven by simulation state: moss/ivy and
+ * wildflowers for overgrowth, fallen chips for age, and soot patches after
+ * fire/raids. All parts reuse the shared kit materials and create no meshes
+ * when wear values are near zero so fresh buildings keep the current look.
+ */
+export function addWearDressing(
+  parent: THREE.Group,
+  kit: VillageMaterialKit,
+  bounds: StateBounds,
+  wear: BuildingWear,
+  seed: number,
+  options: WearDressingOptions = {}
+): THREE.Group {
+  const group = new THREE.Group();
+  group.name = "building-wear";
+  parent.add(group);
+
+  const age = clamp01(wear.age ?? 0);
+  const scorch = clamp01(wear.scorch ?? 0);
+  const overgrowth = clamp01(wear.overgrowth ?? 0);
+  const season = options.season ?? "bloom";
+  if (age < 0.08 && scorch < 0.06 && overgrowth < 0.06) return group;
+
+  const rng = createRng(seed ^ 0x51e7);
+  const halfW = bounds.width / 2;
+  const halfD = bounds.depth / 2;
+  const baseY = 0.008;
+
+  // --- Overgrowth: mossy sage tufts, creeping ivy and wildflower dots ------
+  if (overgrowth >= 0.06) {
+    const tuftCount = Math.max(1, Math.min(7, Math.round(overgrowth * 7)));
+    const leafGeo = wobbleGeometry(new THREE.IcosahedronGeometry(0.03, 1), {
+      amplitude: 0.004,
+      frequency: 8,
+      seed: seed + 401,
+    });
+    const blossomGeo = new THREE.IcosahedronGeometry(0.014, 1);
+    const leafOffsets: Array<[number, number, number, number]> = [
+      [0, 0.04, 0, 1.0],
+      [0.038, 0.028, 0.014, 0.82],
+      [-0.036, 0.03, -0.01, 0.86],
+      [0.01, 0.034, -0.038, 0.78],
+      [-0.008, 0.03, 0.036, 0.8],
+      [0.026, 0.046, 0.024, 0.66],
+      [-0.024, 0.045, -0.02, 0.62],
+    ];
+    const blossomCount =
+      season === "winter"
+        ? 0
+        : Math.max(0, Math.round(overgrowth * (season === "high_water" ? 2 : 4)));
+    for (let i = 0; i < tuftCount; i += 1) {
+      const angle =
+        (i / tuftCount) * Math.PI * 2 + (rng() - 0.5) * 0.7 + overgrowth * 0.4;
+      const radialX = halfW + 0.03 + rng() * 0.06;
+      const radialZ = halfD + 0.03 + rng() * 0.06;
+      const tuft = new THREE.Group();
+      tuft.name = "wear-tuft";
+      tuft.position.set(
+        Math.cos(angle) * radialX,
+        baseY,
+        Math.sin(angle) * radialZ
+      );
+      tuft.scale.setScalar(
+        0.62 + overgrowth * 0.62 + rng() * 0.18
+      );
+      group.add(tuft);
+      for (const [ox, oy, oz, sc] of leafOffsets) {
+        const leaf = new THREE.Mesh(
+          leafGeo,
+          i % 3 === 0 ? kit.grass : kit.sage
+        );
+        leaf.position.set(ox, oy, oz);
+        leaf.scale.set(sc, sc * 1.12, sc);
+        leaf.castShadow = true;
+        leaf.receiveShadow = true;
+        tuft.add(leaf);
+      }
+      if (blossomCount > 0) {
+        const blossomOffsets: Array<[number, number, number]> = [
+          [0.012, 0.088, 0.01],
+          [-0.034, 0.068, 0.02],
+          [0.032, 0.066, -0.02],
+        ];
+        const count = 1 + ((i + Math.floor(rng() * 2)) % blossomCount);
+        for (let b = 0; b < count; b += 1) {
+          const [fx, fy, fz] =
+            blossomOffsets[(i + b) % blossomOffsets.length]!;
+          const blossom = new THREE.Mesh(
+            blossomGeo,
+            (i + b) % 2 === 0 ? kit.thatchRoof : kit.ridge
+          );
+          blossom.position.set(fx, fy, fz);
+          tuft.add(blossom);
+        }
+      }
+    }
+
+    // Creeping ivy patches climbing the lower wall faces.
+    if (overgrowth >= 0.45) {
+      const ivyCount = 2 + Math.floor(overgrowth * 3);
+      const ivyGeo = wobbleGeometry(new THREE.IcosahedronGeometry(0.05, 1), {
+        amplitude: 0.01,
+        frequency: 6,
+        seed: seed + 419,
+      });
+      for (let i = 0; i < ivyCount; i += 1) {
+        const angle = (i / ivyCount) * Math.PI * 2 + rng() * 0.8;
+        const height =
+          bounds.groundHeight +
+          0.08 +
+          rng() * Math.max(0.08, bounds.totalHeight * 0.3);
+        const ivy = new THREE.Mesh(ivyGeo, kit.sage);
+        ivy.name = "wear-ivy";
+        ivy.position.set(
+          Math.cos(angle) * (halfW + 0.012),
+          height,
+          Math.sin(angle) * (halfD + 0.012)
+        );
+        ivy.rotation.set(
+          (rng() - 0.5) * 0.4,
+          angle,
+          (rng() - 0.5) * 0.4
+        );
+        ivy.scale.set(
+          0.85 + overgrowth * 0.5,
+          0.6 + rng() * 0.7,
+          0.28
+        );
+        ivy.castShadow = true;
+        ivy.receiveShadow = true;
+        group.add(ivy);
+      }
+    }
+  }
+
+  // --- Age: fallen roof chips / weathered stone debris at the foot ---------
+  if (age >= 0.3) {
+    const chipCount = Math.max(1, Math.min(4, Math.round(age * 4)));
+    for (let i = 0; i < chipCount; i += 1) {
+      const angle = i * 2.399963 + rng() * 0.9;
+      const chip = new THREE.Mesh(
+        createSketchBox(
+          0.09 + rng() * 0.07,
+          0.026,
+          0.07 + rng() * 0.05,
+          {
+            seed: seed + 521 + i * 13,
+            amplitude: 0.006,
+            frequency: 6,
+            lockBottom: false,
+          }
+        ),
+        i % 2 === 0 ? kit.terracottaRoof : kit.stone
+      );
+      chip.name = "wear-chip";
+      chip.position.set(
+        Math.cos(angle) * (halfW + 0.1 + rng() * 0.16),
+        0.02 + rng() * 0.012,
+        Math.sin(angle) * (halfD + 0.1 + rng() * 0.16)
+      );
+      chip.rotation.set(
+        (rng() - 0.5) * 0.3,
+        rng() * Math.PI,
+        (rng() - 0.5) * 0.25
+      );
+      chip.castShadow = true;
+      chip.receiveShadow = true;
+      group.add(chip);
+    }
+  }
+
+  // --- Scorch/soot: dark charred patches smeared over roof and upper walls --
+  if (scorch >= 0.08) {
+    const sootCount = Math.max(1, Math.min(5, Math.ceil(scorch * 5)));
+    const sootGeo = wobbleGeometry(new THREE.IcosahedronGeometry(0.05, 1), {
+      amplitude: 0.012,
+      frequency: 5,
+      seed: seed + 601,
+    });
+    for (let i = 0; i < sootCount; i += 1) {
+      const angle = (i / sootCount) * Math.PI * 2 + rng() * 1.1;
+      const height =
+        bounds.groundHeight +
+        bounds.totalHeight *
+          (0.42 + (i % 3) * 0.16 + rng() * 0.08);
+      const soot = new THREE.Mesh(sootGeo, kit.iron);
+      soot.name = "wear-soot";
+      soot.position.set(
+        Math.cos(angle) * (halfW + 0.006),
+        Math.min(
+          bounds.totalHeight * 0.94,
+          Math.max(bounds.groundHeight + 0.12, height)
+        ),
+        Math.sin(angle) * (halfD + 0.006)
+      );
+      soot.rotation.set(
+        (rng() - 0.5) * 0.35,
+        angle,
+        (rng() - 0.5) * 0.35
+      );
+      const spread = 0.85 + scorch * 0.75 + rng() * 0.35;
+      soot.scale.set(spread * 1.35, spread * 1.05, 0.28);
+      soot.castShadow = false;
+      soot.receiveShadow = false;
+      group.add(soot);
+    }
+  }
+
+  return group;
+}
+
+interface FlameStroke {
+  mesh: THREE.Mesh;
+  baseY: number;
+  baseX: number;
+  baseZ: number;
+  baseRotZ: number;
+  baseRotX: number;
+  baseScaleX: number;
+  baseScaleY: number;
+  phase: number;
+  speed: number;
+}
+
+interface FlameBlob {
   group: THREE.Group;
   baseX: number;
   baseY: number;
@@ -734,11 +970,12 @@ interface FlameTongue {
   phase: number;
   swaySpeed: number;
   flickerSpeed: number;
+  strokes: FlameStroke[];
 }
 
 interface FireSmokePuff {
   mesh: THREE.Mesh;
-  material: THREE.MeshStandardMaterial;
+  material: THREE.ShaderMaterial;
   baseX: number;
   baseY: number;
   baseZ: number;
@@ -747,10 +984,158 @@ interface FireSmokePuff {
   sway: number;
 }
 
+const FIRE_MODE_BLOB = 0;
+const FIRE_MODE_STROKE = 1;
+const FIRE_MODE_GLOW = 2;
+const FIRE_MODE_SMOKE = 3;
+
+const FIRE_VERTEX_SHADER = /* glsl */ `
+varying vec2 vFireUv;
+varying vec3 vFireNormal;
+varying vec3 vFireView;
+
+void main() {
+  vFireUv = uv;
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  vFireNormal = normalize(normalMatrix * normal);
+  vFireView = normalize(-mvPosition.xyz);
+  gl_Position = projectionMatrix * mvPosition;
+}
+`;
+
+const FIRE_FRAGMENT_SHADER = /* glsl */ `
+uniform vec3 uColor;
+uniform float uOpacity;
+uniform float uTime;
+uniform float uSeed;
+uniform float uSoftness;
+uniform float uMode;
+
+varying vec2 vFireUv;
+varying vec3 vFireNormal;
+varying vec3 vFireView;
+
+float fireHash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float fireNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  float a = fireHash(i);
+  float b = fireHash(i + vec2(1.0, 0.0));
+  float c = fireHash(i + vec2(0.0, 1.0));
+  float d = fireHash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+void main() {
+  float alpha;
+  if (uMode > 1.5 && uMode < 2.5) {
+    // Soft radial warm ground wash: feathered edge with a hint of pooled
+    // watercolor pigment rather than a hard painted disc.
+    vec2 p = vFireUv * 2.0 - 1.0;
+    float radial = length(p);
+    float grain = fireNoise(vFireUv * 3.5 + vec2(uSeed, uSeed * 0.7)) - 0.5;
+    alpha = 1.0 - smoothstep(0.08, 0.86, radial + grain * 0.14);
+    alpha *= alpha;
+  } else {
+    // Feather every flame/smoke silhouette toward the camera-facing edge so
+    // unlit shapes read as translucent watercolor washes, not graphic ovals.
+    float facing = abs(dot(normalize(vFireNormal), normalize(vFireView)));
+    float edge = smoothstep(-0.05, uSoftness, facing);
+    vec2 noiseUv = vFireUv * vec2(4.5, 6.5) + vec2(uSeed, uSeed * 0.37);
+    noiseUv.y += uTime * 0.06;
+    float wash = fireNoise(noiseUv) * 0.62 + fireNoise(noiseUv * 2.1 + 3.1) * 0.38;
+    alpha = edge * (0.62 + wash * 0.38);
+    if (uMode > 0.5 && uMode < 1.5) {
+      // Upward brush stroke: fuller at the base, feathered into the rising tip.
+      float body = mix(0.6, 1.0, smoothstep(0.04, 0.42, vFireUv.y));
+      float tip = 1.0 - smoothstep(0.72, 1.0, vFireUv.y) * 0.72;
+      alpha *= body * tip;
+    }
+  }
+  if (alpha < 0.012) discard;
+  gl_FragColor = vec4(uColor, alpha * uOpacity);
+}
+`;
+
+function makePaintedFireMaterial(
+  color: string,
+  opacity: number,
+  mode: number,
+  softness: number,
+  seed: number
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+      uTime: { value: 0 },
+      uSeed: { value: seed },
+      uSoftness: { value: softness },
+      uMode: { value: mode },
+    },
+    vertexShader: FIRE_VERTEX_SHADER,
+    fragmentShader: FIRE_FRAGMENT_SHADER,
+    transparent: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+}
+
 /**
- * Dynamic fire overlay for the `burning` state: layered watercolor flame
- * tongues emerging from the roof and windows, plus rising charcoal-umber
- * smoke puffs that drift upward and fade.
+ * Unit-height watercolor flame tongue: bulbous at the base and tapering to a
+ * curving painted tip, with an asymmetric bend so repeated flames never read
+ * as symmetric ovals.
+ */
+function createFlameTongueGeometry(seed: number): THREE.BufferGeometry {
+  const rng = createRng(seed);
+  const profile: Array<[number, number]> = [
+    [0.0, 0.0],
+    [0.18, 0.05],
+    [0.26, 0.16],
+    [0.24, 0.32],
+    [0.185, 0.5],
+    [0.12, 0.68],
+    [0.062, 0.84],
+    [0.018, 0.95],
+    [0.0, 1.0],
+  ];
+  const points = profile.map(
+    ([radius, y]) => new THREE.Vector2(radius, y)
+  );
+  const geo = new THREE.LatheGeometry(points, 10);
+  const bendX = range(rng, -0.26, 0.26);
+  const bendZ = range(rng, -0.18, 0.18);
+  const phase = range(rng, 0, Math.PI * 2);
+  const position = geo.getAttribute("position") as THREE.BufferAttribute;
+  for (let i = 0; i < position.count; i += 1) {
+    const x = position.getX(i);
+    const y = position.getY(i);
+    const z = position.getZ(i);
+    const t = clamp01(y);
+    const tip = t * t;
+    const lean = Math.sin(t * 2.4 + phase) * 0.05 * t;
+    const widthScale = 1 - t * 0.16;
+    position.setXYZ(
+      i,
+      x * widthScale + bendX * tip + lean,
+      y,
+      z * (0.78 - t * 0.16) + bendZ * tip
+    );
+  }
+  position.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Dynamic fire overlay for the `burning` state: feathered unlit watercolor
+ * flame shapes, upward painted brush strokes, a soft warm ground wash, and
+ * low-opacity drifting smoke wisps. No dynamic lights.
  */
 export function createFireOverlay(
   bounds: StateBounds,
@@ -759,85 +1144,171 @@ export function createFireOverlay(
   const rng = createRng(seed);
   const group = new THREE.Group();
   group.name = "fire-overlay";
-  // Static batching must leave every animated descendant untouched.
   group.userData.dynamic = true;
 
-  const coneGeo = new THREE.ConeGeometry(1, 1, 7, 1, false);
-  const outerMaterial = new THREE.MeshStandardMaterial({
-    color: "#d9542b",
-    emissive: "#c43a1a",
-    emissiveIntensity: 0.55,
-    roughness: 1,
-    metalness: 0,
-    transparent: true,
-    opacity: 0.78,
-    depthWrite: false,
-  });
-  const amberMaterial = new THREE.MeshStandardMaterial({
-    color: "#f08b36",
-    emissive: "#e46d1c",
-    emissiveIntensity: 0.7,
-    roughness: 1,
-    metalness: 0,
-    transparent: true,
-    opacity: 0.86,
-    depthWrite: false,
-  });
-  const goldMaterial = new THREE.MeshStandardMaterial({
-    color: "#ffd36a",
-    emissive: "#ffc247",
-    emissiveIntensity: 0.92,
-    roughness: 1,
-    metalness: 0,
-    transparent: true,
-    opacity: 0.94,
-    depthWrite: false,
-  });
+  const flameGeos = [
+    createFlameTongueGeometry(seed + 11),
+    createFlameTongueGeometry(seed + 113),
+    createFlameTongueGeometry(seed + 239),
+  ];
+  const strokeGeo = new THREE.ConeGeometry(1, 1, 7, 1, false);
+  const discGeo = new THREE.CircleGeometry(1, 24);
+  discGeo.rotateX(-Math.PI / 2);
+
+  const outerMaterial = makePaintedFireMaterial(
+    "#c54424",
+    0.82,
+    FIRE_MODE_BLOB,
+    0.62,
+    seed * 0.013
+  );
+  const amberMaterial = makePaintedFireMaterial(
+    "#f0802a",
+    0.88,
+    FIRE_MODE_BLOB,
+    0.56,
+    seed * 0.017 + 2.1
+  );
+  const goldMaterial = makePaintedFireMaterial(
+    "#ffe18c",
+    0.94,
+    FIRE_MODE_BLOB,
+    0.5,
+    seed * 0.019 + 4.7
+  );
+  const strokeMaterial = makePaintedFireMaterial(
+    "#ffc76a",
+    0.78,
+    FIRE_MODE_STROKE,
+    0.44,
+    seed * 0.011 + 1.3
+  );
+  const emberStrokeMaterial = makePaintedFireMaterial(
+    "#df622d",
+    0.68,
+    FIRE_MODE_STROKE,
+    0.42,
+    seed * 0.023 + 6.1
+  );
+  const glowMaterial = makePaintedFireMaterial(
+    "#f2a65a",
+    0.3,
+    FIRE_MODE_GLOW,
+    0.82,
+    seed * 0.009
+  );
+  const flameMaterials = [
+    outerMaterial,
+    amberMaterial,
+    goldMaterial,
+    strokeMaterial,
+    emberStrokeMaterial,
+    glowMaterial,
+  ];
+
+  const glow = new THREE.Mesh(discGeo, glowMaterial);
+  glow.name = "fire-glow-disc";
+  glow.position.y = Math.max(0.025, bounds.groundHeight * 0.12);
+  glow.scale.setScalar(Math.max(bounds.width, bounds.depth) * 1.04);
+  glow.castShadow = false;
+  glow.receiveShadow = false;
+  group.add(glow);
 
   const halfW = bounds.width / 2;
   const halfD = bounds.depth / 2;
+  // Roofs overhang the walls, so anchor roof flames to the wider roof envelope
+  // instead of the wall footprint (which would bury them inside the roof).
+  const roofHalfW = Math.max(halfW, bounds.width * 0.62);
+  const roofHalfD = Math.max(halfD, bounds.depth * 0.65);
 
+  // A fire front licking up the roof ridge, front slope and eaves rather than
+  // isolated embers floating over the building.
   const flameSites: Array<[number, number, number, number]> = [
-    [-halfW * 0.5, bounds.totalHeight * 0.82, halfD * 0.3, 1.05],
-    [0, bounds.totalHeight * 0.95, 0, 1.25],
-    [halfW * 0.52, bounds.totalHeight * 0.79, -halfD * 0.28, 1.02],
-    [halfW * 0.66, bounds.totalHeight * 0.66, -halfD * 0.46, 0.84],
-    [-halfW * 0.52, bounds.groundHeight + 0.2, halfD + 0.07, 0.56],
-    [halfW * 0.38, bounds.groundHeight + 0.56, halfD + 0.04, 0.62],
-    [halfW + 0.04, bounds.groundHeight + 0.22, 0, 0.55],
+    [-roofHalfW * 0.78, bounds.totalHeight * 0.92, 0.02, 0.42],
+    [-roofHalfW * 0.36, bounds.totalHeight * 0.89, -0.02, 0.58],
+    [0, bounds.totalHeight * 0.9, 0.04, 0.72],
+    [roofHalfW * 0.36, bounds.totalHeight * 0.9, -0.03, 0.56],
+    [roofHalfW * 0.76, bounds.totalHeight * 0.92, 0.02, 0.44],
+    [-roofHalfW * 0.44, bounds.totalHeight * 0.7, roofHalfD * 0.78, 0.46],
+    [roofHalfW * 0.26, bounds.totalHeight * 0.63, roofHalfD * 0.94, 0.4],
+    [roofHalfW * 0.74, bounds.totalHeight * 0.68, -roofHalfD * 0.45, 0.38],
+    [-halfW * 0.62, bounds.groundHeight + 0.14, halfD + 0.12, 0.34],
+    [halfW + 0.1, bounds.groundHeight + 0.2, 0.04, 0.32],
   ];
 
-  const flameTongues: FlameTongue[] = [];
+  const flameBlobs: FlameBlob[] = [];
   flameSites.forEach((site, index) => {
     const [sx, sy, sz, siteScale] = site;
     const tongue = new THREE.Group();
-    tongue.name = "flame-tongue";
+    tongue.name = "flame-blob";
     tongue.position.set(sx, sy, sz);
-    const baseScale = siteScale * range(rng, 0.86, 1.14);
+    tongue.rotation.y = range(rng, 0, Math.PI * 2);
+    const baseScale = siteScale * range(rng, 0.88, 1.12);
     tongue.scale.setScalar(baseScale);
     group.add(tongue);
+    const flameGeo = flameGeos[index % flameGeos.length]!;
 
-    const layers: Array<{
-      material: THREE.MeshStandardMaterial;
-      r: number;
-      h: number;
-      y: number;
-      z: number;
-    }> = [
-      { material: outerMaterial, r: 0.1, h: 0.37, y: 0.185, z: 0 },
-      { material: amberMaterial, r: 0.066, h: 0.27, y: 0.135, z: 0.018 },
-      { material: goldMaterial, r: 0.036, h: 0.165, y: 0.083, z: 0.03 },
-    ];
-    for (const layer of layers) {
-      const mesh = new THREE.Mesh(coneGeo, layer.material);
-      mesh.position.set(0, layer.y, layer.z);
-      mesh.scale.set(layer.r, layer.h, layer.r);
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      tongue.add(mesh);
+    const outer = new THREE.Mesh(flameGeo, outerMaterial);
+    outer.castShadow = false;
+    outer.receiveShadow = false;
+    tongue.add(outer);
+
+    const amber = new THREE.Mesh(flameGeo, amberMaterial);
+    amber.position.set(
+      range(rng, -0.07, 0.07),
+      0.01,
+      range(rng, -0.05, 0.05)
+    );
+    amber.scale.set(0.64, 0.68, 0.58);
+    amber.castShadow = false;
+    amber.receiveShadow = false;
+    tongue.add(amber);
+
+    const gold = new THREE.Mesh(flameGeo, goldMaterial);
+    gold.position.set(
+      range(rng, -0.08, 0.08),
+      0.02,
+      range(rng, -0.05, 0.05)
+    );
+    gold.scale.set(0.34, 0.38, 0.32);
+    gold.castShadow = false;
+    gold.receiveShadow = false;
+    tongue.add(gold);
+
+    // Upward painted licks fanning past the flame body.
+    const strokes: FlameStroke[] = [];
+    const strokeCount = 3;
+    for (let s = 0; s < strokeCount; s += 1) {
+      const material = s % 2 === 0 ? strokeMaterial : emberStrokeMaterial;
+      const stroke = new THREE.Mesh(strokeGeo, material);
+      const strokeX = range(rng, -0.28, 0.28);
+      const strokeZ = range(rng, -0.16, 0.16);
+      const baseScaleX = range(rng, 0.03, 0.052);
+      const baseScaleY = range(rng, 0.5, 0.86);
+      const baseY = range(rng, 0.06, 0.16) + baseScaleY * 0.5;
+      const baseRotZ = range(rng, -0.3, 0.3);
+      const baseRotX = range(rng, -0.2, 0.2);
+      stroke.position.set(strokeX, baseY, strokeZ);
+      stroke.scale.set(baseScaleX, baseScaleY, baseScaleX);
+      stroke.rotation.set(baseRotX, 0, baseRotZ);
+      stroke.castShadow = false;
+      stroke.receiveShadow = false;
+      tongue.add(stroke);
+      strokes.push({
+        mesh: stroke,
+        baseY,
+        baseX: strokeX,
+        baseZ: strokeZ,
+        baseRotZ,
+        baseRotX,
+        baseScaleX,
+        baseScaleY,
+        phase: s * 1.71 + index * 0.9 + rng() * 0.7,
+        speed: range(rng, 5.4, 8.6),
+      });
     }
 
-    flameTongues.push({
+    flameBlobs.push({
       group: tongue,
       baseX: sx,
       baseY: sy,
@@ -846,33 +1317,30 @@ export function createFireOverlay(
       phase: index * 1.37 + rng() * 0.8,
       swaySpeed: range(rng, 3.4, 5.2),
       flickerSpeed: range(rng, 6.5, 10.5),
+      strokes,
     });
   });
 
-  // Six charcoal-umber smoke puffs rising from the burning roof.
-  const smokeGeo = new THREE.SphereGeometry(1, 9, 7);
-  const smokeCount = 6;
+  const smokeGeo = new THREE.SphereGeometry(1, 10, 8);
+  const smokeCount = 7;
   const smokePuffs: FireSmokePuff[] = [];
   for (let i = 0; i < smokeCount; i += 1) {
-    const material = new THREE.MeshStandardMaterial({
-      color: i % 2 === 0 ? "#3b3430" : "#4a403a",
-      emissive: "#272220",
-      emissiveIntensity: 0.06,
-      roughness: 1,
-      metalness: 0,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
+    const material = makePaintedFireMaterial(
+      i % 2 === 0 ? "#4a4038" : "#5a4c44",
+      0,
+      FIRE_MODE_SMOKE,
+      0.86,
+      seed * 0.007 + i * 1.43
+    );
     const mesh = new THREE.Mesh(smokeGeo, material);
     mesh.name = "fire-smoke-puff";
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    const baseX = range(rng, -halfW * 0.7, halfW * 0.7);
-    const baseY = bounds.totalHeight * range(rng, 0.82, 0.94);
-    const baseZ = range(rng, -halfD * 0.45, halfD * 0.45);
+    const baseX = range(rng, -halfW * 0.72, halfW * 0.72);
+    const baseY = bounds.totalHeight * range(rng, 0.8, 0.96);
+    const baseZ = range(rng, -halfD * 0.5, halfD * 0.5);
     mesh.position.set(baseX, baseY, baseZ);
-    mesh.scale.setScalar(0.04);
+    mesh.scale.set(0.05, 0.035, 0.05);
     mesh.visible = false;
     group.add(mesh);
     smokePuffs.push({
@@ -891,8 +1359,16 @@ export function createFireOverlay(
 
   const update = (elapsed: number): void => {
     const time = Number.isFinite(elapsed) ? elapsed : 0;
+    for (const material of flameMaterials) {
+      material.uniforms.uTime.value = time;
+    }
+    glowMaterial.uniforms.uOpacity.value =
+      0.27 + Math.sin(time * 3.6) * 0.05;
+    glow.scale.setScalar(
+      Math.max(bounds.width, bounds.depth) * (0.96 + Math.sin(time * 3.1) * 0.05)
+    );
 
-    for (const tongue of flameTongues) {
+    for (const tongue of flameBlobs) {
       const flicker =
         1 +
         Math.sin(time * tongue.flickerSpeed + tongue.phase) * 0.17 +
@@ -913,28 +1389,53 @@ export function createFireOverlay(
         Math.sin(time * tongue.swaySpeed * 0.6 + tongue.phase) * 0.012;
       tongue.group.position.y = tongue.baseY;
       tongue.group.position.z = tongue.baseZ;
+
+      for (const stroke of tongue.strokes) {
+        const pulse =
+          0.86 +
+          Math.sin(time * stroke.speed + stroke.phase) * 0.16 +
+          Math.sin(time * stroke.speed * 1.7 + stroke.phase * 1.3) * 0.08;
+        stroke.mesh.scale.set(
+          stroke.baseScaleX,
+          stroke.baseScaleY * Math.max(0.55, pulse),
+          stroke.baseScaleX
+        );
+        stroke.mesh.rotation.z =
+          stroke.baseRotZ +
+          Math.sin(time * stroke.speed * 0.58 + stroke.phase) * 0.22;
+        stroke.mesh.rotation.x =
+          stroke.baseRotX +
+          Math.cos(time * stroke.speed * 0.47 + stroke.phase * 1.2) * 0.14;
+        stroke.mesh.position.x =
+          stroke.baseX +
+          Math.sin(time * stroke.speed * 0.4 + stroke.phase) * 0.012;
+        stroke.mesh.position.y =
+          stroke.baseY + Math.sin(time * stroke.speed * 0.33) * 0.008;
+        stroke.mesh.position.z = stroke.baseZ;
+      }
     }
 
     for (const puff of smokePuffs) {
-      const t = (time * 0.19 + puff.phase) % 1;
+      const t = (time * 0.17 + puff.phase) % 1;
       const rise = t * riseSpan;
       const drift = Math.pow(t, 1.35);
       puff.mesh.position.set(
         puff.baseX +
-          Math.sin(time * 0.7 + puff.sway) * 0.04 * t +
-          puff.lateral * drift,
+          Math.sin(time * 0.7 + puff.sway) * 0.045 * t +
+          puff.lateral * drift * 1.15,
         puff.baseY + rise,
         puff.baseZ +
           Math.cos(time * 0.55 + puff.sway * 1.2) * 0.03 * t -
           drift * 0.04
       );
       const scale =
-        0.04 +
-        Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5) * 0.075 +
-        t * 0.085;
-      puff.mesh.scale.setScalar(scale);
+        0.055 +
+        Math.sin(Math.min(1, t * 1.4) * Math.PI * 0.5) * 0.09 +
+        t * 0.12;
+      puff.mesh.scale.set(scale * 1.35, scale * 0.86, scale * 1.2);
       const fade = smoothstep(0, 0.15, t) * (1 - smoothstep(0.55, 1, t));
-      puff.material.opacity = fade * 0.5;
+      puff.material.uniforms.uOpacity.value = fade * 0.33;
+      puff.material.uniforms.uTime.value = time;
       puff.mesh.visible = fade > 0.01;
     }
   };

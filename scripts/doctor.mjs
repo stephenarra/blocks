@@ -98,6 +98,26 @@ async function checkWebHealth() {
   }
 }
 
+async function checkVillagePage() {
+  if (isProd) {
+    warn("Web /village", "skipped on --prod");
+    return;
+  }
+  try {
+    const res = await fetch(`${webUrl}/village`);
+    if (res.ok) {
+      pass("Web /village", `HTTP ${res.status}`);
+    } else {
+      fail("Web /village", `HTTP ${res.status}`);
+    }
+  } catch (err) {
+    warn(
+      "Web /village",
+      `web server not reachable (${err instanceof Error ? err.message : String(err)})`
+    );
+  }
+}
+
 async function checkWsHealth() {
   try {
     const res = await fetch(`${wsHttpUrl}/health`);
@@ -289,6 +309,7 @@ if (!isProd) {
 }
 
 await checkWebHealth();
+await checkVillagePage();
 await checkWsHealth();
 if (!skipSync) {
   await checkTwoClientSync();

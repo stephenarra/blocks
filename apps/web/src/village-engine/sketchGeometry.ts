@@ -4,8 +4,10 @@
  *
  * Every primitive is warped once at construction time (never per frame) with a
  * deterministic lattice value noise, so repeated builds from the same seed are
- * byte-for-byte identical. All functions return ordinary `THREE.BufferGeometry`
- * / `THREE.LineSegments` instances that callers own and dispose normally.
+ * byte-for-byte identical. Ink edges are built as camera-facing tapered ribbon
+ * strokes (not uniform hairlines) so dip-pen lines swell and fade with distance.
+ * All functions return ordinary `THREE.BufferGeometry` / `THREE.Mesh` instances
+ * that callers own and dispose normally.
  */
 
 import * as THREE from "three";
@@ -38,6 +40,121 @@ export interface InkEdgesOptions {
   color?: number;
   opacity?: number;
   maxSegmentLength?: number;
+}
+
+export interface InkStrokeMaterialOptions {
+  color?: number;
+  opacity?: number;
+  /** Base stroke width in CSS pixels before pressure/taper/distance scaling. */
+  width?: number;
+}
+
+/**
+ * Shared viewport height (CSS pixels) used by ink stroke materials to turn
+ * screen-space stroke widths into world-space offsets. Updated on resize by the
+ * watercolor composer so no material needs per-frame uniform work.
+ */
+export const inkUniforms = {
+  uInkViewportHeight: { value: 800 },
+};
+
+export function setInkViewportHeight(heightPx: number): void {
+  const next = Number.isFinite(heightPx) && heightPx > 0 ? heightPx : 800;
+  inkUniforms.uInkViewportHeight.value = next;
+}
+
+const INK_VERTEX_SHADER = /* glsl */ `
+uniform float uInkViewportHeight;
+uniform float uInkWidth;
+
+varying vec2 vInkVary;
+varying float vInkFade;
+
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+  vec3 tangent = mat3(modelViewMatrix) * normal;
+  float tangentLength = length(tangent);
+  tangent = tangentLength > 1e-5
+    ? tangent / tangentLength
+    : vec3(1.0, 0.0, 0.0);
+
+  float dist = max(-mvPosition.z, 0.001);
+  vec3 viewDir = normalize(-mvPosition.xyz);
+  vec3 sideDir = cross(tangent, viewDir);
+  float sideLength = length(sideDir);
+  sideDir = sideLength > 1e-4
+    ? sideDir / sideLength
+    : vec3(1.0, 0.0, 0.0);
+
+  // Dip-pen pressure: tapered ends, gentle swelling along the stroke, plus
+  // distance compression so close architecture holds heavy lines and distant
+  // hills/props fade to pale hairlines.
+  float endTaper = mix(
+    0.12,
+    1.0,
+    smoothstep(0.0, 0.16, uv.y) * (1.0 - smoothstep(0.84, 1.0, uv.y))
+  );
+  float pressure = 0.78 + 0.22 * sin(
+    uv.y * 19.7 + position.y * 23.0 + position.x * 17.0 + position.z * 13.0
+  );
+  float nearHeavy = mix(0.58, 1.0, 1.0 - smoothstep(26.0, 104.0, dist));
+  float nearPale = mix(0.24, 1.0, 1.0 - smoothstep(22.0, 118.0, dist));
+
+  float widthWorld = uInkWidth * endTaper * pressure * nearHeavy;
+  float pixelWorld =
+    (2.0 * dist) / (uInkViewportHeight * projectionMatrix[1][1]);
+  mvPosition.xyz += sideDir * (uv.x * 0.5 * widthWorld * pixelWorld);
+
+  vInkVary = vec2(uv.x, uv.y);
+  vInkFade = nearPale;
+  vec4 clipPosition = projectionMatrix * mvPosition;
+  // Pull strokes a hair toward the camera so they sit on silhouettes without
+  // z-fighting the underlying plaster/timber.
+  clipPosition.z -= 0.00008 * clipPosition.w;
+  gl_Position = clipPosition;
+}
+`;
+
+const INK_FRAGMENT_SHADER = /* glsl */ `
+uniform vec3 uInkColor;
+uniform float uInkOpacity;
+
+varying vec2 vInkVary;
+varying float vInkFade;
+
+void main() {
+  float across = abs(vInkVary.x);
+  float edgeSoft = 1.0 - smoothstep(0.55, 1.0, across);
+  float nibBreak = 0.9 + 0.1 * sin(vInkVary.y * 37.0 + vInkVary.x * 3.0);
+  float alpha = uInkOpacity * edgeSoft * vInkFade * nibBreak;
+  if (alpha < 0.01) discard;
+  gl_FragColor = vec4(uInkColor, alpha);
+}
+`;
+
+/** Creates the shared tapered dip-pen material used by ink edge ribbons. */
+export function createInkStrokeMaterial(
+  opts: InkStrokeMaterialOptions = {}
+): THREE.ShaderMaterial {
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uInkColor: { value: new THREE.Color(opts.color ?? 0x2c221b) },
+      uInkOpacity: { value: opts.opacity ?? 0.62 },
+      uInkWidth: { value: opts.width ?? 1.18 },
+      uInkViewportHeight: inkUniforms.uInkViewportHeight,
+    },
+    vertexShader: INK_VERTEX_SHADER,
+    fragmentShader: INK_FRAGMENT_SHADER,
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    toneMapped: false,
+  });
+  material.userData.castShadow = false;
+  material.userData.receiveShadow = false;
+  material.userData.ink = true;
+  return material;
 }
 
 const DEFAULT_WOBBLE: Required<WobbleOptions> = {
@@ -474,14 +591,16 @@ export function createSketchPlank(
 }
 
 /**
- * Extracts crease edges from `geo` via `EdgesGeometry`, subdivides edges longer
- * than `maxSegmentLength`, and nudges intermediate vertices with deterministic
- * noise so silhouettes and crease lines read like dip-pen ink.
+ * Extracts crease edges from `geo` via `EdgesGeometry`, subdivides long edges,
+ * nudges intermediate vertices with deterministic noise, and expands each
+ * stroke into a camera-facing tapered ribbon mesh (with centerline, tangent and
+ * stroke-parameter attributes) so dip-pen ink renders with real weight instead
+ * of a uniform 1px hairline.
  */
 export function createInkEdges(
   geo: THREE.BufferGeometry,
   opts?: InkEdgesOptions
-): THREE.LineSegments {
+): THREE.Mesh {
   const thresholdAngle = opts?.thresholdAngle ?? 22;
   const wobble = opts?.wobble ?? 0.012;
   const seed = opts?.seed ?? 1;
@@ -491,8 +610,45 @@ export function createInkEdges(
 
   const edges = new THREE.EdgesGeometry(geo, thresholdAngle);
   const source = getPositionAttribute(edges);
-  const out: number[] = [];
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
   const noiseFrequency = 5.5;
+
+  const sampleWobble = (
+    cx: number,
+    cy: number,
+    cz: number
+  ): [number, number, number] => {
+    if (wobble === 0) return [cx, cy, cz];
+    return [
+      cx +
+        valueNoise3D(
+          cx * noiseFrequency + 2.3,
+          cy * noiseFrequency - 6.1,
+          cz * noiseFrequency + 4.7,
+          seed + 211
+        ) *
+          wobble,
+      cy +
+        valueNoise3D(
+          cx * noiseFrequency - 7.9,
+          cy * noiseFrequency + 1.5,
+          cz * noiseFrequency - 3.3,
+          seed + 227
+        ) *
+          wobble,
+      cz +
+        valueNoise3D(
+          cx * noiseFrequency + 5.1,
+          cy * noiseFrequency + 8.4,
+          cz * noiseFrequency + 0.9,
+          seed + 241
+        ) *
+          wobble,
+    ];
+  };
 
   for (let i = 0; i < source.count; i += 2) {
     const ax = source.getX(i);
@@ -503,49 +659,63 @@ export function createInkEdges(
     const bz = source.getZ(i + 1);
 
     const length = Math.hypot(bx - ax, by - ay, bz - az);
+    if (length < 1e-5) continue;
     const steps =
       maxSegmentLength > 0 && length > maxSegmentLength
-        ? Math.ceil(length / maxSegmentLength)
-        : 1;
+        ? Math.max(2, Math.ceil(length / maxSegmentLength))
+        : 2;
 
-    let prevX = ax;
-    let prevY = ay;
-    let prevZ = az;
-
-    for (let step = 1; step <= steps; step += 1) {
+    // Polyline centerline with deterministic hand wobble on interior samples.
+    const points: number[] = [];
+    for (let step = 0; step <= steps; step += 1) {
       const t = step / steps;
-      let cx = ax + (bx - ax) * t;
-      let cy = ay + (by - ay) * t;
-      let cz = az + (bz - az) * t;
-
-      if (step < steps && wobble !== 0) {
-        cx +=
-          valueNoise3D(
-            cx * noiseFrequency + 2.3,
-            cy * noiseFrequency - 6.1,
-            cz * noiseFrequency + 4.7,
-            seed + 211
-          ) * wobble;
-        cy +=
-          valueNoise3D(
-            cx * noiseFrequency - 7.9,
-            cy * noiseFrequency + 1.5,
-            cz * noiseFrequency - 3.3,
-            seed + 227
-          ) * wobble;
-        cz +=
-          valueNoise3D(
-            cx * noiseFrequency + 5.1,
-            cy * noiseFrequency + 8.4,
-            cz * noiseFrequency + 0.9,
-            seed + 241
-          ) * wobble;
+      const cx = ax + (bx - ax) * t;
+      const cy = ay + (by - ay) * t;
+      const cz = az + (bz - az) * t;
+      if (step > 0 && step < steps) {
+        const [wx, wy, wz] = sampleWobble(cx, cy, cz);
+        points.push(wx, wy, wz);
+      } else {
+        points.push(cx, cy, cz);
       }
+    }
 
-      out.push(prevX, prevY, prevZ, cx, cy, cz);
-      prevX = cx;
-      prevY = cy;
-      prevZ = cz;
+    const baseVertex = positions.length / 3;
+    for (let p = 0; p <= steps; p += 1) {
+      const pPrev = Math.max(0, p - 1);
+      const pNext = Math.min(steps, p + 1);
+      const px = points[p * 3] as number;
+      const py = points[p * 3 + 1] as number;
+      const pz = points[p * 3 + 2] as number;
+      let tx =
+        (points[pNext * 3] as number) - (points[pPrev * 3] as number);
+      let ty =
+        (points[pNext * 3 + 1] as number) - (points[pPrev * 3 + 1] as number);
+      let tz =
+        (points[pNext * 3 + 2] as number) - (points[pPrev * 3 + 2] as number);
+      const tLen = Math.hypot(tx, ty, tz);
+      if (tLen > 1e-6) {
+        tx /= tLen;
+        ty /= tLen;
+        tz /= tLen;
+      } else {
+        tx = 1;
+        ty = 0;
+        tz = 0;
+      }
+      const tParam = p / steps;
+      // Two vertices per centerline sample: left and right ribbon edge.
+      positions.push(px, py, pz, px, py, pz);
+      normals.push(tx, ty, tz, tx, ty, tz);
+      uvs.push(-1, tParam, 1, tParam);
+    }
+
+    for (let step = 0; step < steps; step += 1) {
+      const a0 = baseVertex + step * 2;
+      const b0 = a0 + 1;
+      const a1 = a0 + 2;
+      const b1 = a0 + 3;
+      indices.push(a0, a1, b0, b0, a1, b1);
     }
   }
 
@@ -554,15 +724,19 @@ export function createInkEdges(
   const outGeo = new THREE.BufferGeometry();
   outGeo.setAttribute(
     "position",
-    new THREE.BufferAttribute(new Float32Array(out), 3)
+    new THREE.BufferAttribute(new Float32Array(positions), 3)
   );
+  outGeo.setAttribute(
+    "normal",
+    new THREE.BufferAttribute(new Float32Array(normals), 3)
+  );
+  outGeo.setAttribute(
+    "uv",
+    new THREE.BufferAttribute(new Float32Array(uvs), 2)
+  );
+  outGeo.setIndex(indices);
   outGeo.computeBoundingSphere();
 
-  const material = new THREE.LineBasicMaterial({
-    color,
-    transparent: true,
-    opacity,
-  });
-
-  return new THREE.LineSegments(outGeo, material);
+  const material = createInkStrokeMaterial({ color, opacity });
+  return new THREE.Mesh(outGeo, material);
 }

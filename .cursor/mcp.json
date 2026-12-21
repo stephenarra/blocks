@@ -1,4 +1,8 @@
 {
   "mcpServers": {
+    "blocks-village": {
+      "command": "node",
+      "args": ["scripts/village-mcp.mjs"]
+    }
   }
 }

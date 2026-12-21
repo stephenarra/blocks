@@ -9,15 +9,17 @@
 
 import * as THREE from "three";
 
+import { PAINTED_PALETTE, mixPaintedHex } from "./palette";
 import { createWashMaterial } from "./paint";
 import type { WashMaterialOptions } from "./paint";
+import { createInkStrokeMaterial } from "./sketchGeometry";
 import { createVillageTextures } from "./textures";
 import type { VillageTextureSet } from "./textures";
 
 export type VillageTextures = VillageTextureSet;
 
-const INK_COLOR = 0x2a1f18;
-const INK_OPACITY = 0.72;
+const INK_COLOR = 0x3a2d24;
+const INK_OPACITY = 0.58;
 
 const GLASS_DAY_EMISSIVE = 0.18;
 const GLASS_DUSK_EMISSIVE = 1.1;
@@ -47,10 +49,11 @@ export interface VillageMaterialKit {
   grass: THREE.Material;
   apron: THREE.Material;
   sage: THREE.Material;
+  shutter: THREE.Material;
   windowBacking: THREE.Material;
   windowGlass: THREE.MeshStandardMaterial;
   smoke: THREE.MeshBasicMaterial;
-  inkLine: THREE.LineBasicMaterial;
+  inkLine: THREE.ShaderMaterial;
   setDusk(duskFactor: number): void;
   dispose(): void;
 }
@@ -68,53 +71,73 @@ export function createVillageMaterialKit(): VillageMaterialKit {
       ...opts,
     });
 
-  // --- Canonical v3 Hero Cottage palette -----------------------------------
-  const stone = makeWash("#e6decb", {
+  // --- Shared painted palette (Look C) -------------------------------------
+  const { plaster: plasterTone, timber: timberTone, thatch: thatchTone } =
+    PAINTED_PALETTE;
+  const stone = makeWash(PAINTED_PALETTE.stone.lit, {
     map: textures.stone,
     surfaceStyle: "stone",
     hatchStrength: 0.26,
+    shadeColor: PAINTED_PALETTE.stone.shade,
   });
-  const quoin = makeWash("#efe7d5", {
-    map: textures.stone,
-    surfaceStyle: "stone",
-    hatchStrength: 0.22,
-  });
-  const plaster = makeWash("#fbf4e4", {
+  const quoin = makeWash(
+    mixPaintedHex(PAINTED_PALETTE.stone.lit, "#ffffff", 0.2),
+    {
+      map: textures.stone,
+      surfaceStyle: "stone",
+      hatchStrength: 0.22,
+      shadeColor: PAINTED_PALETTE.stone.shade,
+    }
+  );
+  const plaster = makeWash(plasterTone.lit, {
     map: textures.plaster,
     surfaceStyle: "plaster",
     hatchStrength: 0.2,
+    shadeColor: plasterTone.shade,
   });
-  const oak = makeWash("#d4ad82", {
+  const oak = makeWash(timberTone.lit, {
     map: textures.timber,
     surfaceStyle: "timber",
     hatchStrength: 0.26,
+    shadeColor: timberTone.shade,
   });
-  const darkTimber = makeWash("#b58c64", {
-    map: textures.timber,
-    surfaceStyle: "timber",
-    hatchStrength: 0.24,
-  });
-  const doorWood = makeWash("#c29368", {
-    map: textures.timber,
-    surfaceStyle: "timber",
-    hatchStrength: 0.24,
-  });
-  const terracottaRoof = makeWash("#de825e", {
+  const darkTimber = makeWash(
+    mixPaintedHex(timberTone.lit, timberTone.shade, 0.34),
+    {
+      map: textures.timber,
+      surfaceStyle: "timber",
+      hatchStrength: 0.24,
+      shadeColor: timberTone.shade,
+    }
+  );
+  const doorWood = makeWash(
+    mixPaintedHex(timberTone.lit, timberTone.shade, 0.14),
+    {
+      map: textures.timber,
+      surfaceStyle: "timber",
+      hatchStrength: 0.24,
+      shadeColor: timberTone.shade,
+    }
+  );
+  const terracottaRoof = makeWash(PAINTED_PALETTE.tile.lit, {
     map: textures.shingle,
-    surfaceStyle: "default",
+    surfaceStyle: "tile",
     hatchStrength: 0.22,
+    shadeColor: PAINTED_PALETTE.tile.shade,
   });
-  const slateRoof = makeWash("#9aa9b3", {
+  const slateRoof = makeWash(PAINTED_PALETTE.slate.lit, {
     map: textures.shingle,
-    surfaceStyle: "default",
+    surfaceStyle: "tile",
     hatchStrength: 0.22,
+    shadeColor: PAINTED_PALETTE.slate.shade,
   });
-  const thatchRoof = makeWash("#f0d79f", {
+  const thatchRoof = makeWash(thatchTone.lit, {
     map: textures.thatch,
     surfaceStyle: "thatch",
     hatchStrength: 0.26,
+    shadeColor: thatchTone.shade,
   });
-  const ridge = makeWash("#c96a48", {
+  const ridge = makeWash(PAINTED_PALETTE.tile.shade, {
     surfaceStyle: "default",
     hatchStrength: 0.22,
   });
@@ -123,18 +146,32 @@ export function createVillageMaterialKit(): VillageMaterialKit {
     hatchStrength: 0.16,
     roughness: 0.72,
   });
-  const grass = makeWash("#a9bf78", {
-    surfaceStyle: "default",
-    hatchStrength: 0.16,
+  const grass = makeWash(PAINTED_PALETTE.meadow.lit, {
+    map: textures.meadow,
+    surfaceStyle: "meadow",
+    hatchStrength: 0.1,
+    wetEdgeStrength: 0.3,
+    shadeColor: PAINTED_PALETTE.meadow.shade,
+    pencilMask: 0,
   });
-  const apron = makeWash("#c8bea8", {
-    map: textures.stone,
-    surfaceStyle: "stone",
-    hatchStrength: 0.22,
-  });
-  const sage = makeWash("#8fa56b", {
+  const apron = makeWash(
+    mixPaintedHex(PAINTED_PALETTE.stone.lit, PAINTED_PALETTE.bank.shade, 0.3),
+    {
+      map: textures.stone,
+      surfaceStyle: "stone",
+      hatchStrength: 0.22,
+      shadeColor: PAINTED_PALETTE.stone.shade,
+    }
+  );
+  const sage = makeWash(PAINTED_PALETTE.foliage.shade, {
     surfaceStyle: "default",
     hatchStrength: 0.18,
+  });
+  const shutter = makeWash(PAINTED_PALETTE.shutter.lit, {
+    map: textures.timber,
+    surfaceStyle: "shutter",
+    hatchStrength: 0.22,
+    shadeColor: PAINTED_PALETTE.shutter.shade,
   });
   const windowBacking = makeWash("#3a2c23", {
     surfaceStyle: "default",
@@ -152,13 +189,12 @@ export function createVillageMaterialKit(): VillageMaterialKit {
   const smoke = new THREE.MeshBasicMaterial({
     color: "#f4ecdc",
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.28,
     depthWrite: false,
   });
 
-  const inkLine = new THREE.LineBasicMaterial({
+  const inkLine = createInkStrokeMaterial({
     color: INK_COLOR,
-    transparent: true,
     opacity: INK_OPACITY,
   });
 
@@ -177,6 +213,7 @@ export function createVillageMaterialKit(): VillageMaterialKit {
     grass,
     apron,
     sage,
+    shutter,
     windowBacking,
     windowGlass,
     smoke,
@@ -215,6 +252,7 @@ export function createVillageMaterialKit(): VillageMaterialKit {
     grass,
     apron,
     sage,
+    shutter,
     windowBacking,
     windowGlass,
     smoke,

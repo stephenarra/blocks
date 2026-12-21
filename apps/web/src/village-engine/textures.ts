@@ -853,6 +853,141 @@ function paintThatch(
 }
 
 // ---------------------------------------------------------------------------
+// 3b. Meadow — pooled watercolor grass wash with painterly blades & flowers
+// ---------------------------------------------------------------------------
+
+const MEADOW_BASE: Rgb = [184, 198, 128];
+const MEADOW_BLADE_COLORS: readonly Rgb[] = [
+  [112, 130, 68],
+  [148, 162, 86],
+  [238, 234, 174],
+  [98, 116, 60],
+  [192, 198, 122],
+  [168, 178, 98],
+];
+const MEADOW_BLOOM_COLORS: readonly Rgb[] = [
+  [252, 248, 224],
+  [244, 228, 142],
+  [238, 208, 198],
+];
+
+function paintMeadow(
+  ctx: CanvasRenderingContext2D,
+  size: number,
+  rng: Rng
+): void {
+  ctx.fillStyle = css(MEADOW_BASE);
+  ctx.fillRect(0, 0, size, size);
+
+  paintWrappedBlooms(
+    ctx,
+    size,
+    rng,
+    [
+      [214, 220, 160],
+      [144, 168, 94],
+      [232, 232, 186],
+      [116, 142, 78],
+      [190, 204, 132],
+      [96, 124, 70],
+    ],
+    46,
+    42,
+    220,
+    0.16,
+    0.34
+  );
+
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // Loose brush-stroke grass blades clustered in wind-swept tufts.
+  const tuftCount = 38;
+  for (let tuft = 0; tuft < tuftCount; tuft += 1) {
+    const cx = range(rng, 0, size);
+    const cy = range(rng, 0, size);
+    const bladesInTuft = randInt(rng, 8, 15);
+    const tuftColor = pick(rng, MEADOW_BLADE_COLORS);
+    for (let b = 0; b < bladesInTuft; b += 1) {
+      const x = cx + range(rng, -8, 8);
+      const y = cy + range(rng, -5, 5);
+      const length = range(rng, 13, 38);
+      const lean = range(rng, -13, 13);
+      const width = range(rng, 1.2, 3.2);
+      const alpha = range(rng, 0.22, 0.48);
+      const color = rng() < 0.7 ? tuftColor : pick(rng, MEADOW_BLADE_COLORS);
+      const minX = x + Math.min(0, lean) - 3;
+      const maxX = x + Math.max(0, lean) + 3;
+      const minY = y - length - 3;
+      const maxY = y + 3;
+      forWrapped(ctx, size, minX, minY, maxX, maxY, () => {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.quadraticCurveTo(
+          x + lean * 0.45,
+          y - length * 0.55,
+          x + lean,
+          y - length
+        );
+        ctx.strokeStyle = css(color, alpha);
+        ctx.lineWidth = width;
+        ctx.stroke();
+      });
+    }
+  }
+
+  // Tiny clover washes and scattered meadow wildflower dots.
+  for (let i = 0; i < 44; i += 1) {
+    const x = range(rng, 0, size);
+    const y = range(rng, 0, size);
+    const r = range(rng, 5, 16);
+    const color = pick(rng, [
+      [120, 142, 72] as Rgb,
+      [150, 168, 88] as Rgb,
+      [230, 224, 160] as Rgb,
+    ]);
+    const alpha = range(rng, 0.12, 0.24);
+    forWrapped(ctx, size, x - r - 2, y - r * 0.8 - 2, x + r + 2, y + r * 0.8 + 2, () => {
+      paintBloom(ctx, x, y, r, r * 0.72, color, alpha);
+    });
+  }
+  for (let i = 0; i < 48; i += 1) {
+    const x = range(rng, 0, size);
+    const y = range(rng, 0, size);
+    const petalCount = randInt(rng, 3, 5);
+    const color = pick(rng, MEADOW_BLOOM_COLORS);
+    const petalR = range(rng, 2, 3.8);
+    const alpha = range(rng, 0.65, 0.9);
+    const spread = range(rng, 2.5, 6.5);
+    forWrapped(
+      ctx,
+      size,
+      x - spread - petalR - 1,
+      y - spread - petalR - 1,
+      x + spread + petalR + 1,
+      y + spread + petalR + 1,
+      () => {
+        for (let p = 0; p < petalCount; p += 1) {
+          const angle = (p / petalCount) * TAU + i;
+          ctx.fillStyle = css(color, alpha);
+          ctx.beginPath();
+          ctx.arc(
+            x + Math.cos(angle) * spread,
+            y + Math.sin(angle) * spread * 0.7,
+            petalR,
+            0,
+            TAU
+          );
+          ctx.fill();
+        }
+      }
+    );
+  }
+
+  paintStipple(ctx, size, rng, 2600, [76, 94, 48], [255, 250, 228], 0.09);
+}
+
+// ---------------------------------------------------------------------------
 // 4. Shingle — scalloped terracotta & weathered slate roof tiles
 // ---------------------------------------------------------------------------
 
@@ -915,22 +1050,23 @@ function paintShingle(
   size: number,
   rng: Rng
 ): void {
-  ctx.fillStyle = css([94, 72, 57]);
+  ctx.fillStyle = css([168, 104, 76]);
   ctx.fillRect(0, 0, size, size);
   paintWrappedBlooms(
     ctx,
     size,
     rng,
     [
-      [112, 78, 62],
-      [84, 71, 62],
-      [122, 88, 68],
+      [196, 128, 92],
+      [142, 84, 64],
+      [208, 142, 102],
+      [154, 96, 74],
     ],
     14,
     28,
     80,
-    0.07,
-    0.16
+    0.1,
+    0.2
   );
 
   ctx.lineJoin = "round";
@@ -960,10 +1096,11 @@ function paintShingle(
       const x1 = x + w - 1.5 + range(rng, -1.5, 1.5);
       const corner = Math.min(w * 0.24, 10);
       const bulge = range(rng, 1.5, 5);
-      const wash = pick(rng, SHINGLE_WASHES);
-      const inkWidth = range(rng, 1.8, 2.8);
-      const inkAlpha = range(rng, 0.66, 0.88);
-      const shadeAlpha = range(rng, 0.1, 0.24);
+      const wash = mixColor(pick(rng, SHINGLE_WASHES), [190, 120, 88], 0.58);
+      const inkWidth = range(rng, 1.4, 2.4);
+      const inkAlpha = range(rng, 0.07, 0.16);
+      const dashGap = range(rng, 12, 28);
+      const shadeAlpha = range(rng, 0.04, 0.1);
       const blotchX = (x0 + x1) * 0.5 + range(rng, -w * 0.15, w * 0.15);
 
       const blockMinX = Math.min(x0, x1) - 6;
@@ -980,14 +1117,14 @@ function paintShingle(
         blockMaxY,
         () => {
           shinglePath(ctx, x0, top, x1, bottom, corner, bulge);
-          ctx.fillStyle = css(wash);
+          ctx.fillStyle = css(wash, 0.72);
           ctx.fill();
 
           const gradient = ctx.createLinearGradient(x0, top, x0, bottom);
-          gradient.addColorStop(0, css([54, 36, 28], shadeAlpha));
-          gradient.addColorStop(0.42, css([255, 244, 224], 0.07));
-          gradient.addColorStop(0.84, css([255, 246, 230], 0.13));
-          gradient.addColorStop(1, css([46, 31, 23], shadeAlpha * 0.7));
+          gradient.addColorStop(0, css([70, 44, 32], shadeAlpha));
+          gradient.addColorStop(0.42, css([255, 244, 224], 0.04));
+          gradient.addColorStop(0.84, css([255, 246, 230], 0.07));
+          gradient.addColorStop(1, css([62, 40, 28], shadeAlpha * 0.7));
           shinglePath(ctx, x0, top, x1, bottom, corner, bulge);
           ctx.fillStyle = gradient;
           ctx.fill();
@@ -1000,22 +1137,22 @@ function paintShingle(
             ctx,
             blotchX,
             top + tileHeight * 0.55,
-            w * 0.42,
-            rowH * 0.3,
+            w * 0.54,
+            rowH * 0.38,
             wash,
-            0.22
+            0.14
           );
           ctx.restore();
 
-          // Hand-inked walnut outline and heavier bottom scallop.
-          shinglePath(ctx, x0, top, x1, bottom, corner, bulge);
-          ctx.strokeStyle = css(INK, inkAlpha * 0.32);
-          ctx.lineWidth = inkWidth * 0.55;
-          ctx.stroke();
+          // Painted wash roof: no per-tile outline box. Only a soft broken
+          // dry-brush scallop shadow hints at overlapping clay tiles.
+          ctx.save();
+          ctx.setLineDash([range(rng, 10, 28), dashGap]);
           shingleBottomEdge(ctx, x0, x1, bottom, corner, bulge);
           ctx.strokeStyle = css(WALNUT, inkAlpha);
           ctx.lineWidth = inkWidth;
           ctx.stroke();
+          ctx.restore();
         }
       );
 
@@ -1028,7 +1165,7 @@ function paintShingle(
           r: range(rng, 1.3, 3.4),
           rotation: range(rng, 0, TAU),
           color: pick(rng, LICHEN_PALETTE),
-          alpha: range(rng, 0.34, 0.56),
+          alpha: range(rng, 0.22, 0.4),
         }));
         forWrapped(
           ctx,
@@ -1060,6 +1197,39 @@ function paintShingle(
     }
   }
 
+  // Broad unifying warm and mossy washes over the tile rows so the roof reads
+  // as a pooled watercolor wash rather than a patchwork of individual tiles.
+  paintWrappedBlooms(
+    ctx,
+    size,
+    rng,
+    [
+      [230, 164, 120],
+      [192, 118, 86],
+      [240, 186, 142],
+      [168, 100, 78],
+      [246, 202, 162],
+    ],
+    24,
+    54,
+    160,
+    0.08,
+    0.18
+  );
+  paintWrappedBlooms(
+    ctx,
+    size,
+    rng,
+    [
+      [160, 172, 128],
+      [142, 156, 108],
+    ],
+    8,
+    34,
+    96,
+    0.05,
+    0.1
+  );
   paintStipple(ctx, size, rng, 1600, [56, 41, 32], [246, 230, 202], 0.08);
 }
 
@@ -1993,6 +2163,7 @@ export interface VillageTextureSet {
   plaster: THREE.Texture;
   thatch: THREE.Texture;
   shingle: THREE.Texture;
+  meadow: THREE.Texture;
   timber: THREE.Texture;
   cliff: THREE.Texture;
   foliage: THREE.Texture; // RGBA alpha-cutout hand-painted leaf cluster!
@@ -2035,6 +2206,13 @@ export function createVillageTextures(): VillageTextureSet {
     fallback: [172, 102, 76, 255],
     paint: paintShingle,
   });
+  const meadow = createProceduralTexture({
+    size: 512,
+    wrap: surfaceWrap,
+    seed: 0x5eac12,
+    fallback: [184, 198, 128, 255],
+    paint: paintMeadow,
+  });
   const timber = createProceduralTexture({
     size: 256,
     wrap: surfaceWrap,
@@ -2062,6 +2240,7 @@ export function createVillageTextures(): VillageTextureSet {
     plaster,
     thatch,
     shingle,
+    meadow,
     timber,
     cliff,
     foliage,
@@ -2072,6 +2251,7 @@ export function createVillageTextures(): VillageTextureSet {
     plaster,
     thatch,
     shingle,
+    meadow,
     timber,
     cliff,
     foliage,

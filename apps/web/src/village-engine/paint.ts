@@ -9,6 +9,8 @@
 
 import * as THREE from "three";
 
+import { PAINTED_PALETTE } from "./palette";
+
 /** Warm cream cotton paper. */
 export const PAPER_COLOR = 0xf6eedb;
 
@@ -31,6 +33,8 @@ export interface WashUniforms {
   uPaintCount: { value: number };
   uDusk: { value: number };
   uTime: { value: number };
+  /** Shared directional sun used by foliage clumps and cel critters. */
+  uSunDir: { value: THREE.Vector3 };
 }
 
 export type WashSurfaceStyle =
@@ -40,7 +44,11 @@ export type WashSurfaceStyle =
   | "thatch"
   | "timber"
   | "cliff"
-  | "water";
+  | "water"
+  | "tile"
+  | "shutter"
+  | "foliage"
+  | "meadow";
 
 const WASH_SURFACE_STYLE_IDS: Record<WashSurfaceStyle, number> = {
   default: 0,
@@ -50,6 +58,28 @@ const WASH_SURFACE_STYLE_IDS: Record<WashSurfaceStyle, number> = {
   timber: 4,
   cliff: 5,
   water: 6,
+  tile: 7,
+  shutter: 8,
+  foliage: 9,
+  meadow: 10,
+};
+
+const DEFAULT_SUN_DIR = new THREE.Vector3(16, 26, 12).normalize();
+
+const paletteUniforms = {
+  meadowLit: { value: new THREE.Color(PAINTED_PALETTE.meadow.lit) },
+  meadowShade: { value: new THREE.Color(PAINTED_PALETTE.meadow.shade) },
+  plasterLit: { value: new THREE.Color(PAINTED_PALETTE.plaster.lit) },
+  plasterShade: { value: new THREE.Color(PAINTED_PALETTE.plaster.shade) },
+  timberShade: { value: new THREE.Color(PAINTED_PALETTE.timber.shade) },
+  foliageLit: { value: new THREE.Color(PAINTED_PALETTE.foliage.lit) },
+  foliageShade: { value: new THREE.Color(PAINTED_PALETTE.foliage.shade) },
+  foliageDeep: { value: new THREE.Color(PAINTED_PALETTE.foliage.deep) },
+  waterLit: { value: new THREE.Color(PAINTED_PALETTE.water.lit) },
+  waterShade: { value: new THREE.Color(PAINTED_PALETTE.water.shade) },
+  critterLit: { value: new THREE.Color(PAINTED_PALETTE.critter.lit) },
+  critterShade: { value: new THREE.Color(PAINTED_PALETTE.critter.shade) },
+  critterDeep: { value: new THREE.Color(PAINTED_PALETTE.critter.deep) },
 };
 
 export interface WashMaterialOptions
@@ -70,6 +100,14 @@ export interface WashMaterialOptions
   hatchStrength?: number;
   /** Fresnel wet-edge pigment pooling strength; 0 disables the effect. */
   wetEdgeStrength?: number;
+  /** Optional shared shade pigment mixed into surfaces turned away from the sun. */
+  shadeColor?: THREE.ColorRepresentation;
+  /**
+   * Surface classification written to the offscreen render-target alpha:
+   * 0 = unpencilled ground/foliage, 0.6 = pencilled architecture/props,
+   * -1 = leave alpha untouched. Defaults to 0.6 for opaque materials.
+   */
+  pencilMask?: number;
 }
 
 export function createWashUniforms(): WashUniforms {
@@ -88,6 +126,7 @@ export function createWashUniforms(): WashUniforms {
     uPaintCount: { value: 0 },
     uDusk: { value: 0 },
     uTime: { value: 0 },
+    uSunDir: { value: DEFAULT_SUN_DIR.clone() },
   };
 }
 
@@ -127,6 +166,19 @@ uniform vec3 uPaintCenters[${WASH_MAX_PAINT_CENTERS}];
 uniform int uPaintCount;
 uniform float uDusk;
 uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uMeadowLit;
+uniform vec3 uMeadowShade;
+uniform vec3 uPlasterLit;
+uniform vec3 uPlasterShade;
+uniform vec3 uTimberShade;
+uniform vec3 uFoliageLit;
+uniform vec3 uFoliageShade;
+uniform vec3 uFoliageDeep;
+uniform vec3 uWaterLit;
+uniform vec3 uWaterShade;
+uniform vec3 uWashShadeColor;
+uniform float uWashHasShade;
 uniform float uWashSketch;
 uniform float uWashRim;
 uniform float uWashTone;
@@ -135,6 +187,7 @@ uniform float uWashBloomRadius;
 uniform float uWashStyle;
 uniform float uWashHatch;
 uniform float uWashWetEdge;
+uniform float uWashMask;
 varying vec3 vWashWorldPos;
 varying vec3 vWashWorldNormal;
 
@@ -165,6 +218,11 @@ float washFbm(vec2 p) {
   return sum;
 }
 
+// Fade fine material-drawn joints before they shimmer at distance.
+float washLineFade(float coord) {
+  return 1.0 - smoothstep(0.20, 0.50, abs(fwidth(coord)));
+}
+
 float washPaperGrainAt(vec3 pos) {
   float coarse = washNoise(pos.xz * 2.2) * 0.42
     + washNoise(pos.xy * 2.2 + vec2(11.3, 4.7)) * 0.26
@@ -183,6 +241,18 @@ float washNearestPaint(vec2 p) {
     nearest = min(nearest, d);
   }
   return nearest;
+}
+
+float washLuma3(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Shift a lit wash toward a shared palette pigment while preserving its
+// painted value — mixes hue like a painter rather than multiplying darker.
+vec3 washShiftPigment(vec3 current, vec3 pigment, float amount) {
+  float curL = max(washLuma3(current), 0.0001);
+  float pigL = max(washLuma3(pigment), 0.0001);
+  return mix(current, pigment * (curL / pigL), clamp(amount, 0.0, 1.0));
 }
 
 `;
@@ -204,6 +274,39 @@ float washGrain = washPaperGrainAt(vWashWorldPos);
 float washRimMask = 0.0;
 
 vec3 washColor = totalDiffuse;
+vec3 washLumaWeights = vec3(0.2126, 0.7152, 0.0722);
+
+// Pigment sits on the paper: recover form light from albedo, then glaze
+// three values that keep the source pigment dense on sunlit faces.
+vec3 washPigment = max(diffuseColor.rgb, vec3(0.03));
+vec3 washLightVec = totalDiffuse / washPigment;
+float washLight = clamp(dot(washLightVec, washLumaWeights), 0.0, 2.0);
+float washLit = smoothstep(0.50, 0.68, washLight);
+float washDeep = 1.0 - smoothstep(0.28, 0.40, washLight);
+float washMid = clamp(1.0 - washLit - washDeep, 0.0, 1.0);
+float washPigLuma = dot(washPigment, washLumaWeights);
+float washPigDark = 1.0 - smoothstep(0.06, 0.50, washPigLuma);
+vec3 washLitTone = mix(washPaper, washPigment, mix(0.78, 0.96, washPigDark))
+  * vec3(1.02, 1.008, 0.972);
+vec3 washMidTone = mix(washPaper, washPigment, mix(0.88, 0.98, washPigDark))
+  * vec3(0.94, 0.955, 1.00);
+vec3 washDeepTone = mix(washPaper * 0.42, washPigment, mix(0.94, 0.995, washPigDark))
+  * vec3(0.64, 0.70, 0.86) + washInk * 0.05;
+vec3 washTriTone = washLitTone * washLit + washMidTone * washMid + washDeepTone * washDeep;
+washColor = mix(washColor, washTriTone, clamp(washTone, 0.0, 1.0) * 0.58);
+
+// Shared lit/shade palette: surfaces turned away from the sun shift hue
+// toward their mixed shade pigment instead of just turning grey.
+if (uWashHasShade > 0.5) {
+  vec3 paletteNormal = normalize(vWashWorldNormal);
+  float paletteSun = dot(paletteNormal, normalize(uSunDir));
+  float paletteShade = smoothstep(0.34, -0.12, paletteSun);
+  float curL = max(washLuma3(washColor), 0.0001);
+  float shadeL = max(washLuma3(uWashShadeColor), 0.0001);
+  vec3 shadeTarget = uWashShadeColor * (curL / shadeL);
+  washColor = mix(washColor, shadeTarget * 0.74, paletteShade * 0.44);
+}
+
 float washLuma = max(dot(washColor, vec3(0.2126, 0.7152, 0.0722)), 0.0001);
 
 // Soft watercolor tonal banding: gentle quantised value steps blended lightly
@@ -215,12 +318,12 @@ float washBandRatio = mix(1.0, clamp(washBand / washLuma, 0.72, 1.28), 0.22 * cl
 washColor *= washBandRatio;
 
 // Keep watercolor pigment vibrant; only a whisper of tonal cohesion.
-washColor = mix(vec3(washLuma), washColor, 0.96);
+washColor = mix(vec3(washLuma), washColor, 1.08);
 
-// Warm cream highlights.
-float washHighlight = smoothstep(0.44, 0.98, washLuma);
-vec3 washCream = mix(vec3(1.0), vec3(1.07, 1.03, 0.92), 1.0 - washDusk * 0.35);
-washColor *= mix(vec3(1.0), washCream, washHighlight * 0.42 * washTone);
+// Warm cream highlights stay a glaze, not a bleach.
+float washHighlight = smoothstep(0.52, 0.98, washLuma);
+vec3 washCream = mix(vec3(1.0), vec3(1.05, 1.02, 0.94), 1.0 - washDusk * 0.35);
+washColor *= mix(vec3(1.0), washCream, washHighlight * 0.18 * washTone);
 
 // Cool slate / umber shadows that deepen slightly at dusk.
 float washShadow = smoothstep(0.44, 0.04, washLuma);
@@ -236,12 +339,11 @@ washColor = mix(
   washColor * washCool + vec3(0.010, 0.015, 0.026),
   washShadow * 0.38 * washTone
 );
-// Lift deep shadow darkness slightly on watercolor washes so pigment stays
-// airy and translucent against sunlit white cotton paper.
+// Lift the deepest shadow a little so pigment stays translucent on paper.
 washColor = mix(
   washColor,
-  max(washColor, washPaper * 0.42),
-  washShadow * 0.28 * uWashWetEdge
+  max(washColor, washPaper * 0.28),
+  washShadow * 0.12 * uWashWetEdge
 );
 
 // Pigment pooling + cold-press paper tooth.
@@ -336,65 +438,65 @@ if (washStyle > 0.5) {
       washColor * vec3(0.78, 0.82, 0.68) + vec3(0.012, 0.016, 0.006),
       stoneDamp * 0.28
     );
+    // Cheap meadow bounce: nearby grass warms cottage bases and path stones.
+    float meadowBounce = smoothstep(0.42, 0.02, vWashWorldPos.y)
+      * (0.55 + 0.45 * washNoise(vWashWorldPos.xz * 1.6 + vec2(8.2, 2.4)));
+    washColor = washShiftPigment(washColor, uMeadowLit, meadowBounce * 0.26);
   } else if (washStyle < 2.5) {
-    // Plaster: warm aged watercolor blotches with ochre dampness near the base.
-    float plasterNoise = washNoise(
-      vWashWorldPos.xz * 2.4 + vec2(vWashWorldPos.y * 1.8)
+    // Limewash: mostly bare warm plaster with broad trowel sweeps, pooled
+    // shade toward the base, and almost no speckled weathering.
+    float limePanel = washNoise(
+      vWashWorldPos.xz * 0.9 + vec2(vWashWorldPos.y * 2.2, 3.1)
     );
-    float plasterFine = washNoise(vWashWorldPos.xy * 1.35 + vec2(7.2, 2.9));
-    float plasterBlotch = smoothstep(
-      0.48,
-      0.84,
-      plasterNoise * 0.68 + plasterFine * 0.32
+    float limeSweep = sin(
+      vWashWorldPos.y * 7.5 + vWashWorldPos.x * 2.2 + limePanel * 2.4
     );
-    washColor = mix(
-      washColor,
-      washColor * vec3(1.05, 0.94, 0.80) + vec3(0.012, 0.008, 0.0),
-      plasterBlotch * 0.24
-    );
-    float plasterDamp = smoothstep(1.6, -0.4, vWashWorldPos.y)
-      * (0.6 + 0.4 * washNoise(vWashWorldPos.xz * 1.8 + vec2(1.7, 5.3)));
-    washColor = mix(
-      washColor,
-      washColor * vec3(0.92, 0.85, 0.70) + vec3(0.014, 0.009, 0.002),
-      plasterDamp * 0.25
-    );
+    float limeStroke = smoothstep(0.72, 0.96, limeSweep)
+      * smoothstep(
+        0.42,
+        0.72,
+        washNoise(vWashWorldPos.xz * 0.7 + vec2(6.2, 1.4))
+      );
+    washColor = washShiftPigment(washColor, uPlasterLit, 0.16 + limeStroke * 0.08);
+    float plasterDamp = smoothstep(1.4, -0.2, vWashWorldPos.y)
+      * (0.55 + 0.45 * washNoise(vWashWorldPos.xz * 1.4 + vec2(1.7, 5.3)));
+    washColor = washShiftPigment(washColor, uPlasterShade, plasterDamp * 0.28);
+    float plasterBounce = smoothstep(0.28, 0.0, vWashWorldPos.y);
+    washColor = washShiftPigment(washColor, uMeadowShade, plasterBounce * 0.14);
   } else if (washStyle < 3.5) {
-    // Thatch: directional tufted straw / shingle ink strokes and a faint
-    // mossy-olive weathering tint on ridge-facing slopes.
+    // Thatch: stacked straw courses turning down the roof slope with sparse
+    // dry-brush tuft marks and moss tucked into the weather side.
     float thatchWobble = washNoise(
       vec2(washWallCoord * 4.0, vWashWorldPos.y * 1.7)
     );
+    float thatchCourse = vWashWorldPos.y * 11.0 + thatchWobble * 0.55;
+    float thatchF = fract(thatchCourse);
+    float thatchRowIndex = floor(thatchCourse);
+    float thatchRowLip = smoothstep(0.18, 0.0, thatchF);
     float thatchStroke = sin(
-      washWallCoord * 11.5 + sin(vWashWorldPos.y * 3.1 + thatchWobble * 2.4) * 1.6
+      washWallCoord * 12.5
+        + sin(vWashWorldPos.y * 2.7 + thatchWobble * 2.1) * 1.7
     );
-    float thatchLine = smoothstep(0.54, 0.96, thatchStroke);
+    float thatchLine = smoothstep(0.66, 0.94, thatchStroke);
     float thatchTuft = smoothstep(
-      0.36,
-      0.72,
-      washNoise(vec2(washWallCoord * 7.5, vWashWorldPos.y * 5.0) + vec2(4.2, 1.1))
+      0.42,
+      0.74,
+      washNoise(vec2(washWallCoord * 6.4, vWashWorldPos.y * 3.4) + vec2(4.2, 1.1))
     );
-    float thatchRows = smoothstep(
-      0.6,
-      0.95,
-      sin(vWashWorldPos.y * 39.0 + thatchWobble * 3.2) * 0.5 + 0.5
-    );
-    float thatchInk = (thatchLine * thatchTuft + thatchRows * 0.35)
-      * (0.5 + 0.5 * thatchTuft);
-    washColor = mix(washColor, washInk, clamp(thatchInk, 0.0, 1.0) * 0.16);
+    float thatchInk = (thatchRowLip * 0.42 + thatchLine * thatchTuft * 0.34)
+      * (0.55 + 0.45 * thatchTuft);
+    washColor = mix(washColor, washInk, clamp(thatchInk, 0.0, 1.0) * 0.17);
+    washColor *= mix(0.95, 1.04, mod(thatchRowIndex, 2.0));
 
     float thatchMoss = smoothstep(
-      0.42,
-      0.82,
-      washNoise(vWashWorldPos.xz * 2.8 + vec2(6.1, 2.4))
-    ) * mix(0.35, 1.0, smoothstep(0.1, 0.78, washNormal.y));
-    washColor = mix(
-      washColor,
-      washColor * vec3(0.80, 0.88, 0.62) + vec3(0.012, 0.018, 0.004),
-      thatchMoss * 0.22
-    );
+      0.56,
+      0.86,
+      washNoise(vWashWorldPos.xz * 2.4 + vec2(6.1, 2.4))
+    ) * mix(0.35, 1.0, smoothstep(0.15, 0.78, washNormal.y));
+    washColor = washShiftPigment(washColor, uFoliageShade, thatchMoss * 0.26);
   } else if (washStyle < 4.5) {
-    // Timber: elongated walnut woodgrain ink lines running along the post.
+    // Timber: long oak grain ink lines running along the post, mixed with a
+    // soft shade pigment instead of muddy grey.
     float grainWarp = washNoise(
       vec2(washWallCoord * 3.0, vWashWorldPos.y * 0.9)
     );
@@ -406,15 +508,12 @@ if (washStyle > 0.5) {
       washNoise(vec2(washWallCoord * 8.0, vWashWorldPos.y * 1.2) + vec2(2.2, 6.3))
     );
     washColor = mix(washColor, washInk, grainLine * grainBreak * 0.19);
-    washColor = mix(
-      washColor,
-      washColor * vec3(0.86, 0.76, 0.66) + vec3(0.016, 0.010, 0.004),
-      0.18
-    );
-  } else if (washStyle < 5.5) {
-    // Cliff: sedimentary strata lines, jagged vertical fissure cracks, and
-    // lush moss-sage tint on upward-facing ledges. All rock linework is gated
-    // strictly to steep cliff slopes so flat meadow stays clean painted grass.
+    washColor = washShiftPigment(washColor, uTimberShade, 0.18);
+  } else if (washStyle < 5.5 || (washStyle > 9.5 && washStyle < 10.5)) {
+    // Cliff (style 5) and painted meadow plinth (style 10). Cliff adds
+    // sedimentary strata and fissure cracks gated to steep rock slopes; both
+    // styles share the pooled two-tone meadow wash + slope-following strokes.
+    if (washStyle < 5.5) {
     float cliffMask = smoothstep(0.78, 0.48, washNormal.y);
     float strata = vWashWorldPos.y * 3.4
       + (vWashWorldPos.x + vWashWorldPos.z) * 0.55
@@ -458,157 +557,77 @@ if (washStyle > 0.5) {
 
     float cliffMoss = smoothstep(0.62, 0.84, washNormal.y)
       * (0.45 + 0.55 * washNoise(vWashWorldPos.xz * 1.9 + vec2(4.6, 8.2)));
-    washColor = mix(
-      washColor,
-      washColor * vec3(0.68, 0.82, 0.54) + vec3(0.03, 0.055, 0.012),
-      cliffMoss * 0.42
-    );
+    washColor = washShiftPigment(washColor, uMeadowShade, cliffMoss * 0.46);
+    }
 
-    // Flat / gentle meadow: clean, crisp watercolor brushwork in world space
-    // instead of broad muddy blotches. The palette stays harmonised with the
-    // warm Beatrix Potter meadow tones (#8ea45c mid, #78904c sage shadow,
-    // #a8b56c sunlit tip): directional dry-brush grass strokes, dappled
-    // sunlit clover/ochre highlights, and cool sage shadow mottling.
+    // Flat / gentle meadow: only two shared palette tones pool across the
+    // ground with a soft dried backrun edge. Fine patterns are limited to thin
+    // slope-following brush marks that dissolve with camera distance.
     float meadowMask = smoothstep(0.48, 0.78, washNormal.y);
     vec2 groundP = vWashWorldPos.xz;
-    float groundWarp = washNoise(groundP * 0.52 + vec2(1.7, 4.2)) - 0.5;
-    vec2 warpVec = vec2(groundWarp, -groundWarp * 0.65);
-
-    // Layered watercolor terrain washes: three overlapping domain-warped FBM
-    // fields cut into crisp-edged translucent pigment puddles with darkened
-    // dried "coffee-ring" backrun rims and cold-press granulation. Smooth FBM
-    // mix() reads airbrushed; hard puddle edges + backruns read watercolor.
-    float washWarpX = washNoise(groundP * 0.45 + vec2(2.7, 5.1)) - 0.5;
-    float washWarpZ = washNoise(groundP * 0.45 + vec2(8.3, 1.4)) - 0.5;
-    vec2 terrainWarp = vec2(washWarpX, washWarpZ) * 0.9;
-    vec3 terrainWash = washColor;
-
-    // 1) Warm Yellow-Ochre / Sunlit Wash
-    vec3 ochreWash = vec3(0.94, 0.89, 0.64);
-    float ochreField = washFbm((groundP + terrainWarp * 0.7) * 0.28 + vec2(4.1, 9.2));
-    float ochreMask = smoothstep(0.47, 0.53, ochreField);
-    float ochreRim = smoothstep(0.06, 0.0, abs(ochreField - 0.50));
-    terrainWash = mix(
-      terrainWash,
-      terrainWash * ochreWash + ochreWash * 0.045,
-      ochreMask * 0.24
-    );
-    terrainWash = mix(
-      terrainWash,
-      terrainWash * (0.70 + ochreWash * 0.22),
-      ochreRim * 0.28
-    );
-
-    // 2) Cool Viridian / Sap-Green Wash
-    vec3 viridianWash = vec3(0.46, 0.62, 0.44);
-    float viridianField = washFbm((groundP - terrainWarp * 0.6) * 0.42 + vec2(11.4, 3.7));
-    float viridianMask = smoothstep(0.47, 0.53, viridianField);
-    float viridianRim = smoothstep(0.06, 0.0, abs(viridianField - 0.50));
-    terrainWash = mix(
-      terrainWash,
-      terrainWash * viridianWash + viridianWash * 0.035,
-      viridianMask * 0.26
-    );
-    terrainWash = mix(
-      terrainWash,
-      terrainWash * (0.68 + viridianWash * 0.24),
-      viridianRim * 0.30
-    );
-
-    // 3) Soft Slate-Umber / Damp Bank Wash
-    vec3 slateWash = vec3(0.48, 0.50, 0.46);
-    float slateField = washFbm((groundP + terrainWarp * 0.5) * 0.65 + vec2(7.8, 14.3));
-    float slateMask = smoothstep(0.47, 0.53, slateField);
-    float slateRim = smoothstep(0.06, 0.0, abs(slateField - 0.50));
-    terrainWash = mix(
-      terrainWash,
-      terrainWash * slateWash + slateWash * 0.025,
-      slateMask * 0.20
-    );
-    terrainWash = mix(
-      terrainWash,
-      terrainWash * (0.70 + slateWash * 0.22),
-      slateRim * 0.24
-    );
-
-    // Cold-press cotton-paper granulation settled into mid-tone wash valleys
-    // and puddle pigment so the ground has the same hand-painted tooth as the
-    // roofs.
-    float terrainPuddle = clamp(ochreMask + viridianMask + slateMask, 0.0, 1.0);
-    float paperValley = smoothstep(0.78, 0.40, washGrain);
-    terrainWash *= 1.0 + (washGrain - 0.5) * 0.14 * terrainPuddle;
-    terrainWash *= mix(1.0, 0.92, paperValley * 0.45 * terrainPuddle);
+    float poolField = washFbm(groundP * 0.17 + vec2(3.4, 8.1));
+    float poolEdge = abs(poolField - 0.5);
+    float poolTone = smoothstep(0.42, 0.58, poolField);
+    float poolRim = smoothstep(0.055, 0.0, poolEdge);
+    vec3 meadowPool = mix(uMeadowShade, uMeadowLit, poolTone);
+    vec3 terrainWash = washShiftPigment(washColor, meadowPool, 0.32);
+    terrainWash = washShiftPigment(terrainWash, meadowPool * 0.86, poolRim * 0.26);
+    float finePoolField = washFbm(groundP * 0.62 + vec2(7.3, 2.1));
+    vec3 finePool = mix(uMeadowShade, uMeadowLit, smoothstep(0.40, 0.60, finePoolField));
+    terrainWash = washShiftPigment(terrainWash, finePool, 0.15);
+    terrainWash *= 1.0 + (washGrain - 0.5) * 0.05 * poolTone;
     washColor = mix(washColor, terrainWash, meadowMask);
 
-    // Directional dry-brush grass strokes: crisp wind-drawn bristle marks,
-    // warped organically and broken along their length so they stay airy.
-    vec2 strokeDir = normalize(vec2(0.82, 0.57));
-    vec2 strokeAcross = vec2(-strokeDir.y, strokeDir.x);
-    float sAlong = dot(groundP, strokeDir);
-    float sAcross = dot(groundP, strokeAcross);
-    float sWobble = washNoise(vec2(sAlong * 0.55, sAcross * 0.9) + vec2(2.3, 6.7)) - 0.5;
-    float sAcrossWarp = sAcross + sWobble * 0.55;
-    float strokeWave = sin(
-      sAcrossWarp * 27.0
-      + washNoise(vec2(sAlong * 1.8, sAcrossWarp * 2.4)) * 2.6
+    // Thin strokes follow the local terrain slope (falling back to a gentle
+    // wind direction on flat ground) and fade out into the distance so far
+    // ground never turns to speckle.
+    vec2 slopeGrad = washNormal.xz;
+    float slopeMag = length(slopeGrad);
+    vec2 flatDir = normalize(vec2(0.82, 0.57));
+    vec2 slopeDir = slopeMag > 0.001 ? slopeGrad / slopeMag : flatDir;
+    vec2 markDir = normalize(mix(flatDir, slopeDir, smoothstep(0.03, 0.30, slopeMag)));
+    vec2 markAcross = vec2(-markDir.y, markDir.x);
+    float mAlong = dot(groundP, markDir);
+    float mAcross = dot(groundP, markAcross);
+    float mWobble = washNoise(vec2(mAlong * 0.5, mAcross * 0.95) + vec2(2.3, 6.7)) - 0.5;
+    float mWarped = mAcross + mWobble * 0.42;
+    float markWave = sin(
+      mWarped * 31.0
+      + washNoise(vec2(mAlong * 1.6, mWarped * 2.2)) * 2.4
     );
-    float strokeLine = smoothstep(0.58, 0.86, strokeWave);
-    float strokeBreak = smoothstep(
-      0.32,
+    float markLine = smoothstep(0.76, 0.94, markWave);
+    float markBreak = smoothstep(
+      0.36,
       0.68,
-      washNoise(vec2(sAlong * 1.15, sAcrossWarp * 3.1) + vec2(4.6, 1.9)) * 0.62
-      + washNoise(vec2(sAlong * 0.42, sAcrossWarp * 1.3) + vec2(8.2, 3.7)) * 0.38
+      washNoise(vec2(mAlong * 0.62, mWarped * 2.4) + vec2(4.6, 1.9)) * 0.6
+      + washNoise(vec2(mAlong * 0.28, mWarped * 1.1) + vec2(8.2, 3.7)) * 0.4
     );
-    vec3 dryStrokeTint = washColor * vec3(0.86, 0.96, 0.82) + vec3(0.002, 0.008, 0.002);
+    float markDist = distance(cameraPosition, vWashWorldPos);
+    float markFade = 1.0 - smoothstep(18.0, 46.0, markDist);
+    vec3 markTint = washShiftPigment(washColor, uMeadowLit, 0.85);
     washColor = mix(
       washColor,
-      dryStrokeTint,
-      strokeLine * strokeBreak * meadowMask * 0.16
+      markTint * 1.04,
+      markLine * markBreak * markFade * meadowMask * 0.44
     );
 
-    // A finer sunlit bristle pass catches warm light on grass tips.
-    float tipWave = sin(
-      sAcrossWarp * 41.0
-      + washNoise(vec2(sAlong * 2.4, sAcrossWarp * 3.0) + vec2(6.1, 4.4)) * 3.1
+    // A sparse cooler shade stroke pass keeps the slope readable.
+    float shadeWave = sin(
+      mWarped * 23.0 + 1.7
+      + washNoise(vec2(mAlong * 1.2 + 3.0, mWarped * 1.8)) * 2.1
     );
-    float tipLine = smoothstep(0.66, 0.90, tipWave);
-    float tipBreak = smoothstep(
-      0.42,
-      0.72,
-      washNoise(vec2(sAlong * 1.6, sAcrossWarp * 4.0) + vec2(1.3, 7.8))
+    float shadeMark = smoothstep(0.80, 0.95, shadeWave) * smoothstep(
+      0.48,
+      0.78,
+      washNoise(vec2(mAlong * 0.5 + 7.1, mWarped * 2.0) + vec2(1.3, 5.8))
     );
-    vec3 sunlitTip = washColor * vec3(1.13, 1.09, 0.88) + vec3(0.018, 0.020, 0.006);
+    vec3 shadeTint = washShiftPigment(washColor, uMeadowShade, 0.8);
     washColor = mix(
       washColor,
-      sunlitTip,
-      tipLine * tipBreak * meadowMask * 0.14
+      shadeTint * 0.91,
+      shadeMark * markFade * meadowMask * 0.32
     );
-
-    // Dappled sunlit clover / warm-ochre highlights in small crisp dabs.
-    float cloverField = washNoise((groundP + warpVec * 0.5) * 1.45 + vec2(5.2, 8.8)) * 0.58
-      + washNoise(groundP * 3.35 + vec2(2.1, 4.9)) * 0.42;
-    float cloverDapple = smoothstep(0.60, 0.78, cloverField);
-    vec3 cloverWarm = washColor * vec3(1.14, 1.09, 0.84) + vec3(0.026, 0.023, 0.006);
-    washColor = mix(washColor, cloverWarm, cloverDapple * meadowMask * 0.18);
-
-    // Tiny sunlit clover flecks: short warm dabs, never grainy noise.
-    float fleck = smoothstep(
-      0.70,
-      0.84,
-      washNoise(groundP * 4.6 + vec2(7.3, 1.8)) * 0.55
-      + washNoise(groundP * 7.9 + vec2(2.7, 9.4)) * 0.45
-    );
-    vec3 cloverFleck = washColor * vec3(1.18, 1.13, 0.90) + vec3(0.035, 0.032, 0.012);
-    washColor = mix(washColor, cloverFleck, fleck * meadowMask * 0.12);
-
-    // Warm sun-baked grass across the high hill crowns.
-    float hilltopDry = smoothstep(0.78, 1.05, vWashWorldPos.y) * meadowMask;
-    washColor = mix(
-      washColor,
-      washColor * vec3(1.09, 1.04, 0.83) + vec3(0.018, 0.014, 0.004),
-      hilltopDry * (0.28 + 0.26 * smoothstep(0.35, 0.72, cloverField))
-    );
-  } else {
+  } else if (washStyle < 6.5) {
     // Water: layered watercolor current streaks and soft cream foam ripples
     // scrolling downstream along the brook's +Z course, driven by uTime so the
     // whole surface flows with zero per-frame geometry allocation.
@@ -632,26 +651,139 @@ if (washStyle > 0.5) {
     float currentStreak = smoothstep(0.52, 0.84, layerMid * 0.58 + layerFast * 0.42);
     float fineRipple = smoothstep(0.60, 0.88, layerFast);
 
-    // Troughs pool deeper teal pigment; crests lift toward warm sunlit wash.
-    vec3 waterDeep = washColor * vec3(0.80, 0.90, 0.98);
-    vec3 waterCrest = washColor * vec3(1.10, 1.06, 0.99) + vec3(0.020, 0.026, 0.020);
-    washColor = mix(washColor, waterDeep, (1.0 - currentBand) * 0.30);
+    // Troughs pool the shared painted water shade; crests lift softly toward
+    // the sunlit water pigment so the brook reads as one translucent wash.
+    vec3 waterDeep = mix(washColor, uWaterShade, 0.36);
+    vec3 waterCrest = mix(washColor, uWaterLit, 0.30)
+      + vec3(0.012, 0.012, 0.008);
+    washColor = mix(washColor, waterDeep, (1.0 - currentBand) * 0.34);
     washColor = mix(
       washColor,
-      washColor * vec3(0.86, 0.93, 1.0),
-      currentBand * (1.0 - currentStreak) * 0.18
+      washColor * vec3(0.90, 0.95, 1.0),
+      currentBand * (1.0 - currentStreak) * 0.16
     );
-    washColor = mix(washColor, waterCrest, currentStreak * 0.38);
+    washColor = mix(washColor, waterCrest, currentStreak * 0.26);
 
-    // Soft cream watercolor foam flecks and elongated ripples riding crests.
-    vec3 waterFoam = mix(vec3(0.98, 0.97, 0.92), uPaperColor, 0.35);
+    // Soft cream watercolor ripple fibres riding crests (bank-hugging foam is
+    // painted as separate brush strokes in buildings.ts).
+    vec3 waterFoam = mix(vec3(0.93, 0.88, 0.78), uPaperColor, 0.42);
     float foamRipple = smoothstep(0.64, 0.90, layerMid * 0.4 + layerFast * 0.6)
       * smoothstep(0.35, 0.75, currentBand);
     washColor = mix(
       washColor,
       waterFoam,
-      clamp(currentStreak * 0.20 + fineRipple * 0.14 + foamRipple * 0.26, 0.0, 0.52)
+      clamp(currentStreak * 0.10 + fineRipple * 0.07 + foamRipple * 0.16, 0.0, 0.28)
     );
+    // Cotton paper breathes through the pooled pigment: gently mute the teal
+    // and let warm paper show in the brightest crests.
+    float waterPigmentLuma = dot(washColor, vec3(0.2126, 0.7152, 0.0722));
+    washColor = mix(washColor, vec3(waterPigmentLuma), 0.09);
+    washColor = mix(washColor, uPaperColor, 0.04 + currentBand * 0.05);
+  } else if (washStyle < 7.5) {
+    // Roof tiles: overlapping rows of clay tiles turning down the slope with
+    // staggered joints, a soft row shadow and moss gathered in the laps.
+    float tileCourse = vWashWorldPos.y * 8.5
+      + washNoise(vec2(washWallCoord * 2.2, vWashWorldPos.y * 1.3)) * 0.35;
+    float tileF = fract(tileCourse);
+    float tileRow = floor(tileCourse);
+    float tileRowShadow = smoothstep(0.18, 0.0, tileF);
+    float tileJointCoord = washWallCoord * 5.2 + mod(tileRow, 2.0) * 0.5
+      + washNoise(vec2(washWallCoord * 2.4, tileRow * 2.7)) * 0.22;
+    float tileJointEdge = min(fract(tileJointCoord), 1.0 - fract(tileJointCoord));
+    float tileJoint = 1.0 - smoothstep(0.0, 0.055, tileJointEdge);
+    float tileRound = 1.0 - smoothstep(0.0, 0.5, abs(fract(tileJointCoord) - 0.5));
+    float tileInk = (tileRowShadow * 0.32 + tileJoint * 0.14)
+      * (0.6 + 0.4 * tileRound);
+    washColor = mix(washColor, washInk, clamp(tileInk, 0.0, 1.0) * 0.10);
+    washColor *= mix(0.97, 1.03, mod(tileRow, 2.0));
+
+    float tileMoss = smoothstep(
+      0.60,
+      0.86,
+      washNoise(vWashWorldPos.xz * 2.1 + vec2(5.1, 3.4))
+    ) * mix(0.3, 1.0, smoothstep(0.15, 0.8, washNormal.y));
+    washColor = washShiftPigment(washColor, uFoliageShade, tileMoss * 0.30);
+  } else if (washStyle < 8.5) {
+    // Painted shutters: plank seams and louver slats suggested through the
+    // wash, with cool sage pigment pooling in the recessed blades.
+    float shutterPlank = fract(washWallCoord * 15.0);
+    float plankSeam = 1.0 - smoothstep(
+      0.0,
+      0.10,
+      min(shutterPlank, 1.0 - shutterPlank)
+    );
+    float louver = sin(
+      vWashWorldPos.y * 44.0
+        + washNoise(vec2(washWallCoord * 4.0, vWashWorldPos.y * 3.0)) * 0.9
+    );
+    float louverLine = smoothstep(0.52, 0.90, louver) * 0.62;
+    washColor = mix(
+      washColor,
+      washInk,
+      clamp(plankSeam * 0.42 + louverLine * 0.26, 0.0, 1.0) * 0.19
+    );
+    washColor = washShiftPigment(washColor, uFoliageShade, 0.07 + louverLine * 0.06);
+  } else {
+    // Painted foliage clump: three flat shared-palette tones — deep interior
+    // fold, cool shade, sunlit crest — with a clean turn and ragged painted
+    // silhouette. Material color's red channel encodes clump role:
+    // 0 = inner deep mass, 0.5 = mid crown, 1 = sunward outer clump.
+    vec3 foliageNormal = normalize(vWashWorldNormal);
+    vec3 foliageView = normalize(cameraPosition - vWashWorldPos);
+    float foliageSun = dot(foliageNormal, normalize(uSunDir));
+    float foliageRole = clamp(diffuseColor.r, 0.0, 1.0);
+    float sunStep = smoothstep(0.08, 0.28, foliageSun) * 0.55
+      + smoothstep(0.38, 0.58, foliageSun) * 0.45;
+    float foliageTone = clamp(sunStep * 0.76 + foliageRole * 0.44 - 0.10, 0.0, 1.0);
+
+    // Dappled watercolor foliage: overlapping leaf-cluster dabs break each
+    // clump into layered light and shade instead of one flat pale blob.
+    float leafDapple = washNoise(
+      vWashWorldPos.xz * 6.5
+        + vec2(vWashWorldPos.y * 5.2, vWashWorldPos.y * -3.7)
+        + vec2(foliageRole * 11.0, 3.1)
+    );
+    float leafFine = washNoise(
+      vWashWorldPos.xz * 15.0 + vec2(vWashWorldPos.y * 11.0, 5.7)
+    );
+    float leafStroke = smoothstep(
+      0.32,
+      0.78,
+      leafDapple * 0.62 + leafFine * 0.38
+    );
+    foliageTone = clamp(
+      foliageTone + (leafStroke - 0.5) * 0.34 + (leafDapple - 0.5) * 0.12,
+      0.0,
+      1.0
+    );
+    vec3 foliagePig = mix(
+      uFoliageDeep,
+      uFoliageShade,
+      smoothstep(0.14, 0.46, foliageTone)
+    );
+    foliagePig = mix(foliagePig, uFoliageLit, smoothstep(0.58, 0.86, foliageTone));
+    // Dry-brush pockets keep the sunward wash from bleaching out flat.
+    float foliagePocket = smoothstep(0.55, 0.9, 1.0 - leafFine);
+    foliagePig = mix(
+      foliagePig,
+      mix(uFoliageShade, uFoliageDeep, 0.35),
+      foliagePocket * 0.2
+    );
+    foliagePig *= mix(1.0, 0.62, clamp(uDusk, 0.0, 1.0));
+    foliagePig *= 1.0 + (washGrain - 0.5) * 0.12;
+
+    // Ragged brush edge: discard pixels near the grazing silhouette with an
+    // organic noise warp plus a finer leaf-jitter fringe.
+    float edgeFacing = abs(dot(foliageNormal, foliageView));
+    float edgeNoise = washNoise(
+      vWashWorldPos.xz * 4.1 + vec2(vWashWorldPos.y * 2.6, 1.7)
+    );
+    float edgeFine = washNoise(
+      vWashWorldPos.xz * 9.8 + vec2(2.3, vWashWorldPos.y * 6.4)
+    );
+    float edgeWarp = (edgeNoise - 0.5) * 0.68 + (edgeFine - 0.5) * 0.3;
+    if (edgeFacing + edgeWarp < 0.28) discard;
+    washColor = foliagePig;
   }
 }
 
@@ -736,6 +868,8 @@ export function createWashMaterial(
     surfaceStyle,
     hatchStrength,
     wetEdgeStrength,
+    shadeColor,
+    pencilMask,
     roughness,
     metalness,
     ...materialParams
@@ -755,7 +889,13 @@ export function createWashMaterial(
       : Number.isFinite(hatchStrength)
         ? Math.max(0, Math.min(1, hatchStrength))
         : 0.32;
-  const wetEdge = clampUnit(wetEdgeStrength, 0);
+  const wetEdge = clampUnit(wetEdgeStrength, 0.55);
+  const maskValue =
+    pencilMask !== undefined && Number.isFinite(pencilMask)
+      ? Math.min(1, Math.max(0, pencilMask))
+      : -1;
+  const hasShade = shadeColor !== undefined ? 1 : 0;
+  const shadeValue = new THREE.Color(shadeColor ?? "#ffffff");
 
   const material = new THREE.MeshStandardMaterial({
     color,
@@ -779,6 +919,19 @@ export function createWashMaterial(
     washShader.uniforms.uPaintCount = uniforms.uPaintCount;
     washShader.uniforms.uDusk = uniforms.uDusk;
     washShader.uniforms.uTime = uniforms.uTime;
+    washShader.uniforms.uSunDir = uniforms.uSunDir;
+    washShader.uniforms.uMeadowLit = paletteUniforms.meadowLit;
+    washShader.uniforms.uMeadowShade = paletteUniforms.meadowShade;
+    washShader.uniforms.uPlasterLit = paletteUniforms.plasterLit;
+    washShader.uniforms.uPlasterShade = paletteUniforms.plasterShade;
+    washShader.uniforms.uTimberShade = paletteUniforms.timberShade;
+    washShader.uniforms.uFoliageLit = paletteUniforms.foliageLit;
+    washShader.uniforms.uFoliageShade = paletteUniforms.foliageShade;
+    washShader.uniforms.uFoliageDeep = paletteUniforms.foliageDeep;
+    washShader.uniforms.uWaterLit = paletteUniforms.waterLit;
+    washShader.uniforms.uWaterShade = paletteUniforms.waterShade;
+    washShader.uniforms.uWashShadeColor = { value: shadeValue };
+    washShader.uniforms.uWashHasShade = { value: hasShade };
     washShader.uniforms.uWashSketch = { value: sketch };
     washShader.uniforms.uWashRim = { value: rim };
     washShader.uniforms.uWashTone = { value: tone };
@@ -787,6 +940,7 @@ export function createWashMaterial(
     washShader.uniforms.uWashStyle = { value: styleId };
     washShader.uniforms.uWashHatch = { value: hatch };
     washShader.uniforms.uWashWetEdge = { value: wetEdge };
+    washShader.uniforms.uWashMask = { value: maskValue };
 
     washShader.vertexShader = replaceFirst(
       washShader.vertexShader,
@@ -813,11 +967,106 @@ export function createWashMaterial(
       WASH_OUTGOING_LIGHT,
       `${WASH_GRADE}\n${WASH_OUTGOING_LIGHT}`,
     );
+    washShader.fragmentShader = replaceFirst(
+      washShader.fragmentShader,
+      "#include <opaque_fragment>",
+      `#include <opaque_fragment>\nif ( uWashMask >= 0.0 ) gl_FragColor.a = uWashMask;`,
+    );
   };
 
   // Surface style and hatching are uniform-driven, so all wash materials share
   // one compiled shader program without per-style recompiles.
-  material.customProgramCacheKey = () => "village-pen-wash-v8";
+  material.customProgramCacheKey = () => "village-pen-wash-v12";
+  material.needsUpdate = true;
+  return material;
+}
+
+export interface PaintedCritterMaterialOptions {
+  map?: THREE.Texture | null;
+  side?: THREE.Side;
+  color?: THREE.ColorRepresentation;
+}
+
+const CRITTER_FRAGMENT_PRELUDE = /* glsl */ `
+uniform vec3 uSunDir;
+uniform float uDusk;
+uniform vec3 uCritterLit;
+uniform vec3 uCritterShade;
+uniform vec3 uCritterDeep;
+
+float critterLuma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+`;
+
+const CRITTER_CEL_GRADE = /* glsl */ `
+vec3 critterBase = max(diffuseColor.rgb, vec3(0.001));
+float critterBaseL = max(critterLuma(critterBase), 0.001);
+vec3 critterNormal = normalize(normal);
+vec3 critterSun = normalize((viewMatrix * vec4(normalize(uSunDir), 0.0)).xyz);
+float critterDot = dot(critterNormal, critterSun);
+// Clean three-tone turn: sunlit face, cool shade body, deep fold in the
+// darkest turn away from the light. Crisp bands keep characters slightly
+// sharper than the washed land while the post pass inks their edges.
+float critterLitMask = smoothstep(0.08, 0.15, critterDot);
+float critterDeepMask = 1.0 - smoothstep(-0.38, -0.26, critterDot);
+vec3 critterLitPig = uCritterLit
+  * (critterBaseL / max(critterLuma(uCritterLit), 0.001));
+vec3 critterShadePig = uCritterShade
+  * (critterBaseL / max(critterLuma(uCritterShade), 0.001));
+vec3 critterDeepPig = uCritterDeep
+  * (critterBaseL / max(critterLuma(uCritterDeep), 0.001));
+vec3 critterLitTone = mix(critterBase, critterLitPig, 0.24) * 1.06;
+vec3 critterShadeTone = mix(critterBase, critterShadePig, 0.46) * 0.70;
+vec3 critterDeepTone = mix(critterBase, critterDeepPig, 0.60) * 0.48;
+vec3 critterTone = mix(critterShadeTone, critterLitTone, critterLitMask);
+critterTone = mix(critterTone, critterDeepTone, critterDeepMask);
+critterTone *= mix(1.0, 0.55, clamp(uDusk, 0.0, 1.0));
+vec3 outgoingLight = critterTone;
+`;
+
+/**
+ * Creates a flat three-tone cel material for 3D village characters (GLB
+ * critters and Hero Studio actors). Preserves texture maps and skinning via
+ * MeshStandardMaterial while replacing lighting with a clean lit / shade /
+ * deep-fold turn mixed from the shared critter palette pigments.
+ */
+export function createPaintedCritterMaterial(
+  options: PaintedCritterMaterialOptions = {},
+): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    map: options.map ?? null,
+    color: options.color ?? "#ffffff",
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.15,
+    side: options.side ?? THREE.DoubleSide,
+  });
+
+  material.onBeforeCompile = (shader) => {
+    const celShader = shader as unknown as WashShader;
+    if (celShader.fragmentShader.includes("critterLuma")) return;
+    if (!celShader.fragmentShader.includes(WASH_OUTGOING_LIGHT)) return;
+
+    celShader.uniforms.uSunDir = washUniforms.uSunDir;
+    celShader.uniforms.uDusk = washUniforms.uDusk;
+    celShader.uniforms.uCritterLit = paletteUniforms.critterLit;
+    celShader.uniforms.uCritterShade = paletteUniforms.critterShade;
+    celShader.uniforms.uCritterDeep = paletteUniforms.critterDeep;
+
+    celShader.fragmentShader = replaceFirst(
+      celShader.fragmentShader,
+      "void main() {",
+      `${CRITTER_FRAGMENT_PRELUDE}void main() {`,
+    );
+    celShader.fragmentShader = replaceFirst(
+      celShader.fragmentShader,
+      WASH_OUTGOING_LIGHT,
+      CRITTER_CEL_GRADE,
+    );
+  };
+
+  material.customProgramCacheKey = () => "village-critter-cel-v1";
   material.needsUpdate = true;
   return material;
 }
@@ -835,5 +1084,6 @@ export function disposeWashResources(): void {
   washUniforms.uInkColor.value.setHex(SEPIA_INK_COLOR);
   washUniforms.uRimStart.value = 0;
   washUniforms.uRimEnd.value = 0;
+  washUniforms.uSunDir.value.copy(DEFAULT_SUN_DIR);
   for (const center of washUniforms.uPaintCenters.value) center.set(0, 0, 0);
 }

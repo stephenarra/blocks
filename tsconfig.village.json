@@ -1,0 +1,10 @@
+{
+  "extends": "./apps/web/tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@blocks/core": ["./packages/core/src/index.ts"],
+      "@/*": ["./apps/web/src/*"]
+    }
+  }
+}

@@ -1,14 +1,187 @@
 {
-  "available": [
-    "cottage",
-    "hall",
-    "bridge",
-    "market",
-    "mill",
-    "riverDock",
-    "riverLantern",
-    "hearthBench",
-    "riverRaft",
-    "rookStaff"
+  "generatedBy": "scripts/village-asset-manifest.mjs",
+  "assets": [
+    {
+      "id": "badger-mixamo",
+      "filename": "badger-mixamo.glb",
+      "bytes": 1054516,
+      "studio": {
+        "id": "badger",
+        "label": "Hero Badger",
+        "kind": "critter"
+      }
+    },
+    {
+      "id": "briar",
+      "filename": "briar.glb",
+      "bytes": 870508,
+      "studio": null
+    },
+    {
+      "id": "bridge",
+      "filename": "bridge.glb",
+      "bytes": 547324,
+      "studio": null
+    },
+    {
+      "id": "brook-willow",
+      "filename": "brook-willow.glb",
+      "bytes": 417832,
+      "studio": null
+    },
+    {
+      "id": "clara",
+      "filename": "clara.glb",
+      "bytes": 807052,
+      "studio": null
+    },
+    {
+      "id": "cottage",
+      "filename": "cottage.glb",
+      "bytes": 1139964,
+      "studio": null
+    },
+    {
+      "id": "finch",
+      "filename": "finch.glb",
+      "bytes": 1157476,
+      "studio": null
+    },
+    {
+      "id": "fox-mixamo",
+      "filename": "fox-mixamo.glb",
+      "bytes": 956764,
+      "studio": {
+        "id": "fox",
+        "label": "Hero Fox",
+        "kind": "critter"
+      }
+    },
+    {
+      "id": "goods",
+      "filename": "goods.glb",
+      "bytes": 267808,
+      "studio": null
+    },
+    {
+      "id": "hall",
+      "filename": "hall.glb",
+      "bytes": 1042372,
+      "studio": null
+    },
+    {
+      "id": "harlan",
+      "filename": "harlan.glb",
+      "bytes": 969404,
+      "studio": null
+    },
+    {
+      "id": "hearth-bench",
+      "filename": "hearth-bench.glb",
+      "bytes": 718716,
+      "studio": null
+    },
+    {
+      "id": "market",
+      "filename": "market.glb",
+      "bytes": 599796,
+      "studio": null
+    },
+    {
+      "id": "milo",
+      "filename": "milo.glb",
+      "bytes": 896208,
+      "studio": null
+    },
+    {
+      "id": "mouse-mixamo",
+      "filename": "mouse-mixamo.glb",
+      "bytes": 1106644,
+      "studio": {
+        "id": "mouse",
+        "label": "Hero Mouse",
+        "kind": "critter"
+      }
+    },
+    {
+      "id": "oren",
+      "filename": "oren.glb",
+      "bytes": 966716,
+      "studio": null
+    },
+    {
+      "id": "otter-mixamo",
+      "filename": "otter-mixamo.glb",
+      "bytes": 732656,
+      "studio": {
+        "id": "otter",
+        "label": "Hero Otter",
+        "kind": "critter"
+      }
+    },
+    {
+      "id": "pip",
+      "filename": "pip.glb",
+      "bytes": 1000552,
+      "studio": null
+    },
+    {
+      "id": "rabbit-cloth",
+      "filename": "rabbit-cloth.glb",
+      "bytes": 388700,
+      "studio": null
+    },
+    {
+      "id": "rabbit-mixamo",
+      "filename": "rabbit-mixamo.glb",
+      "bytes": 669208,
+      "studio": {
+        "id": "rabbit",
+        "label": "Hero Rabbit",
+        "kind": "critter"
+      }
+    },
+    {
+      "id": "river-dock",
+      "filename": "river-dock.glb",
+      "bytes": 736328,
+      "studio": null
+    },
+    {
+      "id": "river-lantern",
+      "filename": "river-lantern.glb",
+      "bytes": 716828,
+      "studio": null
+    },
+    {
+      "id": "river-raft",
+      "filename": "river-raft.glb",
+      "bytes": 707380,
+      "studio": null
+    },
+    {
+      "id": "rook-staff",
+      "filename": "rook-staff.glb",
+      "bytes": 544972,
+      "studio": null
+    },
+    {
+      "id": "rook",
+      "filename": "rook.glb",
+      "bytes": 1032864,
+      "studio": null
+    },
+    {
+      "id": "watermill",
+      "filename": "watermill.glb",
+      "bytes": 1182080,
+      "studio": null
+    },
+    {
+      "id": "wren",
+      "filename": "wren.glb",
+      "bytes": 1009624,
+      "studio": null
+    }
   ]
 }

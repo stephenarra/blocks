@@ -80,18 +80,8 @@ const roomIdProperty = (boundRoomId: string | null) => ({
     : "Target Blocks room/model ID (from list_models, create_model, or Studio URL /m/<roomId>/edit).",
 });
 
-const VILLAGE_COMMAND_TYPES = [
-  "paint_terrain",
-  "draw_path",
-  "draw_wall",
-  "place_building",
-  "update_building",
-  "remove_building",
-  "paint_foliage",
-  "set_time_of_day",
-  "set_mode",
-  "load_preset",
-] as const;
+const VILLAGE_LOCAL_ONLY_MESSAGE =
+  "The live village is the local sandbox at /village (24x24), not a shared room. Shared village rooms and /village/<roomId> are unavailable, and the archived 20x20 VillageCommand MCP surface is retired. Use the local CLI (`npm run village -- inspect`, `npm run village -- apply --file actions.json`, `npm run village -- step --seconds N`) or the local stdio MCP server at scripts/village-mcp.mjs (village_inspect, village_apply, village_step, village_reset, studio_list).";
 
 const buildToolsList = (boundRoomId: string | null) => {
   const roomSuffix = boundRoomId ? ` (defaults to room "${boundRoomId}")` : "";
@@ -348,40 +338,40 @@ const buildToolsList = (boundRoomId: string | null) => {
     },
     {
       name: "inspect_village",
-      description: `Inspect a live Cozy Village room${roomSuffix} (the room id from /village/<roomId>). Returns a compact semantic summary, live diagnostics (bridges, gates, disconnected buildings, bottlenecks), and copy-pasteable VillageCommand examples. Initializes a starter meadow island when the room has no village yet.`,
+      description:
+        "RETIRED for shared rooms. The live village is the local /village sandbox (24x24); shared village rooms are unavailable. Call this tool only to get guidance to run `npm run village -- inspect` or the local stdio MCP server at scripts/village-mcp.mjs.",
       inputSchema: {
         type: "object",
         properties: {
           roomId: roomIdProperty(boundRoomId),
         },
-        required: maybeRoomRequired([]),
+        required: [],
         additionalProperties: false,
       },
     },
     {
       name: "apply_village_commands",
-      description: `Validate and apply 1..200 VillageCommands to a live Cozy Village room${roomSuffix} (the room id from /village/<roomId>) and broadcast each change to connected players. Commands: paint_terrain {cells:[{gx,gz}], terrain:water|meadow|hill, elevation?:0|1|2|3}, draw_path {cells, erase?}, draw_wall {cells, erase?}, place_building {gx, gz, kind:cottage|market|mill|tower, color:terracotta|sage|ochre|harbor, floors?:1|2|3, roofStyle?:gable|hip|cone, rotation?:0|1|2|3, id?}, update_building {id, kind?, color?, floors?, roofStyle?, rotation?}, remove_building {id}, paint_foliage {cells, foliage:none|trees|flowers}, set_time_of_day {timeOfDay:day|dusk}, set_mode {mode:sandbox|flow}, load_preset {preset:meadow_island|twin_rivers|harbor_cove|hilltop_keep}. Grid is 20×20 with gx/gz in 0..19. A path on water is a stone bridge. A path across a wall carves a gate. Call inspect_village first for the live summary and commandExamples.`,
+      description:
+        "RETIRED for shared rooms. The archived 20x20 VillageCommand API does not drive the live local /village sandbox. Call this tool only to get guidance to run `npm run village -- apply --file actions.json` or the local stdio MCP server at scripts/village-mcp.mjs.",
       inputSchema: {
         type: "object",
         properties: {
           roomId: roomIdProperty(boundRoomId),
           commands: {
             type: "array",
-            minItems: 1,
-            maxItems: 200,
             description:
-              "VillageCommand objects. See this tool's description for fields. Call inspect_village for copy-pasteable commandExamples.",
+              "Ignored retired VillageCommand payload; live edits go through the local village CLI/MCP.",
             items: {
               type: "object",
               properties: {
-                type: { type: "string", enum: [...VILLAGE_COMMAND_TYPES] },
+                type: { type: "string" },
               },
               required: ["type"],
               additionalProperties: true,
             },
           },
         },
-        required: maybeRoomRequired(["commands"]),
+        required: [],
         additionalProperties: false,
       },
     },
@@ -399,9 +389,6 @@ const buildToolsList = (boundRoomId: string | null) => {
     },
   ];
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const READ_TOOL_TO_DO_ACTION: Record<string, string> = {
   read_scene: "read_scene",
@@ -442,46 +429,6 @@ const callRoomAction = async (
           Authorization: `Bearer ${secret}`,
         },
         body: JSON.stringify({ action, params }),
-      }
-    )
-  );
-
-  let data: unknown;
-  try {
-    data = await res.json();
-  } catch {
-    data = { error: await res.text() };
-  }
-
-  return { ok: res.ok, status: res.status, data };
-};
-
-const callRoomPath = async (
-  env: Env,
-  roomId: string,
-  path: string,
-  init: { method: "GET" | "POST"; body?: unknown }
-): Promise<{ ok: boolean; status: number; data: unknown }> => {
-  const secret = env.SYNC_API_SECRET?.trim();
-  if (!secret) {
-    return {
-      ok: false,
-      status: 503,
-      data: { error: "Sync API secret is not configured" },
-    };
-  }
-
-  const stub = env.MODEL_ROOM.get(env.MODEL_ROOM.idFromName(roomId));
-  const res = await stub.fetch(
-    new Request(
-      `https://internal/${encodeURIComponent(roomId)}/${path.replace(/^\//, "")}`,
-      {
-        method: init.method,
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${secret}`,
-        },
-        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       }
     )
   );
@@ -680,7 +627,7 @@ const handleSingleRpc = async (
           version: "0.3.0",
         },
         instructions:
-          'Blocks MCP builds live in collaborative 3D Yjs rooms. Grid rules: +Y is up, ground plane is y=-0.5, standard 1x1x1 blocks sit on INTEGER centers (floor blocks at y=0), default layer is "layer_1", and fill_box / erase_box / paint_box accept inclusive integer `from: [x,y,z]` and `to: [x,y,z]` corners so they align exactly with add_parts. Proportion quantum Q = 0.25 with presets Brick, Plate, Slab, Panel, Post, Beam, Arch, and Slope; optional `scale` on add_parts, fill_box, and fill_sphere. Prefer curated palette swatches from get_catalog families toy, plaster, harbor, and night over arbitrary hexes. Environments: sunlit diorama (default), harbor, studio, toybox, and night. Workflow: 1) Call `get_catalog` once for copy-pasteable commandExamples, shapeOrientations (wedge/stairs/arch), part kinds, palettes, proportion presets, and environments. 2) Call `dispatch_commands` to apply batches atomically live to connected browsers. 3) Call `inspect_diagnostics` to verify grounding/floating parts (`structural.floatingPartCount`, `floatingSample`) and vehicle physics when applicable. Cozy Village rooms (/village/<roomId>) use `inspect_village` for a semantic summary, bridge/gate/disconnect diagnostics, and commandExamples, then `apply_village_commands` to paint terrain, paths, walls, buildings, and foliage live for connected players.' +
+          'Blocks MCP builds live in collaborative 3D Yjs rooms. Grid rules: +Y is up, ground plane is y=-0.5, standard 1x1x1 blocks sit on INTEGER centers (floor blocks at y=0), default layer is "layer_1", and fill_box / erase_box / paint_box accept inclusive integer `from: [x,y,z]` and `to: [x,y,z]` corners so they align exactly with add_parts. Proportion quantum Q = 0.25 with presets Brick, Plate, Slab, Panel, Post, Beam, Arch, and Slope; optional `scale` on add_parts, fill_box, and fill_sphere. Prefer curated palette swatches from get_catalog families toy, plaster, harbor, and night over arbitrary hexes. Environments: sunlit diorama (default), harbor, studio, toybox, and night. Workflow: 1) Call `get_catalog` once for copy-pasteable commandExamples, shapeOrientations (wedge/stairs/arch), part kinds, palettes, proportion presets, and environments. 2) Call `dispatch_commands` to apply batches atomically live to connected browsers. 3) Call `inspect_diagnostics` to verify grounding/floating parts (`structural.floatingPartCount`, `floatingSample`) and vehicle physics when applicable. The live village is the local /village sandbox; shared village rooms are unavailable. Use `npm run village -- inspect` or the local stdio MCP server at scripts/village-mcp.mjs for village work.' +
           roomHint,
       });
     }
@@ -811,87 +758,18 @@ const handleSingleRpc = async (
         toolName === "inspect_village" ||
         toolName === "apply_village_commands"
       ) {
-        const roomId = resolveRoomId(args, boundRoomId, request, requestUrl);
-        if (!roomId) {
-          return jsonRpcResult(
-            id,
-            mcpTextResult(
-              "Missing roomId. Pass `roomId` in tool arguments, connect to `/<roomId>/mcp`, or send `X-Blocks-Room-Id` header.",
-              true
-            )
-          );
-        }
-
-        const access = toolName === "apply_village_commands" ? "write" : "read";
-        const authCheck = await authorizeRoomTool(
-          request,
-          env,
-          principal,
-          boundRoomId,
-          roomId,
-          access
-        );
-        if (!authCheck.ok) {
-          return jsonRpcResult(id, mcpTextResult(authCheck.error, true));
-        }
-
-        if (toolName === "inspect_village") {
-          const result = await callRoomPath(env, roomId, "_mcp/village", {
-            method: "GET",
-          });
-          if (!result.ok || !isRecord(result.data)) {
-            return jsonRpcResult(id, mcpTextResult(result.data, true));
-          }
-          const description = isRecord(result.data.description)
-            ? result.data.description
-            : {};
-          return jsonRpcResult(
-            id,
-            mcpTextResult({
-              roomId,
-              description,
-              diagnostics: result.data.diagnostics ?? null,
-              commandExamples: Array.isArray(description.commandExamples)
-                ? description.commandExamples
-                : [],
-            })
-          );
-        }
-
-        const commands = args.commands;
-        if (
-          !Array.isArray(commands) ||
-          commands.length < 1 ||
-          commands.length > 200
-        ) {
-          return jsonRpcResult(
-            id,
-            mcpTextResult(
-              {
-                error:
-                  "Invalid commands: expected a non-empty array of 1..200 village commands",
-              },
-              true
-            )
-          );
-        }
-
-        const result = await callRoomPath(
-          env,
-          roomId,
-          "_mcp/village/commands",
-          {
-            method: "POST",
-            body: { commands },
-          }
-        );
         return jsonRpcResult(
           id,
           mcpTextResult(
-            result.ok && isRecord(result.data)
-              ? { roomId, ...result.data }
-              : result.data,
-            !result.ok
+            {
+              error: VILLAGE_LOCAL_ONLY_MESSAGE,
+              liveVillage: "/village",
+              grid: "24x24",
+              localCli: "npm run village -- inspect",
+              localMcp: "scripts/village-mcp.mjs",
+              sharedRooms: "unavailable",
+            },
+            true
           )
         );
       }

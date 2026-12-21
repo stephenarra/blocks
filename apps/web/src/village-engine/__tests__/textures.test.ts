@@ -8,13 +8,14 @@ const SURFACE_KEYS = [
   "plaster",
   "thatch",
   "shingle",
+  "meadow",
   "timber",
   "cliff",
 ] as const;
 const ALL_KEYS = [...SURFACE_KEYS, "foliage"] as const;
 
 describe("village engine textures", () => {
-  it("creates all seven textures headlessly and disposes cleanly", () => {
+  it("creates all village textures headlessly and disposes cleanly", () => {
     const textures = createVillageTextures();
 
     for (const key of ALL_KEYS) {

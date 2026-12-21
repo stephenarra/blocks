@@ -38,7 +38,7 @@ function createInkLine(
   kit: VillageMaterialKit,
   seed: number,
   thresholdAngle = DEFAULT_INK_THRESHOLD
-): THREE.LineSegments {
+): THREE.Mesh {
   const ink = createInkEdges(geometry, {
     seed,
     thresholdAngle,
@@ -57,7 +57,7 @@ function attachInk(
   kit: VillageMaterialKit,
   seed: number,
   thresholdAngle = DEFAULT_INK_THRESHOLD
-): THREE.LineSegments {
+): THREE.Mesh {
   const ink = createInkLine(geometry, kit, seed, thresholdAngle);
   parent.add(ink);
   return ink;
@@ -670,7 +670,7 @@ export function addLeadedWindow(
         sw,
         sh,
         0.022,
-        kit.oak,
+        kit.shutter,
         0,
         0,
         0,
@@ -1124,7 +1124,7 @@ export function addChimneyStack(
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     mesh.position.set(x, emitterY, z);
-    mesh.scale.setScalar(0.05);
+    mesh.scale.set(0.06, 0.035, 0.055);
     smokeGroup.add(mesh);
   }
 

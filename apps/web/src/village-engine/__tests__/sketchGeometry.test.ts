@@ -174,26 +174,38 @@ describe("sketchGeometry", () => {
     plankAgain.dispose();
   });
 
-  it("createInkEdges subdivides long edges into a LineSegments", () => {
+  it("createInkEdges builds tapered ribbon meshes with deterministic wobble", () => {
     const geo = new THREE.BoxGeometry(2, 2, 2);
     const raw = new THREE.EdgesGeometry(geo, 22);
     const rawCount = (raw.getAttribute("position") as THREE.BufferAttribute)
       .count;
 
     const ink = createInkEdges(geo, { seed: 5 });
-    expect(ink).toBeInstanceOf(THREE.LineSegments);
+    expect(ink).toBeInstanceOf(THREE.Mesh);
 
     const inkPosition = ink.geometry.getAttribute(
       "position"
     ) as THREE.BufferAttribute;
     expect(inkPosition.count).toBeGreaterThan(rawCount);
-    expect(inkPosition.count % 2).toBe(0);
+    expect(ink.geometry.getAttribute("normal")).toBeDefined();
+    expect(ink.geometry.getAttribute("uv")).toBeDefined();
+    expect(ink.geometry.index).not.toBeNull();
 
-    const material = ink.material as THREE.LineBasicMaterial;
-    expect(material).toBeInstanceOf(THREE.LineBasicMaterial);
-    expect(material.color.getHex()).toBe(0x2c221b);
+    // Ribbon vertices carry a (-1/+1) side coordinate and 0..1 stroke parameter.
+    const uv = ink.geometry.getAttribute("uv") as THREE.BufferAttribute;
+    expect(uv.count).toBe(inkPosition.count);
+    for (let i = 0; i < uv.count; i += 1) {
+      expect(Math.abs(uv.getX(i))).toBeCloseTo(1, 5);
+      expect(uv.getY(i)).toBeGreaterThanOrEqual(0);
+      expect(uv.getY(i)).toBeLessThanOrEqual(1);
+    }
+
+    const material = ink.material as THREE.ShaderMaterial;
+    expect(material).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(material.uniforms.uInkColor.value.getHex()).toBe(0x2c221b);
+    expect(material.uniforms.uInkOpacity.value).toBeCloseTo(0.62, 5);
     expect(material.transparent).toBe(true);
-    expect(material.opacity).toBeCloseTo(0.62, 5);
+    expect(material.depthWrite).toBe(false);
 
     const again = createInkEdges(geo, { seed: 5 });
     expect(Array.from(positionsOf(ink.geometry))).toEqual(

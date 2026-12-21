@@ -19,6 +19,11 @@ import {
   type VillagerSpecies,
 } from "./personalities";
 import {
+  INVENTION_DEFINITIONS,
+  STRUCTURE_AFFORDANCES,
+  getAgentInventionModifiers,
+} from "./affordances";
+import {
   SPECIES_TERRITORY_PROFILES,
   TERRITORY_ERASE_TICKS,
   TERRITORY_FOG_THRESHOLD,
@@ -38,6 +43,21 @@ export type WorldSimFaction = "west" | "east";
 
 export type WorldSimSeason = "bloom" | "high_water" | "winter";
 
+export type WorldSimBuildingKind =
+  | "cottage"
+  | "depot"
+  | "notice_board"
+  | "town_hall"
+  | "market"
+  | "wall"
+  | "gate"
+  | "ruin";
+
+export type ActiveWorldSimBuildingKind = Exclude<
+  WorldSimBuildingKind,
+  "ruin"
+>;
+
 export interface WorldSimTile {
   x: number;
   y: number;
@@ -53,10 +73,17 @@ export interface WorldSimTile {
   owner: null | WorldSimFaction;
   /** 0..1. 0 = blank, <0.45 = pencil sketch, >=0.45 = colored watercolor. */
   strength: number;
-  /** Autonomous inland settlement raised from timber/stone; acts as a forward depot & housing. */
-  building: null | "cottage" | "depot" | "ruin";
+  /** Autonomous settlement or institution raised from timber/stone. */
+  building: null | WorldSimBuildingKind;
+  /** Elapsed sim seconds until a raided building's fire burns out; 0 = not burning. */
+  burningUntilElapsed: number;
+  /** 0..1 soot/char history left by raids, fire and rebuilt ruins. */
+  scorch: number;
   playerInfluence: PlayerInfluenceKind;
 }
+
+export type AgentBeliefSource = "seen" | "gossip" | "board";
+export type AgentBeliefVisibility = "public" | "trusted" | "secret";
 
 export interface AgentTileBelief {
   tileIndex: number;
@@ -69,6 +96,137 @@ export interface AgentTileBelief {
   perceivedFog: number;
   /** 0..1 reward estimate updated by EMA: v += alpha * (reward - v). */
   learnedValue: number;
+  /** How the agent learned about this tile. */
+  source: AgentBeliefSource;
+  /** Whether the agent will share this belief with others. */
+  visibility: AgentBeliefVisibility;
+  /** Optional observed building, used to remember local dropoffs/shelters. */
+  perceivedBuilding?: WorldSimTile["building"];
+}
+
+export type AgentRumorKind = "raid" | "trade" | "hoard" | "crisis" | "project";
+
+export interface AgentRumor {
+  id: string;
+  kind: AgentRumorKind;
+  x: number;
+  y: number;
+  /** Faction the rumor is about. */
+  faction: WorldSimFaction;
+  tick: number;
+  /** 0..1 conviction; decays slowly, slower for negative rumors. */
+  strength: number;
+  /** Agent id that first witnessed or started the rumor. */
+  source: string;
+}
+
+export interface AgentFriction {
+  staleInfoTrips: number;
+  longHaulTrips: number;
+  soloBlocks: number;
+}
+
+export interface AgentDecisionTrace {
+  tick: number;
+  intent: WorldSimIntent;
+  reason: string;
+  motiveScores: {
+    survival: number;
+    harvest: number;
+    social: number;
+    institution: number;
+  };
+  targetTileIndex: number | null;
+  secretCount: number;
+}
+
+export type InventionKind =
+  | "handcart"
+  | "lantern_post"
+  | "wayfinding"
+  | "sluice_craft";
+
+export type AgentInventionSource = "invented" | "gossip" | "board";
+
+/** One agent's personal knowledge of an emergent invention meme. */
+export interface AgentInventionKnowledge {
+  kind: InventionKind;
+  discoveredAtTick: number;
+  source: AgentInventionSource;
+  visibility: AgentBeliefVisibility;
+  inventorId: string;
+}
+
+export type ChronicleEntryKind =
+  | "invention"
+  | "adoption"
+  | "institution"
+  | "cooperation"
+  | "shock";
+
+/** A storybook island milestone recorded in the bounded world chronicle. */
+export interface ChronicleEntry {
+  id: string;
+  tick: number;
+  season: WorldSimSeason;
+  kind: ChronicleEntryKind;
+  headline: string;
+}
+
+export type WorldSimShockKind = "early_winter" | "flash_flood" | "seam_bounty";
+
+export type BoardPostKind = "belief" | "rumor" | "need" | "blueprint";
+
+/** A notice pinned to a physical Notice Board tile. */
+export interface BoardPost {
+  id: string;
+  kind: BoardPostKind;
+  tileIndex: number;
+  x: number;
+  y: number;
+  /** Tick when the underlying observation was made. */
+  seenAtTick: number;
+  /** Tick when the notice was pinned to the board. */
+  postedAtTick: number;
+  authorId: string;
+  faction: WorldSimFaction;
+  perceivedResource: TerritoryResource;
+  perceivedAmount: number;
+  perceivedBlocked: boolean;
+  perceivedOwner: null | WorldSimFaction;
+  perceivedFog: number;
+  learnedValue: number;
+  perceivedBuilding?: WorldSimTile["building"];
+  /** Invented technique taught by a `"blueprint"` notice. */
+  inventionKind?: InventionKind;
+  /** Original inventor credited on a `"blueprint"` notice. */
+  inventorId?: string;
+  /** Compact human-readable summary of the posted belief/notice. */
+  summary: string;
+}
+
+/** Board contents for one physical Notice Board tile (capped at 12 posts). */
+export interface NoticeBoardState {
+  tileIndex: number;
+  posts: BoardPost[];
+  lastUpdatedTick: number;
+}
+
+export type ProjectProposalKind = "market" | "sluice" | "bridge";
+
+/** A community project proposed at a Town Hall, funded by contributions. */
+export interface ProjectProposal {
+  id: string;
+  kind: ProjectProposalKind;
+  x: number;
+  y: number;
+  faction: WorldSimFaction;
+  proposerId: string;
+  progress: number;
+  cost: number;
+  supporters: string[];
+  createdAtTick: number;
+  completed: boolean;
 }
 
 export type WorldSimIntent =
@@ -97,6 +255,16 @@ export interface WorldSimAgent {
   /** Bounded local mental map: at most 24 freshest/most salient tiles. */
   beliefs: Record<number, AgentTileBelief>;
   lastGossipTick: number;
+  /** Personal trust toward the opposite faction, -1..1. */
+  outgroupTrust: number;
+  /** Bounded recent rumors heard or witnessed (max 8). */
+  rumors: AgentRumor[];
+  /** Personal emergent inventions this agent knows how to use. */
+  inventions: Partial<Record<InventionKind, AgentInventionKnowledge>>;
+  /** Rolling local pain points that can seed future institutions. */
+  friction: AgentFriction;
+  /** Glass-box explanation of the most recent decision. */
+  trace: AgentDecisionTrace;
 }
 
 export type WorldSimAction =
@@ -111,6 +279,10 @@ export type WorldSimAction =
       westSpecies: VillagerSpecies;
       eastSpecies: VillagerSpecies;
       seed?: number;
+    }
+  | {
+      type: "trigger_shock";
+      shock: WorldSimShockKind;
     };
 
 export interface WorldSimState {
@@ -141,6 +313,14 @@ export interface WorldSimState {
   gossipExchanges: number;
   tradeExchanges: number;
   raidCount: number;
+  boards: Record<number, NoticeBoardState>;
+  proposals: ProjectProposal[];
+  boardPostsCount: number;
+  boardReadsCount: number;
+  /** Bounded newest-first storybook milestones (max `WORLD_SIM_MAX_CHRONICLE`). */
+  chronicle: ChronicleEntry[];
+  /** Total first-time invention discoveries across the island's agents. */
+  inventionsDiscoveredCount: number;
   season: WorldSimSeason;
   tension: number;
   complementarity: number;
@@ -178,9 +358,74 @@ export const WORLD_SIM_STARVATION_STRENGTH_DECAY = 0.14;
 export const WORLD_SIM_STARVATION_MAX_ENERGY = 0.52;
 export const WORLD_SIM_MAX_AGENTS_PER_FACTION = 12;
 export const WORLD_SIM_SEASON_DURATION = 24;
+/** How long a raided building visibly burns before settling into a ruin. */
+export const WORLD_SIM_BURNING_SECONDS = 3.5;
+/** Radius (tiles) within which a raid can set an enemy building alight. */
+export const WORLD_SIM_RAID_BUILDING_RADIUS = 2.4;
 export const WORLD_SIM_FOG_ENERGY_DRAIN_PER_SECOND = 0.045;
 export const WORLD_SIM_FOG_FRONT_DRIFT_CYCLES_PER_SECOND = 0.025;
 export const WORLD_SIM_FOG_FRONT_BAND_WIDTH = 0.24;
+/** Maximum rumors an agent carries in memory. */
+export const WORLD_SIM_MAX_RUMORS = 8;
+/** Out-group trust needed before an agent shares `"trusted"` beliefs. */
+export const WORLD_SIM_OUTGROUP_TRUST_SHARE_THRESHOLD = 0.35;
+/** Below this generosity, high-value tiles are kept `"secret"`. */
+export const WORLD_SIM_GUARDED_GENEROSITY = -0.2;
+/** Above this generosity, high-value tiles are shared as `"public"`. */
+export const WORLD_SIM_GENEROUS_GENEROSITY = 0.2;
+/** Learned value above which a tile counts as high-value private knowledge. */
+export const WORLD_SIM_SECRET_LEARNED_VALUE = 0.65;
+/** A believed resource tile below this amount is a stale-info disappointment. */
+export const WORLD_SIM_STALE_RESOURCE_THRESHOLD = 0.08;
+/** Distance (tiles) above which returning with a load counts as a long haul. */
+export const WORLD_SIM_LONG_HAUL_DISTANCE = 5;
+/** Maximum notices kept on a single Notice Board. */
+export const WORLD_SIM_MAX_BOARD_POSTS = 12;
+/** Maximum fresh public beliefs an agent pins per Notice Board visit. */
+export const WORLD_SIM_BOARD_POST_LIMIT = 2;
+/** Physical interaction radius for Notice Boards. */
+export const WORLD_SIM_NOTICE_BOARD_RADIUS = 1.8;
+/** Physical interaction radius for Town Halls and project sites. */
+export const WORLD_SIM_TOWN_HALL_RADIUS = 2.4;
+/** Accumulated stale-info friction that can raise a Notice Board. */
+export const WORLD_SIM_NOTICE_BOARD_FRICTION_THRESHOLD = 3;
+/** Accumulated solo-block friction that can raise a Town Hall. */
+export const WORLD_SIM_TOWN_HALL_FRICTION_THRESHOLD = 3;
+/** Sociability required for an agent to champion a Town Hall. */
+export const WORLD_SIM_TOWN_HALL_SOCIABILITY_THRESHOLD = 0.4;
+/** Out-group trust above which an agent proposes a shared Market. */
+export const WORLD_SIM_MARKET_TRUST_THRESHOLD = 0.25;
+/** Materials required to complete a community project proposal. */
+export const WORLD_SIM_PROJECT_COST = 1.0;
+/** Maximum storybook chronicle entries retained (newest first). */
+export const WORLD_SIM_MAX_CHRONICLE = 24;
+/** Recipient out-group trust above which cross-species invention adoption is allowed. */
+export const WORLD_SIM_ADOPTION_OUTGROUP_TRUST_THRESHOLD = 0.15;
+/** Energy below which a high-water/winter crisis unlocks cross-species adoption. */
+export const WORLD_SIM_CRISIS_ENERGY_THRESHOLD = 0.4;
+/** Handcart carry threshold multiplier before turning home. */
+export const WORLD_SIM_HANDCART_CARRY_MULTIPLIER =
+  INVENTION_DEFINITIONS.handcart.carryMultiplier;
+/** Extra road-speed fraction per unit of road wear for handcart owners. */
+export const WORLD_SIM_HANDCART_ROAD_BONUS =
+  INVENTION_DEFINITIONS.handcart.roadSpeedBonus;
+/** Fog energy drain multiplier for lantern-post knowers. */
+export const WORLD_SIM_LANTERN_FOG_DRAIN_MULTIPLIER =
+  INVENTION_DEFINITIONS.lantern_post.fogDrainMultiplier;
+/** Perception radius multiplier for wayfinding knowers. */
+export const WORLD_SIM_WAYFINDING_PERCEPTION_MULTIPLIER =
+  INVENTION_DEFINITIONS.wayfinding.perceptionMultiplier;
+/** Town Hall project contribution multiplier for sluice-craft knowers. */
+export const WORLD_SIM_SLUICE_CRAFT_CONTRIBUTION_MULTIPLIER =
+  INVENTION_DEFINITIONS.sluice_craft.projectContributionMultiplier;
+/** Average faction out-group trust below which border walls emerge. */
+export const WORLD_SIM_WALL_TRUST_THRESHOLD = -0.25;
+/** Local trust above which an owned wall is reconciled into a gate. */
+export const WORLD_SIM_GATE_TRUST_THRESHOLD = 0.2;
+/** Radius (tiles) within which a trusting agent opens a nearby owned wall. */
+export const WORLD_SIM_GATE_RADIUS = 2;
+/** Materials required to raise one border wall tile. */
+export const WORLD_SIM_WALL_COST = 0.6;
 
 export const getSeasonForElapsed = (elapsedSeconds: number): WorldSimSeason => {
   const safe = Number.isFinite(elapsedSeconds) && elapsedSeconds >= 0 ? elapsedSeconds : 0;
@@ -212,6 +457,36 @@ const REST_ENTER_ENERGY = 0.16;
 const REST_LEAVE_ENERGY = 0.82;
 const TRAVEL_ENERGY_PER_TILE = 0.01;
 const REST_RECOVERY_PER_SECOND = 0.09;
+
+const TRUST_REFUSAL_THRESHOLD = -0.25;
+const DIRECT_TRADE_TRUST = 0.06;
+const DIRECT_RAID_TRUST = 0.12;
+const DIRECT_HOARD_TRUST = 0.08;
+/** Asymmetric negativity bias: bad news shifts trust harder than good news. */
+const RUMOR_TRUST_EFFECT: Record<AgentRumorKind, number> = {
+  raid: -0.18,
+  hoard: -0.11,
+  crisis: -0.05,
+  trade: 0.06,
+  project: 0.05,
+};
+/** Negative rumors linger far longer than trade stories. */
+const RUMOR_DECAY_PER_STEP: Record<AgentRumorKind, number> = {
+  raid: 0.004,
+  hoard: 0.006,
+  crisis: 0.008,
+  project: 0.012,
+  trade: 0.03,
+};
+/** Higher priority rumors survive memory pressure and propagate first. */
+const RUMOR_PRIORITY: Record<AgentRumorKind, number> = {
+  raid: 5,
+  hoard: 4,
+  crisis: 3,
+  project: 2,
+  trade: 1,
+};
+const RUMOR_MIN_STRENGTH = 0.05;
 
 const RESOURCE_VALUE: Record<TerritoryResource, number> = {
   timber: 3,
@@ -299,8 +574,40 @@ const forEachNeighbor = (
 
 const isActiveBuilding = (
   building: WorldSimTile["building"]
-): building is "cottage" | "depot" =>
-  building === "cottage" || building === "depot";
+): building is ActiveWorldSimBuildingKind =>
+  building === "cottage" ||
+  building === "depot" ||
+  building === "notice_board" ||
+  building === "town_hall" ||
+  building === "market" ||
+  building === "wall" ||
+  building === "gate";
+
+/** Walls and gates are fortifications, not housing or civic institutions. */
+const countsAsSettlementBuilding = (
+  building: WorldSimTile["building"]
+): boolean =>
+  isActiveBuilding(building) && building !== "wall" && building !== "gate";
+
+/**
+ * True when an out-group agent is barred from entering `tile` by the
+ * declarative structure affordance registry (for example an enemy wall).
+ */
+const structureBlocksOutgroup = (
+  tile: WorldSimTile,
+  agentFaction?: WorldSimFaction
+): boolean => {
+  if (!agentFaction) return false;
+  const building = tile.building;
+  if (building === null || building === "ruin") return false;
+  if (tile.owner === null || tile.owner === agentFaction) return false;
+  return STRUCTURE_AFFORDANCES[building].blocksOutgroup;
+};
+
+const isMaterialResource = (
+  resource: TerritoryResource | null
+): resource is "timber" | "stone" =>
+  resource === "timber" || resource === "stone";
 
 const isColored = (tile: WorldSimTile): boolean =>
   tile.owner !== null && tile.strength >= TERRITORY_SKETCH_THRESHOLD;
@@ -314,10 +621,12 @@ const isTileBlocked = (
   tile: WorldSimTile,
   starvedWater?: ReadonlySet<number>,
   index?: number,
-  season?: WorldSimSeason
+  season?: WorldSimSeason,
+  agentFaction?: WorldSimFaction
 ): boolean => {
   if (tile.playerInfluence === "wall") return true;
   if (tile.playerInfluence === "sluice_closed") return true;
+  if (structureBlocksOutgroup(tile, agentFaction)) return true;
   if (
     season === "high_water" &&
     tile.resource === "water" &&
@@ -380,18 +689,140 @@ const cloneBeliefs = (
   return copy;
 };
 
+const cloneInventions = (
+  inventions: Partial<Record<InventionKind, AgentInventionKnowledge>>
+): Partial<Record<InventionKind, AgentInventionKnowledge>> => {
+  const copy: Partial<Record<InventionKind, AgentInventionKnowledge>> = {};
+  for (const key of Object.keys(inventions) as InventionKind[]) {
+    const knowledge = inventions[key];
+    if (knowledge) copy[key] = { ...knowledge };
+  }
+  return copy;
+};
+
 const cloneAgents = (agents: WorldSimAgent[]): WorldSimAgent[] =>
   agents.map((agent) => ({
     ...agent,
     temperament: { ...agent.temperament },
     beliefs: cloneBeliefs(agent.beliefs),
+    rumors: agent.rumors.map((rumor) => ({ ...rumor })),
+    inventions: cloneInventions(agent.inventions ?? {}),
+    friction: { ...agent.friction },
+    trace: {
+      ...agent.trace,
+      motiveScores: { ...agent.trace.motiveScores },
+    },
   }));
+
+const cloneBoards = (
+  boards: Record<number, NoticeBoardState>
+): Record<number, NoticeBoardState> => {
+  const copy: Record<number, NoticeBoardState> = {};
+  for (const key of Object.keys(boards)) {
+    const index = Number(key);
+    const board = boards[index];
+    if (!board) continue;
+    copy[index] = {
+      ...board,
+      posts: board.posts.map((post) => ({ ...post })),
+    };
+  }
+  return copy;
+};
 
 const cloneState = (state: WorldSimState): WorldSimState => ({
   ...state,
   tiles: state.tiles.map((tile) => ({ ...tile })),
   agents: cloneAgents(state.agents),
+  boards: cloneBoards(state.boards),
+  proposals: state.proposals.map((proposal) => ({
+    ...proposal,
+    supporters: [...proposal.supporters],
+  })),
+  chronicle: (state.chronicle ?? []).map((entry) => ({ ...entry })),
 });
+
+// ---------------------------------------------------------------------------
+// Chronicle & inventions
+// ---------------------------------------------------------------------------
+
+const INVENTION_HEADLINE_PHRASES: Record<InventionKind, string> = {
+  handcart: "a handcart",
+  lantern_post: "a lantern post",
+  wayfinding: "wayfinding marks",
+  sluice_craft: "sluice craft",
+};
+
+const inventionLabel = (kind: InventionKind): string =>
+  INVENTION_DEFINITIONS[kind].label;
+
+const classifyInventionVisibility = (
+  agent: WorldSimAgent
+): AgentBeliefVisibility => {
+  const generosity = agent.temperament.generosity;
+  if (generosity < WORLD_SIM_GUARDED_GENEROSITY) return "secret";
+  if (generosity > WORLD_SIM_GENEROUS_GENEROSITY) return "public";
+  return "trusted";
+};
+
+const appendChronicle = (
+  state: WorldSimState,
+  kind: ChronicleEntryKind,
+  headline: string
+): void => {
+  const sameTickKind = state.chronicle.filter(
+    (entry) => entry.tick === state.tick && entry.kind === kind
+  ).length;
+  state.chronicle.unshift({
+    id: `chronicle:${state.tick}:${kind}:${sameTickKind}`,
+    tick: state.tick,
+    season: state.season,
+    kind,
+    headline,
+  });
+  if (state.chronicle.length > WORLD_SIM_MAX_CHRONICLE) {
+    state.chronicle.length = WORLD_SIM_MAX_CHRONICLE;
+  }
+};
+
+/**
+ * Cultural resistance: an out-group recipient resists a foreign invention
+ * unless they already trust the other species or are in a winter/high-water
+ * survival crunch.
+ */
+const canAdoptFromFaction = (
+  state: WorldSimState,
+  target: WorldSimAgent,
+  senderFaction: WorldSimFaction
+): boolean => {
+  if (senderFaction === target.faction) return true;
+  if (target.outgroupTrust > WORLD_SIM_ADOPTION_OUTGROUP_TRUST_THRESHOLD) {
+    return true;
+  }
+  const inCrisis =
+    target.energy < WORLD_SIM_CRISIS_ENERGY_THRESHOLD &&
+    (state.season === "winter" || state.season === "high_water");
+  return inCrisis;
+};
+
+const addInventionKnowledge = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  kind: InventionKind,
+  source: AgentInventionSource,
+  visibility: AgentBeliefVisibility,
+  inventorId: string
+): boolean => {
+  if (agent.inventions[kind]) return false;
+  agent.inventions[kind] = {
+    kind,
+    discoveredAtTick: state.tick,
+    source,
+    visibility,
+    inventorId,
+  };
+  return true;
+};
 
 // ---------------------------------------------------------------------------
 // Beliefs
@@ -405,9 +836,76 @@ const initialLearnedValue = (
   return round4(clamp01(0.4 + 0.4 * tile.resourceAmount));
 };
 
+const isHighValueBelief = (
+  belief: Pick<
+    AgentTileBelief,
+    "perceivedResource" | "perceivedBlocked" | "learnedValue"
+  >
+): boolean =>
+  !belief.perceivedBlocked &&
+  belief.perceivedResource !== "none" &&
+  belief.learnedValue > WORLD_SIM_SECRET_LEARNED_VALUE;
+
+/**
+ * Generosity sets default secrecy for high-value resource tiles:
+ * guarded agents hoard them, moderates share only with trusted neighbors,
+ * and generous agents publish them freely.
+ */
+const classifyBeliefVisibility = (
+  agent: WorldSimAgent,
+  belief: Pick<
+    AgentTileBelief,
+    "perceivedResource" | "perceivedBlocked" | "learnedValue"
+  >
+): AgentBeliefVisibility => {
+  if (!isHighValueBelief(belief)) return "public";
+  const generosity = agent.temperament.generosity;
+  if (generosity < WORLD_SIM_GUARDED_GENEROSITY) return "secret";
+  if (generosity > WORLD_SIM_GENEROUS_GENEROSITY) return "public";
+  return "trusted";
+};
+
+const countSecretBeliefs = (agent: WorldSimAgent): number => {
+  let count = 0;
+  for (const key of Object.keys(agent.beliefs)) {
+    const belief = agent.beliefs[Number(key)];
+    if (belief?.visibility === "secret") count += 1;
+  }
+  return count;
+};
+
+const syncTraceSecretCount = (agent: WorldSimAgent): void => {
+  if (!agent.trace) return;
+  agent.trace.secretCount = countSecretBeliefs(agent);
+};
+
+/** Guarded agents never leave a high-value tile belief shareable. */
+const promoteGuardedSecrets = (agent: WorldSimAgent): void => {
+  if (agent.temperament.generosity >= WORLD_SIM_GUARDED_GENEROSITY) return;
+  for (const key of Object.keys(agent.beliefs)) {
+    const belief = agent.beliefs[Number(key)];
+    if (!belief) continue;
+    if (isHighValueBelief(belief) && belief.visibility !== "secret") {
+      belief.visibility = "secret";
+    }
+  }
+};
+
+const createInitialTrace = (): AgentDecisionTrace => ({
+  tick: 0,
+  intent: "explore",
+  reason: "Waking on the home bank and scanning the nearby paper.",
+  motiveScores: { survival: 0, harvest: 0, social: 0, institution: 0 },
+  targetTileIndex: null,
+  secretCount: 0,
+});
+
 const enforceBeliefLimit = (agent: WorldSimAgent): void => {
   const keys = Object.keys(agent.beliefs).map((key) => Number(key));
-  if (keys.length <= WORLD_SIM_MAX_BELIEFS) return;
+  if (keys.length <= WORLD_SIM_MAX_BELIEFS) {
+    syncTraceSecretCount(agent);
+    return;
+  }
   const salience = (belief: AgentTileBelief): number =>
     belief.learnedValue * 0.7 + belief.perceivedAmount * 0.3;
   keys.sort((a, b) => {
@@ -427,6 +925,7 @@ const enforceBeliefLimit = (agent: WorldSimAgent): void => {
     kept[index] = agent.beliefs[index]!;
   }
   agent.beliefs = kept;
+  syncTraceSecretCount(agent);
 };
 
 const senseAgent = (
@@ -446,7 +945,13 @@ const senseAgent = (
       if (distance > radius + 1e-9) continue;
       const index = tileIndex(x, y, state.width);
       const tile = state.tiles[index]!;
-      const blocked = isTileBlocked(tile, starvedWater, index, state.season);
+      const blocked = isTileBlocked(
+        tile,
+        starvedWater,
+        index,
+        state.season,
+        agent.faction
+      );
       const existing = agent.beliefs[index];
       let learned = existing ? existing.learnedValue : initialLearnedValue(tile, blocked);
       const barren =
@@ -462,7 +967,7 @@ const senseAgent = (
       } else if (!existing) {
         learned = initialLearnedValue(tile, blocked);
       }
-      agent.beliefs[index] = {
+      const nextBelief: AgentTileBelief = {
         tileIndex: index,
         seenAtTick: tick,
         perceivedResource: tile.resource,
@@ -472,9 +977,15 @@ const senseAgent = (
         perceivedOwner: tile.owner,
         perceivedFog: round4(clamp01(tile.fogDepth)),
         learnedValue: round4(clamp01(learned)),
+        source: "seen",
+        visibility: "public",
+        perceivedBuilding: tile.building,
       };
+      nextBelief.visibility = classifyBeliefVisibility(agent, nextBelief);
+      agent.beliefs[index] = nextBelief;
     }
   }
+  syncTraceSecretCount(agent);
 };
 
 const updateBeliefReward = (
@@ -491,7 +1002,7 @@ const updateBeliefReward = (
   const learned = clamp01(
     prior + WORLD_SIM_LEARNING_ALPHA * (clamp01(reward) - prior)
   );
-  agent.beliefs[index] = {
+  const nextBelief: AgentTileBelief = {
     tileIndex: index,
     seenAtTick: state.tick,
     perceivedResource: tile.resource,
@@ -501,22 +1012,416 @@ const updateBeliefReward = (
     perceivedOwner: tile.owner,
     perceivedFog: round4(clamp01(tile.fogDepth)),
     learnedValue: round4(learned),
+    source: "seen",
+    visibility: "public",
+    perceivedBuilding: tile.building,
   };
+  nextBelief.visibility = classifyBeliefVisibility(agent, nextBelief);
+  agent.beliefs[index] = nextBelief;
+  syncTraceSecretCount(agent);
+};
+
+const canShareBelief = (
+  sender: WorldSimAgent,
+  target: WorldSimAgent,
+  belief: AgentTileBelief
+): boolean => {
+  const visibility = belief.visibility ?? "public";
+  if (visibility === "secret") return false;
+  if (visibility === "trusted") {
+    if (sender.faction === target.faction) return true;
+    return sender.outgroupTrust > WORLD_SIM_OUTGROUP_TRUST_SHARE_THRESHOLD;
+  }
+  return true;
 };
 
 const mergeBeliefs = (
+  sender: WorldSimAgent,
   source: Record<number, AgentTileBelief>,
   target: WorldSimAgent
 ): number => {
   let transferred = 0;
-  for (const key of Object.keys(source)) {
-    const index = Number(key);
+  const keys = Object.keys(source)
+    .map((key) => Number(key))
+    .sort((a, b) => a - b);
+  for (const index of keys) {
     const incoming = source[index];
     if (!incoming) continue;
+    if (!canShareBelief(sender, target, incoming)) continue;
     const existing = target.beliefs[index];
     if (!existing || incoming.seenAtTick > existing.seenAtTick) {
-      target.beliefs[index] = { ...incoming };
+      const nextBelief: AgentTileBelief = {
+        ...incoming,
+        source: "gossip",
+        visibility: classifyBeliefVisibility(target, incoming),
+      };
+      target.beliefs[index] = nextBelief;
       transferred += 1;
+    }
+  }
+  if (transferred > 0) syncTraceSecretCount(target);
+  return transferred;
+};
+
+// ---------------------------------------------------------------------------
+// Physical Notice Board interaction
+// ---------------------------------------------------------------------------
+
+const ensureNoticeBoard = (
+  state: WorldSimState,
+  index: number
+): NoticeBoardState => {
+  let board = state.boards[index];
+  if (!board) {
+    board = { tileIndex: index, posts: [], lastUpdatedTick: state.tick };
+    state.boards[index] = board;
+  }
+  return board;
+};
+
+const sortBoardPostsNewestFirst = (posts: BoardPost[]): BoardPost[] =>
+  [...posts].sort((a, b) => {
+    if (b.postedAtTick !== a.postedAtTick) {
+      return b.postedAtTick - a.postedAtTick;
+    }
+    if (b.seenAtTick !== a.seenAtTick) return b.seenAtTick - a.seenAtTick;
+    if (a.id < b.id) return -1;
+    if (a.id > b.id) return 1;
+    return 0;
+  });
+
+const findNearbyNoticeBoard = (
+  state: WorldSimState,
+  agent: WorldSimAgent
+): { tile: WorldSimTile; index: number; distance: number } | null => {
+  let best: { tile: WorldSimTile; index: number; distance: number } | null =
+    null;
+  for (let index = 0; index < state.tiles.length; index += 1) {
+    const tile = state.tiles[index]!;
+    if (tile.building !== "notice_board") continue;
+    const distance = Math.hypot(tile.x - agent.x, tile.y - agent.y);
+    if (distance > WORLD_SIM_NOTICE_BOARD_RADIUS + 1e-9) continue;
+    if (
+      best === null ||
+      distance < best.distance - 1e-9 ||
+      (Math.abs(distance - best.distance) <= 1e-9 && index < best.index)
+    ) {
+      best = { tile, index, distance };
+    }
+  }
+  return best;
+};
+
+const postPublicBeliefsToBoard = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  board: NoticeBoardState
+): void => {
+  const candidates = Object.values(agent.beliefs)
+    .filter((belief) => belief.visibility === "public")
+    .sort((a, b) => {
+      if (b.seenAtTick !== a.seenAtTick) {
+        return b.seenAtTick - a.seenAtTick;
+      }
+      return a.tileIndex - b.tileIndex;
+    })
+    .slice(0, WORLD_SIM_BOARD_POST_LIMIT);
+  for (const belief of candidates) {
+    const existingIndex = board.posts.findIndex(
+      (post) =>
+        post.kind === "belief" &&
+        post.authorId === agent.id &&
+        post.tileIndex === belief.tileIndex
+    );
+    if (existingIndex >= 0) {
+      const existing = board.posts[existingIndex]!;
+      if (existing.seenAtTick >= belief.seenAtTick) continue;
+    }
+    const x = belief.tileIndex % state.width;
+    const y = Math.floor(belief.tileIndex / state.width);
+    const buildingLabel =
+      belief.perceivedBuilding != null
+        ? ` and ${belief.perceivedBuilding.replace("_", " ")}`
+        : "";
+    const post: BoardPost = {
+      id: `board:${board.tileIndex}:${state.tick}:${agent.id}:${belief.tileIndex}`,
+      kind: "belief",
+      tileIndex: belief.tileIndex,
+      x,
+      y,
+      seenAtTick: belief.seenAtTick,
+      postedAtTick: state.tick,
+      authorId: agent.id,
+      faction: agent.faction,
+      perceivedResource: belief.perceivedResource,
+      perceivedAmount: belief.perceivedAmount,
+      perceivedBlocked: belief.perceivedBlocked,
+      perceivedOwner: belief.perceivedOwner,
+      perceivedFog: belief.perceivedFog,
+      learnedValue: belief.learnedValue,
+      ...(belief.perceivedBuilding != null
+        ? { perceivedBuilding: belief.perceivedBuilding }
+        : {}),
+      summary: `${agent.name} saw ${belief.perceivedResource}${buildingLabel} at (${x},${y})`,
+    };
+    if (existingIndex >= 0) {
+      board.posts[existingIndex] = post;
+    } else {
+      board.posts.push(post);
+    }
+    state.boardPostsCount += 1;
+    board.lastUpdatedTick = state.tick;
+  }
+  // Public inventions are pinned as blueprints so passers-by can learn them.
+  const boardX = board.tileIndex % state.width;
+  const boardY = Math.floor(board.tileIndex / state.width);
+  const inventionKinds = Object.keys(agent.inventions).sort() as InventionKind[];
+  for (const kind of inventionKinds) {
+    const knowledge = agent.inventions[kind];
+    if (!knowledge || knowledge.visibility !== "public") continue;
+    if (
+      board.posts.some(
+        (post) => post.kind === "blueprint" && post.inventionKind === kind
+      )
+    ) {
+      continue;
+    }
+    board.posts.push({
+      id: `board:${board.tileIndex}:blueprint:${kind}`,
+      kind: "blueprint",
+      tileIndex: board.tileIndex,
+      x: boardX,
+      y: boardY,
+      seenAtTick: knowledge.discoveredAtTick,
+      postedAtTick: state.tick,
+      authorId: agent.id,
+      faction: agent.faction,
+      perceivedResource: "none",
+      perceivedAmount: 0,
+      perceivedBlocked: false,
+      perceivedOwner: null,
+      perceivedFog: 0,
+      learnedValue: 0,
+      inventionKind: kind,
+      inventorId: knowledge.inventorId,
+      summary: `${agent.name} pinned blueprints for ${inventionLabel(kind)}`,
+    });
+    state.boardPostsCount += 1;
+    board.lastUpdatedTick = state.tick;
+  }
+  if (board.posts.length > WORLD_SIM_MAX_BOARD_POSTS) {
+    board.posts = sortBoardPostsNewestFirst(board.posts).slice(
+      0,
+      WORLD_SIM_MAX_BOARD_POSTS
+    );
+  }
+};
+
+const readNoticeBoardIntoBeliefs = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  board: NoticeBoardState
+): void => {
+  if (board.posts.length === 0) return;
+  const ordered = [...board.posts].sort((a, b) => {
+    if (a.seenAtTick !== b.seenAtTick) return a.seenAtTick - b.seenAtTick;
+    if (a.postedAtTick !== b.postedAtTick) {
+      return a.postedAtTick - b.postedAtTick;
+    }
+    if (a.id < b.id) return -1;
+    if (a.id > b.id) return 1;
+    return 0;
+  });
+  let reads = 0;
+  for (const post of ordered) {
+    if (post.kind === "blueprint") {
+      const kind = post.inventionKind;
+      if (!kind || agent.inventions[kind]) continue;
+      if (!canAdoptFromFaction(state, agent, post.faction)) continue;
+      const learned = addInventionKnowledge(
+        state,
+        agent,
+        kind,
+        "board",
+        "public",
+        post.inventorId ?? post.authorId
+      );
+      if (learned) {
+        reads += 1;
+        if (post.faction !== agent.faction) {
+          appendChronicle(
+            state,
+            "adoption",
+            `${agent.name} read ${inventionLabel(kind)} blueprints on the Notice Board and carried the idea across species lines.`
+          );
+        }
+      }
+      continue;
+    }
+    if (post.kind !== "belief") continue;
+    if (post.authorId === agent.id) continue;
+    const existing = agent.beliefs[post.tileIndex];
+    const isNewer =
+      !existing ||
+      post.seenAtTick > existing.seenAtTick ||
+      (post.seenAtTick === existing.seenAtTick &&
+        existing.source === "gossip");
+    if (!isNewer) continue;
+    if (
+      existing &&
+      existing.source === "board" &&
+      existing.seenAtTick >= post.seenAtTick
+    ) {
+      continue;
+    }
+    const nextBelief: AgentTileBelief = {
+      tileIndex: post.tileIndex,
+      seenAtTick: post.seenAtTick,
+      perceivedResource: post.perceivedResource,
+      perceivedAmount: post.perceivedAmount,
+      perceivedBlocked: post.perceivedBlocked,
+      perceivedOwner: post.perceivedOwner,
+      perceivedFog: post.perceivedFog,
+      learnedValue: post.learnedValue,
+      source: "board",
+      visibility: "public",
+      ...(post.perceivedBuilding != null
+        ? { perceivedBuilding: post.perceivedBuilding }
+        : {}),
+    };
+    nextBelief.visibility = classifyBeliefVisibility(agent, nextBelief);
+    agent.beliefs[post.tileIndex] = nextBelief;
+    reads += 1;
+  }
+  if (reads > 0) {
+    state.boardReadsCount += reads;
+    syncTraceSecretCount(agent);
+    enforceBeliefLimit(agent);
+  }
+};
+
+const interactWithNearbyNoticeBoard = (
+  state: WorldSimState,
+  agent: WorldSimAgent
+): void => {
+  const nearby = findNearbyNoticeBoard(state, agent);
+  if (!nearby) return;
+  const board = ensureNoticeBoard(state, nearby.index);
+  postPublicBeliefsToBoard(state, agent, board);
+  readNoticeBoardIntoBeliefs(state, agent, board);
+};
+
+// ---------------------------------------------------------------------------
+// Rumors & trust
+// ---------------------------------------------------------------------------
+
+const compareRumors = (a: AgentRumor, b: AgentRumor): number => {
+  const priorityDiff = RUMOR_PRIORITY[b.kind] - RUMOR_PRIORITY[a.kind];
+  if (priorityDiff !== 0) return priorityDiff;
+  if (Math.abs(b.strength - a.strength) > 1e-9) {
+    return b.strength - a.strength;
+  }
+  if (b.tick !== a.tick) return b.tick - a.tick;
+  if (a.id < b.id) return -1;
+  if (a.id > b.id) return 1;
+  return 0;
+};
+
+const adjustOutgroupTrust = (agent: WorldSimAgent, delta: number): void => {
+  agent.outgroupTrust = round4(
+    clamp(agent.outgroupTrust + delta, -1, 1)
+  );
+};
+
+const applyRumorTrust = (agent: WorldSimAgent, rumor: AgentRumor): void => {
+  if (rumor.faction === agent.faction) return;
+  const effect = RUMOR_TRUST_EFFECT[rumor.kind];
+  if (effect === undefined) return;
+  const strength = clamp(rumor.strength, 0, 1);
+  adjustOutgroupTrust(agent, effect * strength);
+};
+
+const addRumor = (
+  agent: WorldSimAgent,
+  rumor: AgentRumor,
+  applyTrust = true
+): boolean => {
+  if (agent.rumors.some((existing) => existing.id === rumor.id)) return false;
+  const sorted = [...agent.rumors, { ...rumor }].sort(compareRumors);
+  const kept = sorted.slice(0, WORLD_SIM_MAX_RUMORS);
+  if (!kept.some((entry) => entry.id === rumor.id)) return false;
+  agent.rumors = kept;
+  if (applyTrust) applyRumorTrust(agent, rumor);
+  return true;
+};
+
+const decayRumors = (agent: WorldSimAgent): void => {
+  if (agent.rumors.length === 0) return;
+  const survivors: AgentRumor[] = [];
+  for (const rumor of agent.rumors) {
+    const decayed = round4(
+      Math.max(0, rumor.strength - RUMOR_DECAY_PER_STEP[rumor.kind])
+    );
+    if (decayed < RUMOR_MIN_STRENGTH) continue;
+    survivors.push({ ...rumor, strength: decayed });
+  }
+  agent.rumors = survivors;
+};
+
+const propagateRumors = (
+  sourceRumors: readonly AgentRumor[],
+  target: WorldSimAgent
+): number => {
+  if (sourceRumors.length === 0) return 0;
+  const ordered = [...sourceRumors].sort(compareRumors);
+  let transferred = 0;
+  for (const rumor of ordered) {
+    if (addRumor(target, rumor)) transferred += 1;
+  }
+  return transferred;
+};
+
+/**
+ * Ideas-as-memes: non-secret inventions spread through gossip, subject to
+ * faction/trust sharing rules and the recipient's cultural resistance.
+ */
+const shareInventions = (
+  state: WorldSimState,
+  sender: WorldSimAgent,
+  source: Partial<Record<InventionKind, AgentInventionKnowledge>>,
+  target: WorldSimAgent
+): number => {
+  const kinds = Object.keys(source).sort() as InventionKind[];
+  let transferred = 0;
+  for (const kind of kinds) {
+    const knowledge = source[kind];
+    if (!knowledge || knowledge.visibility === "secret") continue;
+    if (target.inventions[kind]) continue;
+    if (knowledge.visibility === "trusted") {
+      if (
+        sender.faction !== target.faction &&
+        sender.outgroupTrust <= WORLD_SIM_OUTGROUP_TRUST_SHARE_THRESHOLD
+      ) {
+        continue;
+      }
+    }
+    if (!canAdoptFromFaction(state, target, sender.faction)) continue;
+    const learned = addInventionKnowledge(
+      state,
+      target,
+      kind,
+      "gossip",
+      knowledge.visibility,
+      knowledge.inventorId
+    );
+    if (!learned) continue;
+    transferred += 1;
+    if (sender.species !== target.species) {
+      appendChronicle(
+        state,
+        "adoption",
+        `${target.name} learned ${inventionLabel(kind)} from ${sender.name}, carrying the idea across species lines.`
+      );
     }
   }
   return transferred;
@@ -587,6 +1492,11 @@ const createAgent = (
   intent: "explore",
   beliefs: {},
   lastGossipTick: 0,
+  outgroupTrust: 0,
+  rumors: [],
+  inventions: {},
+  friction: { staleInfoTrips: 0, longHaulTrips: 0, soloBlocks: 0 },
+  trace: createInitialTrace(),
 });
 
 const computeWornRoadCount = (tiles: WorldSimTile[]): number => {
@@ -622,7 +1532,7 @@ const countBuildings = (
   for (const tile of tiles) {
     if (tile.building === "ruin") {
       ruinsCount += 1;
-    } else if (isActiveBuilding(tile.building)) {
+    } else if (countsAsSettlementBuilding(tile.building)) {
       if (tile.owner === "west") westBuildings += 1;
       else if (tile.owner === "east") eastBuildings += 1;
     }
@@ -630,15 +1540,73 @@ const countBuildings = (
   return { westBuildings, eastBuildings, ruinsCount };
 };
 
-const degradeBuilding = (state: WorldSimState, tile: WorldSimTile): void => {
+type BuildingDegradeCause = "raid" | "abandon" | "starvation";
+
+const degradeBuilding = (
+  state: WorldSimState,
+  tile: WorldSimTile,
+  cause: BuildingDegradeCause = "abandon"
+): void => {
   if (!isActiveBuilding(tile.building)) return;
-  if (tile.owner === "west") {
-    state.westBuildings = Math.max(0, state.westBuildings - 1);
-  } else if (tile.owner === "east") {
-    state.eastBuildings = Math.max(0, state.eastBuildings - 1);
+  const wasNoticeBoard = tile.building === "notice_board";
+  if (countsAsSettlementBuilding(tile.building)) {
+    if (tile.owner === "west") {
+      state.westBuildings = Math.max(0, state.westBuildings - 1);
+    } else if (tile.owner === "east") {
+      state.eastBuildings = Math.max(0, state.eastBuildings - 1);
+    }
   }
   tile.building = "ruin";
+  if (wasNoticeBoard) {
+    delete state.boards[tile.y * state.width + tile.x];
+  }
+  if (cause === "raid") {
+    // A raid leaves a short visible burning beat and persistent soot scar.
+    tile.burningUntilElapsed = round4(
+      state.elapsedSeconds + WORLD_SIM_BURNING_SECONDS
+    );
+    tile.scorch = round4(clamp01(Math.max(tile.scorch, 0.78)));
+  } else {
+    tile.burningUntilElapsed = 0;
+    tile.scorch = round4(clamp01(Math.max(tile.scorch, 0.08)));
+  }
   state.ruinsCount += 1;
+};
+
+/**
+ * Deterministically burns the nearest active building owned by the raid's
+ * victim faction within `WORLD_SIM_RAID_BUILDING_RADIUS` of the meeting point.
+ */
+const raidNearbyBuilding = (
+  state: WorldSimState,
+  victimFaction: WorldSimFaction,
+  originX: number,
+  originY: number
+): void => {
+  let best: WorldSimTile | null = null;
+  let bestDistSq = Number.POSITIVE_INFINITY;
+  let bestIndex = Number.POSITIVE_INFINITY;
+  const maxDistSq = WORLD_SIM_RAID_BUILDING_RADIUS * WORLD_SIM_RAID_BUILDING_RADIUS;
+  for (let index = 0; index < state.tiles.length; index += 1) {
+    const tile = state.tiles[index]!;
+    if (tile.owner !== victimFaction || !isActiveBuilding(tile.building)) {
+      continue;
+    }
+    const dx = tile.x - originX;
+    const dy = tile.y - originY;
+    const distSq = dx * dx + dy * dy;
+    if (distSq > maxDistSq + 1e-9) continue;
+    if (
+      best === null ||
+      distSq < bestDistSq - 1e-9 ||
+      (Math.abs(distSq - bestDistSq) <= 1e-9 && index < bestIndex)
+    ) {
+      best = tile;
+      bestDistSq = distSq;
+      bestIndex = index;
+    }
+  }
+  if (best) degradeBuilding(state, best, "raid");
 };
 
 const countInfluence = (
@@ -899,6 +1867,8 @@ export const createWorldSim = (
           owner,
           strength: round4(0.72 + colorRoll * 0.2),
           building: null,
+          burningUntilElapsed: 0,
+          scorch: 0,
           fogDepth: round4(0.03 + fogRoll * 0.08),
           fogExposureTicks: 0,
           erasedRecently: false,
@@ -915,6 +1885,8 @@ export const createWorldSim = (
           owner: null,
           strength: 0,
           building: null,
+          burningUntilElapsed: 0,
+          scorch: 0,
           fogDepth: round4(clamp01(0.56 + centrality * 0.31 + fogRoll * 0.08)),
           fogExposureTicks: 0,
           erasedRecently: false,
@@ -989,6 +1961,12 @@ export const createWorldSim = (
     gossipExchanges: 0,
     tradeExchanges: 0,
     raidCount: 0,
+    boards: {},
+    proposals: [],
+    boardPostsCount: 0,
+    boardReadsCount: 0,
+    chronicle: [],
+    inventionsDiscoveredCount: 0,
     season: "bloom",
     tension: 0,
     complementarity: complementarityForSpecies(westSpecies, eastSpecies),
@@ -1007,6 +1985,8 @@ export const createWorldSim = (
       0
     );
     enforceBeliefLimit(agent);
+    promoteGuardedSecrets(agent);
+    syncTraceSecretCount(agent);
   }
 
   deriveSignals(state);
@@ -1063,6 +2043,138 @@ const applyInfluence = (
   }
 };
 
+/** True when a tile sits on the contested seam between the two territories. */
+const isSeamTile = (state: WorldSimState, tile: WorldSimTile): boolean => {
+  if (tile.owner !== null) {
+    let touchesOther = false;
+    forEachNeighbor(tile.x, tile.y, state.width, state.height, (_nx, _ny, nIndex) => {
+      const neighbor = state.tiles[nIndex]!;
+      if (neighbor.owner !== null && neighbor.owner !== tile.owner) {
+        touchesOther = true;
+      }
+    });
+    return touchesOther;
+  }
+  let touchesWest = false;
+  let touchesEast = false;
+  forEachNeighbor(tile.x, tile.y, state.width, state.height, (_nx, _ny, nIndex) => {
+    const neighbor = state.tiles[nIndex]!;
+    if (neighbor.owner === "west") touchesWest = true;
+    else if (neighbor.owner === "east") touchesEast = true;
+  });
+  return touchesWest && touchesEast;
+};
+
+const applyEarlyWinterShock = (state: WorldSimState): void => {
+  const centerX = (state.width - 1) / 2;
+  const centerY = (state.height - 1) / 2;
+  const maxDist = Math.hypot(centerX, centerY) || 1;
+  for (const tile of state.tiles) {
+    const centrality = clamp01(
+      1 - Math.hypot(tile.x - centerX, tile.y - centerY) / maxDist
+    );
+    // Cold mist creeps inward from the edges, pressing hardest toward the middle.
+    tile.fogDepth = round4(clamp01(tile.fogDepth + 0.05 + centrality * 0.08));
+  }
+  for (const agent of state.agents) {
+    agent.energy = round4(clamp01(agent.energy - 0.02));
+  }
+  appendChronicle(
+    state,
+    "shock",
+    "An early winter bites the island — cold mist creeps inward from the edges."
+  );
+};
+
+const applyFlashFloodShock = (state: WorldSimState): void => {
+  const targets = new Set<number>();
+  for (const tile of state.tiles) {
+    if (tile.resource !== "water") continue;
+    const index = tileIndex(tile.x, tile.y, state.width);
+    targets.add(index);
+    forEachNeighbor(tile.x, tile.y, state.width, state.height, (_nx, _ny, nIndex) => {
+      targets.add(nIndex);
+    });
+  }
+  const centerLeft = Math.floor((state.width - 1) / 2);
+  const centerRight = Math.ceil((state.width - 1) / 2);
+  for (let index = 0; index < state.tiles.length; index += 1) {
+    const tile = state.tiles[index]!;
+    const onSeam = isSeamTile(state, tile);
+    const middleNeutral =
+      tile.owner === null && (tile.x === centerLeft || tile.x === centerRight);
+    if (onSeam || middleNeutral) targets.add(index);
+  }
+  const ordered = [...targets].sort((a, b) => a - b);
+  let drenched = 0;
+  for (const index of ordered) {
+    const tile = state.tiles[index]!;
+    if (tile.playerInfluence === "wall" || isActiveBuilding(tile.building)) {
+      continue;
+    }
+    tile.resource = "water";
+    tile.resourceAmount = round4(
+      clamp01(Math.max(tile.resourceAmount, 0.78))
+    );
+    tile.roadWear = round4(clamp01(tile.roadWear * 0.5));
+    tile.fogDepth = round4(clamp01(tile.fogDepth + 0.04));
+    drenched += 1;
+  }
+  appendChronicle(
+    state,
+    "shock",
+    `A flash flood spills across the seam, drenching ${drenched} low tile${
+      drenched === 1 ? "" : "s"
+    } with fresh water.`
+  );
+};
+
+const applySeamBountyShock = (state: WorldSimState): void => {
+  const bountyResources: readonly TerritoryResource[] = [
+    "meadow",
+    "timber",
+    "stone",
+  ];
+  const centerLeft = Math.floor((state.width - 1) / 2);
+  const centerRight = Math.ceil((state.width - 1) / 2);
+  let enriched = 0;
+  for (let index = 0; index < state.tiles.length; index += 1) {
+    const tile = state.tiles[index]!;
+    const onSeam = isSeamTile(state, tile);
+    const middleNeutral =
+      tile.owner === null && (tile.x === centerLeft || tile.x === centerRight);
+    const eligible = tile.owner === null || onSeam || middleNeutral;
+    if (!eligible) continue;
+    if (tile.playerInfluence === "wall") continue;
+    const roll = hashUnit(state.seed, state.tick, index, 0xba0);
+    if (tile.resource === "none") {
+      const pick =
+        Math.floor(roll * bountyResources.length) % bountyResources.length;
+      tile.resource = bountyResources[pick]!;
+    }
+    const previousAmount = tile.resourceAmount;
+    tile.resourceAmount = round4(
+      clamp01(Math.max(tile.resourceAmount, 0.82 + roll * 0.16))
+    );
+    if (tile.resource !== "none" || tile.resourceAmount > previousAmount) {
+      enriched += 1;
+    }
+  }
+  appendChronicle(
+    state,
+    "shock",
+    `A seam bounty blooms across the middle — ${enriched} neutral tile${
+      enriched === 1 ? "" : "s"
+    } brim with fresh food, timber and stone.`
+  );
+};
+
+const applyShock = (state: WorldSimState, shock: WorldSimShockKind): void => {
+  if (shock === "early_winter") applyEarlyWinterShock(state);
+  else if (shock === "flash_flood") applyFlashFloodShock(state);
+  else applySeamBountyShock(state);
+};
+
 const applyActions = (
   state: WorldSimState,
   actions: WorldSimAction[]
@@ -1083,6 +2195,8 @@ const applyActions = (
       });
     } else if (action.type === "place_influence") {
       applyInfluence(current, action.x, action.y, action.influence);
+    } else if (action.type === "trigger_shock") {
+      applyShock(current, action.shock);
     }
   }
   return current;
@@ -1163,6 +2277,15 @@ const environmentPass = (
 
   for (let index = 0; index < state.tiles.length; index += 1) {
     const tile = state.tiles[index]!;
+
+    // A raided building's fire burns out after its short deterministic beat;
+    // the tile stays a scorched ruin.
+    if (
+      tile.burningUntilElapsed > 0 &&
+      state.elapsedSeconds >= tile.burningUntilElapsed
+    ) {
+      tile.burningUntilElapsed = 0;
+    }
 
     // Slow road-wear decay.
     if (tile.roadWear > 0) {
@@ -1309,6 +2432,17 @@ const pickHarvestBelief = (
     if (belief.perceivedResource === "none") continue;
     if (belief.perceivedAmount <= 0.02 && belief.learnedValue <= 0.05) continue;
     if (starvedWater.has(index)) continue;
+    if (
+      isTileBlocked(
+        state.tiles[index]!,
+        starvedWater,
+        index,
+        state.season,
+        agent.faction
+      )
+    ) {
+      continue;
+    }
     if (belief.learnedValue <= 0.02 && belief.perceivedAmount <= 0.02) continue;
     const coords = decomposeTileIndex(index, state.width);
     // Don't re-select a nearly exhausted tile underfoot; move on to hunt.
@@ -1361,11 +2495,14 @@ const findNearestClearTile = (
   state: WorldSimState,
   agent: WorldSimAgent
 ): { x: number; y: number } => {
+  // Safe fallback: the faction's home bank at the agent's current row.
   let bestX = agent.faction === "west" ? 0 : state.width - 1;
   let bestY = clamp(Math.round(agent.y), 0, state.height - 1);
   let bestScore = Number.NEGATIVE_INFINITY;
-  for (const key of Object.keys(agent.beliefs)) {
-    const index = Number(key);
+  const keys = Object.keys(agent.beliefs)
+    .map((key) => Number(key))
+    .sort((a, b) => a - b);
+  for (const index of keys) {
     const belief = agent.beliefs[index];
     if (!belief || belief.perceivedBlocked) continue;
     if (belief.perceivedFog > TERRITORY_FOG_THRESHOLD) continue;
@@ -1385,25 +2522,46 @@ const findNearestClearTile = (
 const isFoodResource = (resource: TerritoryResource | null): boolean =>
   resource === "meadow" || resource === "water";
 
+/**
+ * Agents only return to dropoffs they personally know about (a depot/cottage
+ * in their own beliefs), falling back to their faction's home bank.
+ */
 const findNearestDropoff = (
   state: WorldSimState,
   agent: WorldSimAgent
-): { x: number; y: number } => {
+): { x: number; y: number; known: boolean } => {
   const homeX = agent.faction === "west" ? 0 : state.width - 1;
   let bestX = homeX;
   let bestY = clamp(Math.round(agent.y), 0, state.height - 1);
   let bestDist = Math.hypot(bestX - agent.x, bestY - agent.y);
+  let known = false;
 
-  for (const tile of state.tiles) {
-    if (tile.owner !== agent.faction || !isActiveBuilding(tile.building)) continue;
-    const dist = Math.hypot(tile.x - agent.x, tile.y - agent.y);
-    if (dist < bestDist) {
+  const keys = Object.keys(agent.beliefs)
+    .map((key) => Number(key))
+    .sort((a, b) => a - b);
+  for (const index of keys) {
+    const belief = agent.beliefs[index];
+    if (!belief || belief.perceivedBlocked) continue;
+    if (belief.perceivedOwner !== agent.faction) continue;
+    const perceivedBuilding = belief.perceivedBuilding;
+    if (
+      perceivedBuilding === null ||
+      perceivedBuilding === undefined ||
+      perceivedBuilding === "ruin" ||
+      !STRUCTURE_AFFORDANCES[perceivedBuilding].isDropoff
+    ) {
+      continue;
+    }
+    const coords = decomposeTileIndex(index, state.width);
+    const dist = Math.hypot(coords.x - agent.x, coords.y - agent.y);
+    if (dist < bestDist - 1e-9) {
       bestDist = dist;
-      bestX = tile.x;
-      bestY = tile.y;
+      bestX = coords.x;
+      bestY = coords.y;
+      known = true;
     }
   }
-  return { x: bestX, y: bestY };
+  return { x: bestX, y: bestY, known };
 };
 
 const depositCarry = (state: WorldSimState, agent: WorldSimAgent): void => {
@@ -1433,6 +2591,121 @@ const depositCarry = (state: WorldSimState, agent: WorldSimAgent): void => {
   agent.carriedResource = null;
 };
 
+const noteSoloBlock = (agent: WorldSimAgent): void => {
+  agent.friction.soloBlocks += 1;
+};
+
+const findNearestOtherAgent = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  agentIndex: number,
+  maxDistance: number
+): { other: WorldSimAgent; distance: number } | null => {
+  let best: { other: WorldSimAgent; distance: number } | null = null;
+  for (let i = 0; i < state.agents.length; i += 1) {
+    if (i === agentIndex) continue;
+    const other = state.agents[i]!;
+    const distance = Math.hypot(other.x - agent.x, other.y - agent.y);
+    if (
+      distance > 0.01 &&
+      distance < maxDistance &&
+      (best === null || distance < best.distance - 1e-9)
+    ) {
+      best = { other, distance };
+    }
+  }
+  return best;
+};
+
+const carryReturnThresholdFor = (agent: WorldSimAgent): number =>
+  CARRY_RETURN_THRESHOLD *
+  getAgentInventionModifiers(agent).carryMultiplier;
+
+const computeMotiveScores = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  inDeepFog: boolean
+): AgentDecisionTrace["motiveScores"] => {
+  const carryFraction = clamp01(
+    agent.carriedAmount / carryReturnThresholdFor(agent)
+  );
+  const frictionTotal =
+    agent.friction.staleInfoTrips +
+    agent.friction.longHaulTrips +
+    agent.friction.soloBlocks;
+  return {
+    survival: clamp01(
+      0.08 +
+        (1 - agent.energy) * 0.72 +
+        (inDeepFog ? 0.3 : 0) +
+        carryFraction * 0.22
+    ),
+    harvest: clamp01(
+      0.1 +
+        (agent.carriedResource === null ? 0.28 : 0.05) +
+        (1 - carryFraction) * 0.38
+    ),
+    social: clamp01(
+      0.05 +
+        Math.max(0, agent.temperament.sociability) * 0.7 +
+        (agent.rumors.length > 0 ? 0.12 : 0) +
+        (state.gossipExchanges > 0 ? 0.05 : 0)
+    ),
+    institution: clamp01(
+      0.04 +
+        frictionTotal * 0.12 +
+        Math.max(0, agent.temperament.ambition) * 0.15
+    ),
+  };
+};
+
+const commitDecision = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  intent: WorldSimIntent,
+  targetX: number,
+  targetY: number,
+  reason: string
+): void => {
+  agent.intent = intent;
+  agent.targetX = targetX;
+  agent.targetY = targetY;
+  const clampedX = clamp(Math.round(targetX), 0, state.width - 1);
+  const clampedY = clamp(Math.round(targetY), 0, state.height - 1);
+  const currentTile = state.tiles[currentTileIndex(state, agent)];
+  const inDeepFog = (currentTile?.fogDepth ?? 0) > TERRITORY_FOG_THRESHOLD;
+  const scores = computeMotiveScores(state, agent, inDeepFog);
+  if (intent === "return_home" || intent === "rest") {
+    scores.survival = clamp01(scores.survival + 0.25);
+  } else if (intent === "harvest") {
+    scores.harvest = clamp01(scores.harvest + 0.25);
+  } else if (intent === "socialize") {
+    scores.social = clamp01(scores.social + 0.3);
+  }
+  agent.trace = {
+    tick: state.tick,
+    intent,
+    reason:
+      reason.length > 0
+        ? reason
+        : `Choosing ${intent} toward (${clampedX},${clampedY})`,
+    motiveScores: {
+      survival: round4(scores.survival),
+      harvest: round4(scores.harvest),
+      social: round4(scores.social),
+      institution: round4(scores.institution),
+    },
+    targetTileIndex: tileIndex(clampedX, clampedY, state.width),
+    secretCount: countSecretBeliefs(agent),
+  };
+};
+
+const describeBeliefSource = (source: AgentBeliefSource): string => {
+  if (source === "gossip") return "heard through gossip";
+  if (source === "board") return "read on Notice Board";
+  return "seen firsthand";
+};
+
 const decideNext = (
   state: WorldSimState,
   agent: WorldSimAgent,
@@ -1446,13 +2719,24 @@ const decideNext = (
 
   if (
     agent.carriedResource !== null &&
-    (agent.carriedAmount >= CARRY_RETURN_THRESHOLD ||
+    (agent.carriedAmount >= carryReturnThresholdFor(agent) ||
       agent.energy < 0.28)
   ) {
     const dropoff = findNearestDropoff(state, agent);
-    agent.intent = "return_home";
-    agent.targetX = dropoff.x;
-    agent.targetY = dropoff.y;
+    const distance = Math.hypot(dropoff.x - agent.x, dropoff.y - agent.y);
+    if (distance > WORLD_SIM_LONG_HAUL_DISTANCE) {
+      agent.friction.longHaulTrips += 1;
+    }
+    commitDecision(
+      state,
+      agent,
+      "return_home",
+      dropoff.x,
+      dropoff.y,
+      `Returning ${agent.carriedResource} to ${dropoff.known ? "known depot" : "home bank"} at (${dropoff.x},${dropoff.y})${
+        distance > WORLD_SIM_LONG_HAUL_DISTANCE ? " — long haul" : ""
+      }`
+    );
     return;
   }
 
@@ -1460,23 +2744,44 @@ const decideNext = (
     if (inDeepFog) {
       // Never camp in deep fog: retreat to the nearest known warm/clear tile first.
       const shelter = findNearestClearTile(state, agent);
-      agent.intent = "return_home";
-      agent.targetX = shelter.x;
-      agent.targetY = shelter.y;
+      if (findNearestOtherAgent(state, agent, agentIndex, 2.5) === null) {
+        noteSoloBlock(agent);
+      }
+      commitDecision(
+        state,
+        agent,
+        "return_home",
+        shelter.x,
+        shelter.y,
+        `Fleeing deep fog to clear ground at (${shelter.x},${shelter.y}) — too drained to rest here`
+      );
       return;
     }
-    agent.intent = "rest";
-    agent.targetX = Math.round(agent.x);
-    agent.targetY = Math.round(agent.y);
+    commitDecision(
+      state,
+      agent,
+      "rest",
+      Math.round(agent.x),
+      Math.round(agent.y),
+      `Resting at (${Math.round(agent.x)},${Math.round(agent.y)}) to recover energy`
+    );
     return;
   }
 
   // If chilled in deep fog with moderate/low energy, pull back to clear ground.
   if (inDeepFog && agent.energy < 0.55) {
     const shelter = findNearestClearTile(state, agent);
-    agent.intent = "explore";
-    agent.targetX = shelter.x;
-    agent.targetY = shelter.y;
+    if (findNearestOtherAgent(state, agent, agentIndex, 2.5) === null) {
+      noteSoloBlock(agent);
+    }
+    commitDecision(
+      state,
+      agent,
+      "explore",
+      shelter.x,
+      shelter.y,
+      `Seeking clear ground at (${shelter.x},${shelter.y}) — fog is draining this ${profile.favoriteResource} forager`
+    );
     return;
   }
 
@@ -1497,33 +2802,37 @@ const decideNext = (
     ) {
       // fall through to explore
     } else {
-      agent.intent = "harvest";
-      agent.targetX = coords.x;
-      agent.targetY = coords.y;
+      commitDecision(
+        state,
+        agent,
+        "harvest",
+        coords.x,
+        coords.y,
+        `Heading to (${coords.x},${coords.y}) for ${harvestBelief.perceivedResource} — ${describeBeliefSource(
+          harvestBelief.source
+        )}, value ${harvestBelief.learnedValue}`
+      );
       return;
     }
   }
 
   // Social agents occasionally pause to seek a nearby neighbor.
   if (agent.temperament.sociability > 0.4) {
-    let nearest: WorldSimAgent | null = null;
-    let nearestDistance = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < state.agents.length; i += 1) {
-      if (i === agentIndex) continue;
-      const other = state.agents[i]!;
-      const distance = Math.hypot(other.x - agent.x, other.y - agent.y);
-      if (distance > 0.01 && distance < 2.5 && distance < nearestDistance) {
-        nearest = other;
-        nearestDistance = distance;
-      }
-    }
+    const nearest = findNearestOtherAgent(state, agent, agentIndex, 2.5);
     if (
       nearest !== null &&
       hashUnit(state.seed, state.tick, agentIndex, 0x33) < 0.3
     ) {
-      agent.intent = "socialize";
-      agent.targetX = Math.round(nearest.x);
-      agent.targetY = Math.round(nearest.y);
+      commitDecision(
+        state,
+        agent,
+        "socialize",
+        Math.round(nearest.other.x),
+        Math.round(nearest.other.y),
+        `Approaching ${nearest.other.name} at (${Math.round(nearest.other.x)},${Math.round(
+          nearest.other.y
+        )}) to share news`
+      );
       return;
     }
   }
@@ -1547,9 +2856,22 @@ const decideNext = (
   if (targetX === Math.round(agent.x) && targetY === Math.round(agent.y)) {
     targetX = clamp(targetX + (agent.faction === "west" ? 1 : -1), 0, width - 1);
   }
-  agent.intent = "explore";
-  agent.targetX = targetX;
-  agent.targetY = targetY;
+  const scoutedTile = state.tiles[tileIndex(targetX, targetY, width)];
+  const scoutedResource =
+    scoutedTile && scoutedTile.resource !== "none"
+      ? ` where ${scoutedTile.resource} may be`
+      : "";
+  commitDecision(
+    state,
+    agent,
+    "explore",
+    targetX,
+    targetY,
+    `Scouting (${targetX},${targetY}) across the ${state.season.replace(
+      "_",
+      " "
+    )} paper${scoutedResource}`
+  );
 };
 
 const claimOrReinforceCurrentTile = (
@@ -1560,7 +2882,11 @@ const claimOrReinforceCurrentTile = (
 ): void => {
   const index = currentTileIndex(state, agent);
   const tile = state.tiles[index]!;
-  if (isTileBlocked(tile, starvedWater, index)) return;
+  if (
+    isTileBlocked(tile, starvedWater, index, undefined, agent.faction)
+  ) {
+    return;
+  }
   if (tile.playerInfluence === "garden") return;
   const profile = profileForSpecies(agent.species);
   const ambitionDrive =
@@ -1626,6 +2952,80 @@ const claimOrReinforceCurrentTile = (
   }
 };
 
+/**
+ * A fully boxed-in agent (for example a coastal critter cut off by high water)
+ * would otherwise never reach any adjacent tile. When every neighboring tile
+ * is blocked, let it wade one tile toward its target so it can escape the trap.
+ */
+const tryWadeFromBlockedPocket = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  targetX: number,
+  targetY: number,
+  starvedWater: ReadonlySet<number>
+): { x: number; y: number } | null => {
+  const cx = clamp(Math.round(agent.x), 0, state.width - 1);
+  const cy = clamp(Math.round(agent.y), 0, state.height - 1);
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny, state.width, state.height)) continue;
+      const ni = tileIndex(nx, ny, state.width);
+      if (
+        !isTileBlocked(
+          state.tiles[ni]!,
+          starvedWater,
+          ni,
+          state.season,
+          agent.faction
+        )
+      ) {
+        return null;
+      }
+    }
+  }
+  const tx = clamp(targetX, 0, state.width - 1);
+  const ty = clamp(targetY, 0, state.height - 1);
+  let best: { x: number; y: number; score: number } | null = null;
+  for (let dy = -1; dy <= 1; dy += 1) {
+    for (let dx = -1; dx <= 1; dx += 1) {
+      if (dx === 0 && dy === 0) continue;
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (!inBounds(nx, ny, state.width, state.height)) continue;
+      const ni = tileIndex(nx, ny, state.width);
+      const tile = state.tiles[ni]!;
+      if (
+        tile.playerInfluence === "wall" ||
+        tile.playerInfluence === "sluice_closed" ||
+        structureBlocksOutgroup(tile, agent.faction)
+      ) {
+        continue;
+      }
+      const score = -Math.hypot(nx - tx, ny - ty);
+      if (
+        !best ||
+        score > best.score + 1e-9 ||
+        (Math.abs(score - best.score) <= 1e-9 &&
+          ni < tileIndex(best.x, best.y, state.width))
+      ) {
+        best = { x: nx, y: ny, score };
+      }
+    }
+  }
+  if (!best) return null;
+  agent.x = best.x;
+  agent.y = best.y;
+  agent.energy = round4(clamp01(agent.energy - TRAVEL_ENERGY_PER_TILE));
+  const ni = tileIndex(best.x, best.y, state.width);
+  state.tiles[ni]!.roadWear = round4(
+    clamp01(state.tiles[ni]!.roadWear + ROAD_WEAR_PER_TILE * 0.5)
+  );
+  return { x: best.x, y: best.y };
+};
+
 const moveAgentTowardTarget = (
   state: WorldSimState,
   agent: WorldSimAgent,
@@ -1642,10 +3042,14 @@ const moveAgentTowardTarget = (
   const startIndex = currentTileIndex(state, agent);
   const startTile = state.tiles[startIndex]!;
   const profile = profileForSpecies(agent.species);
+  const inventionRoadBonus =
+    1 +
+    startTile.roadWear * getAgentInventionModifiers(agent).roadSpeedBonus;
   const speed =
     AGENT_BASE_SPEED *
     (0.85 + profile.expansionRate * 0.15) *
     getRoadSpeedMultiplier(startTile.roadWear) *
+    inventionRoadBonus *
     (0.75 + agent.energy * 0.25);
   const stepDistance = speed * dt;
   if (stepDistance <= 0) return 0;
@@ -1685,10 +3089,22 @@ const moveAgentTowardTarget = (
     const midTile = state.tiles[midIndex]!;
     const midBlocked =
       midIndex !== startIndex &&
-      isTileBlocked(midTile, starvedWater, midIndex, state.season);
+      isTileBlocked(
+        midTile,
+        starvedWater,
+        midIndex,
+        state.season,
+        agent.faction
+      );
     const nextBlocked =
       changesTile &&
-      isTileBlocked(nextTile, starvedWater, nextIndex, state.season);
+      isTileBlocked(
+        nextTile,
+        starvedWater,
+        nextIndex,
+        state.season,
+        agent.faction
+      );
     return {
       nextX,
       nextY,
@@ -1736,7 +3152,79 @@ const moveAgentTowardTarget = (
     }
   }
   if (chosen === null) {
+    // Detour around water or an enemy wall to a passable adjacent tile that
+    // makes progress toward a reachable target tile.
+    const goalX = clamp(Math.round(targetX), 0, state.width - 1);
+    const goalY = clamp(Math.round(targetY), 0, state.height - 1);
+    const goalIndex = tileIndex(goalX, goalY, state.width);
+    const goalBlocked = isTileBlocked(
+      state.tiles[goalIndex]!,
+      starvedWater,
+      goalIndex,
+      state.season,
+      agent.faction
+    );
+    if (!goalBlocked) {
+      const cx = clamp(Math.round(agent.x), 0, state.width - 1);
+      const cy = clamp(Math.round(agent.y), 0, state.height - 1);
+      const detourCandidates: {
+        x: number;
+        y: number;
+        dist: number;
+        index: number;
+      }[] = [];
+      for (let dy = -1; dy <= 1; dy += 1) {
+        for (let dx = -1; dx <= 1; dx += 1) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (!inBounds(nx, ny, state.width, state.height)) continue;
+          const ni = tileIndex(nx, ny, state.width);
+          if (
+            isTileBlocked(
+              state.tiles[ni]!,
+              starvedWater,
+              ni,
+              state.season,
+              agent.faction
+            )
+          ) {
+            continue;
+          }
+          detourCandidates.push({
+            x: nx,
+            y: ny,
+            dist: Math.hypot(nx - targetX, ny - targetY),
+            index: ni,
+          });
+        }
+      }
+      detourCandidates.sort((a, b) => a.dist - b.dist || a.index - b.index);
+      for (const candidate of detourCandidates) {
+        const dirX = candidate.x - agent.x;
+        const dirY = candidate.y - agent.y;
+        const dist = Math.hypot(dirX, dirY);
+        if (dist <= 1e-6) continue;
+        const attempt = buildAttempt(
+          dirX / dist,
+          dirY / dist,
+          Math.min(dist, stepDistance)
+        );
+        if (!attempt.blocked && attempt.travel > 0) {
+          chosen = attempt;
+          break;
+        }
+      }
+    }
+  }
+  if (chosen === null) {
     // Hit a wall or sluice: stop and learn that the route is blocked.
+    if (
+      primary.blockedTile.resource === "water" &&
+      state.season === "high_water"
+    ) {
+      noteSoloBlock(agent);
+    }
     updateBeliefReward(
       state,
       agent,
@@ -1754,9 +3242,30 @@ const moveAgentTowardTarget = (
       const targetTile = state.tiles[targetIndex]!;
       updateBeliefReward(state, agent, targetIndex, 0, targetTile, true);
     }
-    agent.intent = "explore";
-    agent.targetX = agent.x;
-    agent.targetY = agent.y;
+    const wadeTarget = tryWadeFromBlockedPocket(
+      state,
+      agent,
+      targetX,
+      targetY,
+      starvedWater
+    );
+    const blockerLabel =
+      primary.blockedTile.resource === "water" &&
+      state.season === "high_water"
+        ? "water"
+        : primary.blockedTile.building === "wall"
+          ? "wall"
+          : "rough ground";
+    commitDecision(
+      state,
+      agent,
+      "explore",
+      wadeTarget ? wadeTarget.x : agent.x,
+      wadeTarget ? wadeTarget.y : agent.y,
+      `Blocked by ${blockerLabel} near (${primary.blockedTile.x},${primary.blockedTile.y}); ${
+        wadeTarget ? "wading toward open ground" : "turning to explore"
+      }`
+    );
     return 0;
   }
   if (blockedByPrimary !== null) {
@@ -1793,14 +3302,18 @@ const processAgent = (
   starvedWater: ReadonlySet<number>,
   dt: number
 ): void => {
+  interactWithNearbyNoticeBoard(state, agent);
   const currentIdx = currentTileIndex(state, agent);
   const currentTile = state.tiles[currentIdx]!;
   const inDeepFog = currentTile.fogDepth > TERRITORY_FOG_THRESHOLD;
   if (inDeepFog && dt > 0) {
     const profile = profileForSpecies(agent.species);
+    const fogDrainMultiplier =
+      getAgentInventionModifiers(agent).fogDrainMultiplier;
     const fogDrain =
       (WORLD_SIM_FOG_ENERGY_DRAIN_PER_SECOND / Math.max(0.5, profile.fogResilience)) *
-      dt;
+      dt *
+      fogDrainMultiplier;
     agent.energy = round4(clamp01(agent.energy - fogDrain));
   }
 
@@ -1816,9 +3329,14 @@ const processAgent = (
   if (agent.intent === "rest") {
     if (inDeepFog) {
       const shelter = findNearestClearTile(state, agent);
-      agent.intent = "explore";
-      agent.targetX = shelter.x;
-      agent.targetY = shelter.y;
+      commitDecision(
+        state,
+        agent,
+        "explore",
+        shelter.x,
+        shelter.y,
+        `Waking to escape deep fog toward clear ground at (${shelter.x},${shelter.y})`
+      );
     } else if (agent.energy < restLeaveThreshold) {
       const recovery =
         REST_RECOVERY_PER_SECOND *
@@ -1832,23 +3350,41 @@ const processAgent = (
   // Return-home override when carrying enough or drained.
   if (
     agent.carriedResource !== null &&
-    (agent.carriedAmount >= CARRY_RETURN_THRESHOLD ||
+    (agent.carriedAmount >= carryReturnThresholdFor(agent) ||
       agent.energy < 0.28) &&
     agent.intent !== "return_home"
   ) {
     const dropoff = findNearestDropoff(state, agent);
-    agent.intent = "return_home";
-    agent.targetX = dropoff.x;
-    agent.targetY = dropoff.y;
+    const distance = Math.hypot(dropoff.x - agent.x, dropoff.y - agent.y);
+    if (distance > WORLD_SIM_LONG_HAUL_DISTANCE) {
+      agent.friction.longHaulTrips += 1;
+    }
+    commitDecision(
+      state,
+      agent,
+      "return_home",
+      dropoff.x,
+      dropoff.y,
+      `Carrying ${agent.carriedResource ?? "supplies"} back to ${
+        dropoff.known ? "known depot" : "home bank"
+      } at (${dropoff.x},${dropoff.y})${
+        distance > WORLD_SIM_LONG_HAUL_DISTANCE ? " — long haul" : ""
+      }`
+    );
   } else if (
     agent.energy <= REST_ENTER_ENERGY &&
     agent.intent !== "rest" &&
     agent.carriedAmount <= 0.001 &&
     !inDeepFog
   ) {
-    agent.intent = "rest";
-    agent.targetX = Math.round(agent.x);
-    agent.targetY = Math.round(agent.y);
+    commitDecision(
+      state,
+      agent,
+      "rest",
+      Math.round(agent.x),
+      Math.round(agent.y),
+      `Resting at (${Math.round(agent.x)},${Math.round(agent.y)}) to recover energy`
+    );
   }
 
   // Decide whether the current intent still makes sense.
@@ -1868,7 +3404,15 @@ const processAgent = (
     case "explore": {
       const targetTile = state.tiles[targetIndex]!;
       if (distanceToTarget <= 0.45) needsDecision = true;
-      else if (isTileBlocked(targetTile, starvedWater, targetIndex)) {
+      else if (
+        isTileBlocked(
+          targetTile,
+          starvedWater,
+          targetIndex,
+          state.season,
+          agent.faction
+        )
+      ) {
         needsDecision = true;
       }
       break;
@@ -1952,6 +3496,11 @@ const processAgent = (
   }
 
   if (agent.intent === "harvest") {
+    const distanceBeforeMove = Math.hypot(
+      agent.targetX - agent.x,
+      agent.targetY - agent.y
+    );
+    const wasOnTarget = distanceBeforeMove <= 0.55;
     moveAgentTowardTarget(state, agent, dt, starvedWater);
     const targetNowX = clamp(Math.round(agent.targetX), 0, state.width - 1);
     const targetNowY = clamp(Math.round(agent.targetY), 0, state.height - 1);
@@ -1969,8 +3518,21 @@ const processAgent = (
         tile,
         starvedWater,
         targetNowIndex,
-        state.season
+        state.season,
+        agent.faction
       );
+      const targetBelief = agent.beliefs[targetNowIndex];
+      const arrivedAtTarget = !wasOnTarget && onTarget;
+      if (
+        arrivedAtTarget &&
+        !blocked &&
+        tile.resource !== "none" &&
+        tile.resourceAmount < WORLD_SIM_STALE_RESOURCE_THRESHOLD &&
+        targetBelief !== undefined &&
+        targetBelief.perceivedResource !== "none"
+      ) {
+        agent.friction.staleInfoTrips += 1;
+      }
       if (
         blocked ||
         tile.resource === "none" ||
@@ -2027,8 +3589,531 @@ const processAgent = (
 };
 
 // ---------------------------------------------------------------------------
+// Community institutions & project proposals
+// ---------------------------------------------------------------------------
+
+interface ProjectSite {
+  x: number;
+  y: number;
+  index: number;
+}
+
+const findNearbyTownHall = (
+  townHalls: readonly WorldSimTile[],
+  agent: WorldSimAgent
+): WorldSimTile | null => {
+  let best: WorldSimTile | null = null;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (const hall of townHalls) {
+    const distance = Math.hypot(hall.x - agent.x, hall.y - agent.y);
+    if (distance > WORLD_SIM_TOWN_HALL_RADIUS + 1e-9) continue;
+    if (distance < bestDist - 1e-9) {
+      best = hall;
+      bestDist = distance;
+    }
+  }
+  return best;
+};
+
+const findProjectSite = (
+  state: WorldSimState,
+  kind: ProjectProposalKind,
+  faction: WorldSimFaction,
+  originX: number,
+  originY: number
+): ProjectSite | null => {
+  const oppositeFaction: WorldSimFaction = faction === "west" ? "east" : "west";
+  const enemyTiles: WorldSimTile[] = [];
+  for (const tile of state.tiles) {
+    if (tile.owner === oppositeFaction) enemyTiles.push(tile);
+  }
+  let best: ProjectSite | null = null;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (let index = 0; index < state.tiles.length; index += 1) {
+    const tile = state.tiles[index]!;
+    if (tile.playerInfluence === "wall") continue;
+    let touchesOpposite = false;
+    let touchesOwn = tile.owner === faction;
+    forEachNeighbor(
+      tile.x,
+      tile.y,
+      state.width,
+      state.height,
+      (_nx, _ny, nIndex) => {
+        const neighbor = state.tiles[nIndex]!;
+        if (neighbor.owner === oppositeFaction) touchesOpposite = true;
+        if (neighbor.owner === faction) touchesOwn = true;
+      }
+    );
+    let nearestEnemyDist = 6;
+    if (enemyTiles.length > 0) {
+      nearestEnemyDist = Number.POSITIVE_INFINITY;
+      for (const enemy of enemyTiles) {
+        const d = Math.hypot(enemy.x - tile.x, enemy.y - tile.y);
+        if (d < nearestEnemyDist) nearestEnemyDist = d;
+      }
+    }
+    const originDist = Math.hypot(originX - tile.x, originY - tile.y);
+    let score: number;
+    if (kind === "market") {
+      if (tile.building !== null && tile.building !== "ruin") continue;
+      if (tile.owner !== faction && tile.owner !== null) continue;
+      if (tile.resource === "water") continue;
+      if (tile.playerInfluence === "sluice_closed") continue;
+      score =
+        (touchesOpposite ? 100 : 0) +
+        (tile.owner === faction ? 6 : 0) +
+        (touchesOwn ? 2 : 0) +
+        tile.roadWear * 2 +
+        tile.strength -
+        nearestEnemyDist * 2.5 -
+        originDist * 0.25;
+    } else if (kind === "bridge") {
+      if (tile.resource !== "water") continue;
+      if (tile.playerInfluence === "bridge") continue;
+      score =
+        (touchesOpposite ? 40 : 0) +
+        (touchesOwn ? 20 : 0) +
+        tile.roadWear * 2 -
+        nearestEnemyDist * 0.6 -
+        originDist * 0.3;
+    } else {
+      if (tile.resource !== "water") continue;
+      if (
+        tile.playerInfluence === "sluice_closed" ||
+        tile.playerInfluence === "bridge"
+      ) {
+        continue;
+      }
+      score =
+        (touchesOwn ? 30 : 0) +
+        (touchesOpposite ? 5 : 0) +
+        tile.roadWear * 2 -
+        originDist * 0.4 -
+        nearestEnemyDist * 0.2;
+    }
+    if (
+      score > bestScore + 1e-9 ||
+      (Math.abs(score - bestScore) <= 1e-9 &&
+        best !== null &&
+        index < best.index)
+    ) {
+      bestScore = score;
+      best = { x: tile.x, y: tile.y, index };
+    }
+  }
+  return best;
+};
+
+const createProjectProposal = (
+  state: WorldSimState,
+  kind: ProjectProposalKind,
+  site: ProjectSite,
+  faction: WorldSimFaction,
+  proposerId: string
+): ProjectProposal => {
+  const proposal: ProjectProposal = {
+    id: `proposal:${state.tick}:${state.proposals.length}:${kind}`,
+    kind,
+    x: site.x,
+    y: site.y,
+    faction,
+    proposerId,
+    progress: 0,
+    cost: WORLD_SIM_PROJECT_COST,
+    supporters: [proposerId],
+    createdAtTick: state.tick,
+    completed: false,
+  };
+  state.proposals.push(proposal);
+  return proposal;
+};
+
+const completeProjectProposal = (
+  state: WorldSimState,
+  proposal: ProjectProposal
+): void => {
+  proposal.completed = true;
+  proposal.progress = proposal.cost;
+  if (!inBounds(proposal.x, proposal.y, state.width, state.height)) return;
+  const index = tileIndex(proposal.x, proposal.y, state.width);
+  const tile = state.tiles[index]!;
+  if (proposal.kind === "market") {
+    let target: WorldSimTile | null = null;
+    if (
+      (tile.building === null || tile.building === "ruin") &&
+      tile.playerInfluence !== "wall" &&
+      tile.playerInfluence !== "sluice_closed"
+    ) {
+      target = tile;
+    } else {
+      const fallback = findProjectSite(
+        state,
+        "market",
+        proposal.faction,
+        proposal.x,
+        proposal.y
+      );
+      if (fallback) target = state.tiles[fallback.index] ?? null;
+    }
+    if (target) {
+      const marketTile = target;
+      if (marketTile.owner === null) marketTile.owner = proposal.faction;
+      marketTile.building = "market";
+      marketTile.strength = round4(Math.max(marketTile.strength, 0.56));
+      marketTile.burningUntilElapsed = 0;
+      marketTile.scorch = round4(clamp01(marketTile.scorch * 0.55));
+      marketTile.fogDepth = Math.min(marketTile.fogDepth, 0.06);
+      marketTile.fogExposureTicks = 0;
+      marketTile.erasedRecently = false;
+      clearFogAround(state, marketTile.x, marketTile.y, 1, 0.06);
+      if (proposal.faction === "west") state.westBuildings += 1;
+      else state.eastBuildings += 1;
+      appendChronicle(
+        state,
+        "institution",
+        `A Crossroads Market opens on the seam at (${marketTile.x},${marketTile.y}).`
+      );
+    }
+  } else if (proposal.kind === "bridge") {
+    tile.playerInfluence = "bridge";
+    clearFogAround(state, tile.x, tile.y, 1, 0.12);
+  } else {
+    tile.playerInfluence = "sluice_closed";
+    tile.fogExposureTicks = 0;
+  }
+};
+
+const communityInstitutionPass = (state: WorldSimState): void => {
+  const townHalls = state.tiles.filter(
+    (tile) => tile.building === "town_hall"
+  );
+  if (townHalls.length > 0) {
+    const seasonNeed =
+      state.season === "high_water" || state.season === "winter";
+    for (let i = 0; i < state.agents.length; i += 1) {
+      const agent = state.agents[i]!;
+      const hall = findNearbyTownHall(townHalls, agent);
+      if (!hall) continue;
+      const trustsOutgroup =
+        agent.outgroupTrust > WORLD_SIM_MARKET_TRUST_THRESHOLD;
+      if (!trustsOutgroup && !seasonNeed) continue;
+      let proposed = false;
+      if (
+        trustsOutgroup &&
+        !state.proposals.some((proposal) => proposal.kind === "market")
+      ) {
+        const site = findProjectSite(
+          state,
+          "market",
+          agent.faction,
+          hall.x,
+          hall.y
+        );
+        if (site) {
+          createProjectProposal(state, "market", site, agent.faction, agent.id);
+          proposed = true;
+        }
+      }
+      if (!proposed && (seasonNeed || trustsOutgroup)) {
+        const order: ProjectProposalKind[] = trustsOutgroup
+          ? ["bridge", "sluice"]
+          : ["sluice", "bridge"];
+        for (const kind of order) {
+          if (state.proposals.some((proposal) => proposal.kind === kind)) {
+            continue;
+          }
+          const site = findProjectSite(
+            state,
+            kind,
+            agent.faction,
+            hall.x,
+            hall.y
+          );
+          if (site) {
+            createProjectProposal(state, kind, site, agent.faction, agent.id);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  const activeProposals = state.proposals.filter(
+    (proposal) => !proposal.completed && proposal.progress < proposal.cost - 1e-9
+  );
+  if (activeProposals.length === 0) return;
+  for (const proposal of activeProposals) {
+    for (let i = 0; i < state.agents.length; i += 1) {
+      const agent = state.agents[i]!;
+      if (agent.carriedAmount <= 1e-4) continue;
+      if (!isMaterialResource(agent.carriedResource)) continue;
+      const nearSite =
+        Math.hypot(agent.x - proposal.x, agent.y - proposal.y) <=
+        WORLD_SIM_TOWN_HALL_RADIUS + 1e-9;
+      let nearHall = false;
+      for (const hall of townHalls) {
+        if (
+          Math.hypot(agent.x - hall.x, agent.y - hall.y) <=
+          WORLD_SIM_TOWN_HALL_RADIUS + 1e-9
+        ) {
+          nearHall = true;
+          break;
+        }
+      }
+      if (!nearSite && !nearHall) continue;
+      const remaining = round4(Math.max(0, proposal.cost - proposal.progress));
+      if (remaining <= 1e-4) break;
+      const contribution = round4(
+        Math.min(agent.carriedAmount, remaining)
+      );
+      if (contribution <= 0) continue;
+      agent.carriedAmount = round4(
+        Math.max(0, agent.carriedAmount - contribution)
+      );
+      if (agent.carriedAmount <= 1e-4) {
+        agent.carriedAmount = 0;
+        agent.carriedResource = null;
+      }
+      const effectiveContribution =
+        contribution *
+        getAgentInventionModifiers(agent).projectContributionMultiplier;
+      proposal.progress = round4(
+        Math.min(proposal.cost, proposal.progress + effectiveContribution)
+      );
+      if (!proposal.supporters.includes(agent.id)) {
+        proposal.supporters.push(agent.id);
+      }
+      if (proposal.progress >= proposal.cost - 1e-9) {
+        completeProjectProposal(state, proposal);
+        break;
+      }
+    }
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Physicalized bias: emergent border walls & reconciled gates
+// ---------------------------------------------------------------------------
+
+const pickBorderWallTile = (
+  state: WorldSimState,
+  faction: WorldSimFaction
+): WorldSimTile | null => {
+  const enemyFaction: WorldSimFaction = faction === "west" ? "east" : "west";
+  let best: WorldSimTile | null = null;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  const centerX = (state.width - 1) / 2;
+  for (let index = 0; index < state.tiles.length; index += 1) {
+    const tile = state.tiles[index]!;
+    if (tile.owner !== faction) continue;
+    if (tile.building !== null && tile.building !== "ruin") continue;
+    if (tile.resource === "water") continue;
+    if (
+      tile.playerInfluence === "wall" ||
+      tile.playerInfluence === "sluice_closed"
+    ) {
+      continue;
+    }
+    let touchesEnemy = false;
+    forEachNeighbor(
+      tile.x,
+      tile.y,
+      state.width,
+      state.height,
+      (_nx, _ny, nIndex) => {
+        if (state.tiles[nIndex]!.owner === enemyFaction) touchesEnemy = true;
+      }
+    );
+    if (!touchesEnemy) continue;
+    const score =
+      tile.strength * 2 +
+      tile.roadWear -
+      Math.abs(tile.x - centerX) * 0.02;
+    if (
+      best === null ||
+      score > bestScore + 1e-9 ||
+      (Math.abs(score - bestScore) <= 1e-9 &&
+        index < best.y * state.width + best.x)
+    ) {
+      best = tile;
+      bestScore = score;
+    }
+  }
+  return best;
+};
+
+const raiseBorderWall = (
+  state: WorldSimState,
+  tile: WorldSimTile,
+  faction: WorldSimFaction
+): void => {
+  tile.building = "wall";
+  tile.burningUntilElapsed = 0;
+  tile.scorch = round4(clamp01(tile.scorch * 0.55));
+  tile.fogDepth = Math.min(tile.fogDepth, 0.15);
+  tile.fogExposureTicks = 0;
+  tile.erasedRecently = false;
+  appendChronicle(
+    state,
+    "institution",
+    `A border wall rises on the ${faction} seam at (${tile.x},${tile.y}).`
+  );
+};
+
+/**
+ * Low faction trust (or an active raid rumor) makes a threatened faction spend
+ * materials to raise a wall along its owned seam with the other faction.
+ */
+const wallEmergencePass = (state: WorldSimState): void => {
+  for (const faction of ["west", "east"] as const) {
+    const factionAgents = state.agents.filter(
+      (agent) => agent.faction === faction
+    );
+    if (factionAgents.length === 0) continue;
+    const averageTrust =
+      factionAgents.reduce((sum, agent) => sum + agent.outgroupTrust, 0) /
+      factionAgents.length;
+    const raidRumorPresent = factionAgents.some((agent) =>
+      agent.rumors.some((rumor) => rumor.kind === "raid")
+    );
+    if (
+      averageTrust >= WORLD_SIM_WALL_TRUST_THRESHOLD &&
+      !raidRumorPresent
+    ) {
+      continue;
+    }
+    const materials =
+      faction === "west" ? state.westMaterials : state.eastMaterials;
+    if (materials < WORLD_SIM_WALL_COST - 1e-9) continue;
+    const tile = pickBorderWallTile(state, faction);
+    if (!tile) continue;
+    if (faction === "west") {
+      state.westMaterials = round4(
+        Math.max(0, state.westMaterials - WORLD_SIM_WALL_COST)
+      );
+      state.westResources = round4(state.westFood + state.westMaterials);
+    } else {
+      state.eastMaterials = round4(
+        Math.max(0, state.eastMaterials - WORLD_SIM_WALL_COST)
+      );
+      state.eastResources = round4(state.eastFood + state.eastMaterials);
+    }
+    raiseBorderWall(state, tile, faction);
+  }
+};
+
+/**
+ * Trusting agents walking near their own wall reconcile physicalized bias by
+ * opening a gate: the tile stops blocking out-group movement and the chronicle
+ * records the cooperation milestone.
+ */
+const gateReconciliationPass = (state: WorldSimState): void => {
+  for (const agent of state.agents) {
+    if (agent.outgroupTrust <= WORLD_SIM_GATE_TRUST_THRESHOLD) continue;
+    let best: WorldSimTile | null = null;
+    let bestDist = Number.POSITIVE_INFINITY;
+    for (const tile of state.tiles) {
+      if (tile.owner !== agent.faction || tile.building !== "wall") continue;
+      const distance = Math.hypot(tile.x - agent.x, tile.y - agent.y);
+      if (distance > WORLD_SIM_GATE_RADIUS + 1e-9) continue;
+      if (distance < bestDist - 1e-9) {
+        best = tile;
+        bestDist = distance;
+      }
+    }
+    if (!best) continue;
+    best.building = "gate";
+    best.burningUntilElapsed = 0;
+    best.scorch = round4(clamp01(best.scorch * 0.55));
+    best.fogDepth = Math.min(best.fogDepth, 0.12);
+    best.fogExposureTicks = 0;
+    best.erasedRecently = false;
+    appendChronicle(
+      state,
+      "cooperation",
+      `${agent.name} opens a gate in the ${agent.faction} wall at (${best.x},${best.y}).`
+    );
+  }
+};
+
+// ---------------------------------------------------------------------------
 // Upkeep, starvation & surplus growth
 // ---------------------------------------------------------------------------
+
+const pickOwnedBuildTile = (
+  state: WorldSimState,
+  faction: WorldSimFaction,
+  homeX: number,
+  central: boolean
+): WorldSimTile | null => {
+  const centerX = (state.width - 1) / 2;
+  const centerY = (state.height - 1) / 2;
+  let best: WorldSimTile | null = null;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (const tile of state.tiles) {
+    if (tile.owner !== faction) continue;
+    if (tile.building !== null && tile.building !== "ruin") continue;
+    if (tile.strength < TERRITORY_SKETCH_THRESHOLD) continue;
+    if (tile.x === 0 || tile.x === state.width - 1) continue;
+    if (
+      tile.playerInfluence === "wall" ||
+      tile.playerInfluence === "sluice_closed"
+    ) {
+      continue;
+    }
+    const inlandDist = Math.abs(tile.x - homeX);
+    const score = central
+      ? tile.roadWear * 2.5 -
+        (Math.abs(tile.x - centerX) + Math.abs(tile.y - centerY)) * 0.6 +
+        tile.strength
+      : tile.roadWear * 2 + inlandDist * 0.35 + tile.strength;
+    if (score > bestScore) {
+      bestScore = score;
+      best = tile;
+    }
+  }
+  return best;
+};
+
+const placeOwnedBuilding = (
+  state: WorldSimState,
+  tile: WorldSimTile,
+  building: ActiveWorldSimBuildingKind,
+  faction: WorldSimFaction
+): void => {
+  tile.building = building;
+  tile.burningUntilElapsed = 0;
+  tile.scorch = round4(clamp01(tile.scorch * 0.55));
+  clearFogAround(state, tile.x, tile.y, 1, 0.06);
+  if (building === "notice_board") {
+    const index = tile.y * state.width + tile.x;
+    state.boards[index] = {
+      tileIndex: index,
+      posts: [],
+      lastUpdatedTick: state.tick,
+    };
+  }
+  if (faction === "west") state.westBuildings += 1;
+  else state.eastBuildings += 1;
+  if (
+    building === "notice_board" ||
+    building === "town_hall" ||
+    building === "market"
+  ) {
+    const label =
+      building === "notice_board"
+        ? "A Notice Board"
+        : building === "town_hall"
+          ? "A Town Hall"
+          : "A Crossroads Market";
+    appendChronicle(
+      state,
+      "institution",
+      `${label} rises on the ${faction} bank at (${tile.x},${tile.y}).`
+    );
+  }
+};
 
 const upkeepAndGrowthPass = (
   state: WorldSimState,
@@ -2097,39 +4182,80 @@ const upkeepAndGrowthPass = (
       state.eastResources = afterUpkeep;
     }
 
-    // Autonomous building: spend materials to raise an inland depot/cottage.
+    // Autonomous building: friction can raise Notice Boards or Town Halls;
+    // otherwise spend materials on an inland depot/cottage.
     if (materials >= WORLD_SIM_BUILDING_COST) {
-      let bestBuildTile: WorldSimTile | null = null;
-      let bestBuildScore = Number.NEGATIVE_INFINITY;
-      for (const tile of state.tiles) {
-        if (tile.owner !== faction) continue;
-        if (tile.building !== null && tile.building !== "ruin") continue;
-        if (tile.strength < TERRITORY_SKETCH_THRESHOLD) continue;
-        if (tile.x === 0 || tile.x === state.width - 1) continue;
-        if (tile.playerInfluence === "wall" || tile.playerInfluence === "sluice_closed") {
-          continue;
-        }
-        const inlandDist = Math.abs(tile.x - homeX);
-        const score = tile.roadWear * 2 + inlandDist * 0.35 + tile.strength;
-        if (score > bestBuildScore) {
-          bestBuildScore = score;
-          bestBuildTile = tile;
+      const totalStaleTrips = factionAgents.reduce(
+        (sum, agent) => sum + agent.friction.staleInfoTrips,
+        0
+      );
+      const totalSoloBlocks = factionAgents.reduce(
+        (sum, agent) => sum + agent.friction.soloBlocks,
+        0
+      );
+      const hasHighSociability = factionAgents.some(
+        (agent) =>
+          agent.temperament.sociability >
+          WORLD_SIM_TOWN_HALL_SOCIABILITY_THRESHOLD
+      );
+      const hasNoticeBoard = state.tiles.some(
+        (tile) => tile.owner === faction && tile.building === "notice_board"
+      );
+      const hasTownHall = state.tiles.some(
+        (tile) => tile.owner === faction && tile.building === "town_hall"
+      );
+
+      let specialKind: ActiveWorldSimBuildingKind | null = null;
+      let specialTile: WorldSimTile | null = null;
+      if (
+        totalStaleTrips >= WORLD_SIM_NOTICE_BOARD_FRICTION_THRESHOLD &&
+        !hasNoticeBoard
+      ) {
+        const tile = pickOwnedBuildTile(state, faction, homeX, true);
+        if (tile) {
+          specialTile = tile;
+          specialKind = "notice_board";
         }
       }
-      if (bestBuildTile) {
+      if (
+        specialKind === null &&
+        totalSoloBlocks >= WORLD_SIM_TOWN_HALL_FRICTION_THRESHOLD &&
+        hasHighSociability &&
+        !hasTownHall
+      ) {
+        const tile = pickOwnedBuildTile(state, faction, homeX, true);
+        if (tile) {
+          specialTile = tile;
+          specialKind = "town_hall";
+        }
+      }
+
+      if (specialKind !== null && specialTile !== null) {
         materials = round4(materials - WORLD_SIM_BUILDING_COST);
-        const existingBldgs =
-          faction === "west" ? state.westBuildings : state.eastBuildings;
-        bestBuildTile.building = existingBldgs < 2 ? "depot" : "cottage";
-        clearFogAround(state, bestBuildTile.x, bestBuildTile.y, 1, 0.06);
+        placeOwnedBuilding(state, specialTile, specialKind, faction);
         if (faction === "west") {
-          state.westBuildings += 1;
           state.westMaterials = materials;
           state.westResources = round4(food + materials);
         } else {
-          state.eastBuildings += 1;
           state.eastMaterials = materials;
           state.eastResources = round4(food + materials);
+        }
+      } else {
+        const candidate = pickOwnedBuildTile(state, faction, homeX, false);
+        if (candidate) {
+          materials = round4(materials - WORLD_SIM_BUILDING_COST);
+          const existingBldgs =
+            faction === "west" ? state.westBuildings : state.eastBuildings;
+          const buildingKind: ActiveWorldSimBuildingKind =
+            existingBldgs < 2 ? "depot" : "cottage";
+          placeOwnedBuilding(state, candidate, buildingKind, faction);
+          if (faction === "west") {
+            state.westMaterials = materials;
+            state.westResources = round4(food + materials);
+          } else {
+            state.eastMaterials = materials;
+            state.eastResources = round4(food + materials);
+          }
         }
       }
     }
@@ -2169,19 +4295,26 @@ const upkeepAndGrowthPass = (
       continue;
     }
 
-    // Immigration / growth: surplus food + housing capacity attracts a newcomer.
+    // Immigration / growth: surplus food + housing capacity + owned land
+    // attracts a newcomer.
     const factionBuildings =
       faction === "west" ? state.westBuildings : state.eastBuildings;
-    const housingCap = Math.min(
-      WORLD_SIM_MAX_AGENTS_PER_FACTION,
-      4 + factionBuildings * 2
-    );
+    let ownedLandTiles = 0;
+    for (let i = 0; i < state.tiles.length; i += 1) {
+      const tile = state.tiles[i]!;
+      if (tile.owner === faction && tile.resource !== "water") {
+        ownedLandTiles += 1;
+      }
+    }
+    const housingCap = 4 + factionBuildings * 2;
+    const territoryCap = Math.max(4, Math.floor(ownedLandTiles / 2));
+    const populationCap = Math.min(housingCap, territoryCap);
     const spawnBudget = food >= WORLD_SIM_SPAWN_COST + WORLD_SIM_SPAWN_RESERVE
       ? "food"
       : afterUpkeep >= WORLD_SIM_SPAWN_COST + WORLD_SIM_SPAWN_RESERVE
         ? "total"
         : null;
-    if (spawnBudget !== null && factionAgents.length < housingCap) {
+    if (spawnBudget !== null && factionAgents.length < populationCap) {
       if (spawnBudget === "food") {
         food = round4(food - WORLD_SIM_SPAWN_COST);
       } else {
@@ -2239,6 +4372,115 @@ const upkeepAndGrowthPass = (
 };
 
 // ---------------------------------------------------------------------------
+// Organic invention discovery (Eureka)
+// ---------------------------------------------------------------------------
+
+const isNearMaterialResource = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  currentTile: WorldSimTile
+): boolean => {
+  if (isMaterialResource(agent.carriedResource)) return true;
+  if (isMaterialResource(currentTile.resource)) return true;
+  let near = false;
+  forEachNeighbor(
+    currentTile.x,
+    currentTile.y,
+    state.width,
+    state.height,
+    (_nx, _ny, nIndex) => {
+      if (isMaterialResource(state.tiles[nIndex]!.resource)) near = true;
+    }
+  );
+  return near;
+};
+
+const inventIfNew = (
+  state: WorldSimState,
+  agent: WorldSimAgent,
+  kind: InventionKind,
+  triggerReason: string
+): boolean => {
+  if (agent.inventions[kind]) return false;
+  const visibility = classifyInventionVisibility(agent);
+  addInventionKnowledge(
+    state,
+    agent,
+    kind,
+    "invented",
+    visibility,
+    agent.id
+  );
+  state.inventionsDiscoveredCount += 1;
+  appendChronicle(
+    state,
+    "invention",
+    `${agent.name} invented ${INVENTION_HEADLINE_PHRASES[kind]} ${triggerReason}.`
+  );
+  return true;
+};
+
+const inventionDiscoveryPass = (state: WorldSimState): void => {
+  for (const agent of state.agents) {
+    const currentTile = state.tiles[currentTileIndex(state, agent)]!;
+    const inFog = currentTile.fogDepth > TERRITORY_FOG_THRESHOLD;
+    if (
+      !agent.inventions.handcart &&
+      agent.friction.longHaulTrips >= 2 &&
+      agent.carriedResource !== null &&
+      agent.carriedAmount > 0 &&
+      currentTile.roadWear >= WORLD_SIM_WORN_ROAD_THRESHOLD
+    ) {
+      inventIfNew(
+        state,
+        agent,
+        "handcart",
+        "after hauling loads along a worn road"
+      );
+    }
+    if (
+      !agent.inventions.lantern_post &&
+      (inFog || state.season === "winter") &&
+      agent.friction.soloBlocks >= 1
+    ) {
+      inventIfNew(
+        state,
+        agent,
+        "lantern_post",
+        "to hold back the chill mist alone"
+      );
+    }
+    if (!agent.inventions.wayfinding && agent.friction.staleInfoTrips >= 2) {
+      const nearBoard = findNearbyNoticeBoard(state, agent) !== null;
+      if (
+        nearBoard ||
+        currentTile.roadWear >= WORLD_SIM_WORN_ROAD_THRESHOLD
+      ) {
+        inventIfNew(
+          state,
+          agent,
+          "wayfinding",
+          "to keep stale directions from wasting trips"
+        );
+      }
+    }
+    if (
+      !agent.inventions.sluice_craft &&
+      state.season === "high_water" &&
+      agent.friction.soloBlocks >= 1 &&
+      isNearMaterialResource(state, agent, currentTile)
+    ) {
+      inventIfNew(
+        state,
+        agent,
+        "sluice_craft",
+        "to manage rising water with timber and stone"
+      );
+    }
+  }
+};
+
+// ---------------------------------------------------------------------------
 // Stepping
 // ---------------------------------------------------------------------------
 
@@ -2263,15 +4505,18 @@ export const stepWorldSim = (
   // 3. Agent Sense -> Communicate -> Learn/Decide/Act.
   for (let i = 0; i < next.agents.length; i += 1) {
     const agent = next.agents[i]!;
-    senseAgent(
-      next,
-      agent,
-      starvedWater,
-      WORLD_SIM_PERCEPTION_RADIUS,
-      next.tick
-    );
+    const perceptionRadius =
+      WORLD_SIM_PERCEPTION_RADIUS *
+      getAgentInventionModifiers(agent).perceptionMultiplier;
+    senseAgent(next, agent, starvedWater, perceptionRadius, next.tick);
     enforceBeliefLimit(agent);
+    promoteGuardedSecrets(agent);
+    syncTraceSecretCount(agent);
+    decayRumors(agent);
   }
+
+  // 3a. Friction + local context can spark an organic Eureka discovery.
+  inventionDiscoveryPass(next);
 
   const complementarity = complementarityForSpecies(
     next.westSpecies,
@@ -2291,11 +4536,37 @@ export const stepWorldSim = (
       if (!sameFaction && !crossAllowed) continue;
       const aSnapshot = cloneBeliefs(a.beliefs);
       const bSnapshot = cloneBeliefs(b.beliefs);
-      const toATransfers = mergeBeliefs(bSnapshot, a);
-      const toBTransfers = mergeBeliefs(aSnapshot, b);
+      const aRumorSnapshot = a.rumors.map((rumor) => ({ ...rumor }));
+      const bRumorSnapshot = b.rumors.map((rumor) => ({ ...rumor }));
+      const aInventionSnapshot = cloneInventions(a.inventions);
+      const bInventionSnapshot = cloneInventions(b.inventions);
+      const toATransfers = mergeBeliefs(b, bSnapshot, a);
+      const toBTransfers = mergeBeliefs(a, aSnapshot, b);
+      const rumorsToA = propagateRumors(bRumorSnapshot, a);
+      const rumorsToB = propagateRumors(aRumorSnapshot, b);
+      const inventionsToA = shareInventions(
+        next,
+        b,
+        bInventionSnapshot,
+        a
+      );
+      const inventionsToB = shareInventions(
+        next,
+        a,
+        aInventionSnapshot,
+        b
+      );
       a.lastGossipTick = next.tick;
       b.lastGossipTick = next.tick;
-      if (toATransfers + toBTransfers > 0) {
+      if (
+        toATransfers +
+          toBTransfers +
+          rumorsToA +
+          rumorsToB +
+          inventionsToA +
+          inventionsToB >
+        0
+      ) {
         next.gossipExchanges += 1;
         enforceBeliefLimit(a);
         enforceBeliefLimit(b);
@@ -2309,12 +4580,16 @@ export const stepWorldSim = (
           b.faction === "west" ? next.westResources : next.eastResources;
         const aStarving = aStock <= 0.05;
         const bStarving = bStock <= 0.05;
+        const meetX = round4((a.x + b.x) * 0.5);
+        const meetY = round4((a.y + b.y) * 0.5);
 
         if (
           !aStarving &&
           !bStarving &&
           aStock > 0.25 &&
           bStock > 0.25 &&
+          a.outgroupTrust > TRUST_REFUSAL_THRESHOLD &&
+          b.outgroupTrust > TRUST_REFUSAL_THRESHOLD &&
           a.carriedResource !== null &&
           b.carriedResource !== null &&
           a.carriedResource !== b.carriedResource &&
@@ -2329,6 +4604,28 @@ export const stepWorldSim = (
           b.carriedResource = prevARes;
           b.carriedAmount = round4(clamp01(prevAAmt + 0.08));
           next.tradeExchanges += 1;
+          adjustOutgroupTrust(a, DIRECT_TRADE_TRUST);
+          adjustOutgroupTrust(b, DIRECT_TRADE_TRUST);
+          addRumor(a, {
+            id: `trade:${next.tick}:${i}:${j}:${a.id}`,
+            kind: "trade",
+            x: meetX,
+            y: meetY,
+            faction: b.faction,
+            tick: next.tick,
+            strength: 1,
+            source: a.id,
+          });
+          addRumor(b, {
+            id: `trade:${next.tick}:${i}:${j}:${b.id}`,
+            kind: "trade",
+            x: meetX,
+            y: meetY,
+            faction: a.faction,
+            tick: next.tick,
+            strength: 1,
+            source: b.id,
+          });
         } else if (aStarving && !bStarving && b.carriedAmount > 0.1) {
           const stolen = round4(Math.min(0.25, b.carriedAmount));
           b.carriedAmount = round4(clamp01(b.carriedAmount - stolen));
@@ -2338,6 +4635,30 @@ export const stepWorldSim = (
           }
           a.carriedAmount = round4(clamp01(a.carriedAmount + stolen));
           next.raidCount += 1;
+          raidNearbyBuilding(next, b.faction, meetX, meetY);
+          // Raider resents hoarding; victim fears raids. Bad news is stickier.
+          adjustOutgroupTrust(a, -DIRECT_HOARD_TRUST);
+          adjustOutgroupTrust(b, -DIRECT_RAID_TRUST);
+          addRumor(a, {
+            id: `hoard:${next.tick}:${i}:${j}:${a.id}`,
+            kind: "hoard",
+            x: meetX,
+            y: meetY,
+            faction: b.faction,
+            tick: next.tick,
+            strength: 0.9,
+            source: a.id,
+          });
+          addRumor(b, {
+            id: `raid:${next.tick}:${i}:${j}:${b.id}`,
+            kind: "raid",
+            x: meetX,
+            y: meetY,
+            faction: a.faction,
+            tick: next.tick,
+            strength: 1,
+            source: b.id,
+          });
         } else if (bStarving && !aStarving && a.carriedAmount > 0.1) {
           const stolen = round4(Math.min(0.25, a.carriedAmount));
           a.carriedAmount = round4(clamp01(a.carriedAmount - stolen));
@@ -2347,6 +4668,29 @@ export const stepWorldSim = (
           }
           b.carriedAmount = round4(clamp01(b.carriedAmount + stolen));
           next.raidCount += 1;
+          raidNearbyBuilding(next, a.faction, meetX, meetY);
+          adjustOutgroupTrust(b, -DIRECT_HOARD_TRUST);
+          adjustOutgroupTrust(a, -DIRECT_RAID_TRUST);
+          addRumor(b, {
+            id: `hoard:${next.tick}:${i}:${j}:${b.id}`,
+            kind: "hoard",
+            x: meetX,
+            y: meetY,
+            faction: a.faction,
+            tick: next.tick,
+            strength: 0.9,
+            source: b.id,
+          });
+          addRumor(a, {
+            id: `raid:${next.tick}:${i}:${j}:${a.id}`,
+            kind: "raid",
+            x: meetX,
+            y: meetY,
+            faction: b.faction,
+            tick: next.tick,
+            strength: 1,
+            source: a.id,
+          });
         }
       }
     }
@@ -2359,8 +4703,16 @@ export const stepWorldSim = (
   }
   for (const agent of next.agents) enforceBeliefLimit(agent);
 
+  // 3a. Town Hall proposals and collective project contributions.
+  communityInstitutionPass(next);
+
   // 3b. Upkeep, starvation decay, and surplus growth pass.
   upkeepAndGrowthPass(next, starvedWater, safeDt);
+
+  // 3c. Physicalized bias: trusting neighbors open gates, threatened
+  // factions raise border walls.
+  gateReconciliationPass(next);
+  wallEmergencePass(next);
 
   // 4. Derived signals pass.
   deriveSignals(next);

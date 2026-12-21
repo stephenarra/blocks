@@ -18,14 +18,17 @@ import type {
 import { createWatercolorComposer } from "./postprocess";
 import { disposeWashResources, washUniforms } from "./paint";
 import type { BuildingLifecycleState } from "./stateParts";
+import {
+  resolveStudioAssetId,
+  type StudioAssetId,
+} from "./studioAssets";
 
-export type StudioAssetId =
-  | "cottage"
-  | "rabbit"
-  | "badger"
-  | "fox"
-  | "mouse"
-  | "otter";
+export {
+  DEFAULT_STUDIO_ASSET_ID,
+  resolveStudioAssetId,
+  STUDIO_ASSET_IDS,
+} from "./studioAssets";
+export type { StudioAssetId } from "./studioAssets";
 
 export interface StudioAssetInstance {
   group: THREE.Group;
@@ -127,20 +130,15 @@ export const STUDIO_ASSETS: Record<StudioAssetId, StudioAssetDefinition> = {
   },
 };
 
-export const STUDIO_ASSET_LIST: Array<{ id: StudioAssetId; label: string }> =
-  (Object.keys(STUDIO_ASSETS) as StudioAssetId[]).map((id) => ({
-    id,
-    label: STUDIO_ASSETS[id].label,
-  }));
-
-export const DEFAULT_STUDIO_ASSET_ID: StudioAssetId = "cottage";
-
-export function resolveStudioAssetId(id?: string | null): StudioAssetId {
-  if (id && Object.prototype.hasOwnProperty.call(STUDIO_ASSETS, id)) {
-    return id as StudioAssetId;
-  }
-  return DEFAULT_STUDIO_ASSET_ID;
-}
+export const STUDIO_ASSET_LIST: Array<{
+  id: StudioAssetId;
+  label: string;
+  kind: StudioAssetDefinition["kind"];
+}> = (Object.keys(STUDIO_ASSETS) as StudioAssetId[]).map((id) => ({
+  id,
+  label: STUDIO_ASSETS[id].label,
+  kind: STUDIO_ASSETS[id].kind,
+}));
 
 export interface HeroStudioApi {
   setAsset(id: StudioAssetId): void;
@@ -176,12 +174,13 @@ export function mountHeroStudio(
 ): HeroStudioApi {
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
+    alpha: false,
     preserveDrawingBuffer: true,
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
+  renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
 
@@ -205,6 +204,7 @@ export function mountHeroStudio(
   // Warm directional sun from front-left-high with crisp soft shadows.
   const sunLight = new THREE.DirectionalLight(DAY_SUN.getHex(), 2.1);
   sunLight.position.set(-3.2, 6.2, 4.8);
+  washUniforms.uSunDir.value.copy(sunLight.position).normalize();
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(2048, 2048);
   const shadowCam = sunLight.shadow.camera;

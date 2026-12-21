@@ -1,8 +1,7 @@
 /**
  * Pooled ambient details for the clean watercolor village engine: darting
- * brook fish, riverbank frogs, passing V-formation bird flocks, lantern moths
- * circling warm buildings, and a 48-slot ring buffer of material-specific
- * ground footprints left behind by moving actors.
+ * brook fish, riverbank frogs, passing V-formation bird flocks, and lantern
+ * moths circling warm buildings.
  *
  * Plain Three.js, zero React. Every geometry, material, and instance pool is
  * allocated once (or on world rebuild) and disposed together in `dispose()`.
@@ -15,7 +14,6 @@ import { TILE_SIZE, gridToWorld, sampleTerrainHeight } from "./buildings";
 import { resolveWorld, type VillagePlan } from "./resolve";
 import {
   coordKey,
-  type TerrainKind,
   type VillageWorld,
   type VillageWorldState,
 } from "./world";
@@ -27,28 +25,18 @@ export const AMBIENT_FLOCK_MAX = 3;
 export const AMBIENT_BIRDS_PER_FLOCK = 5;
 export const AMBIENT_BIRD_POOL = AMBIENT_FLOCK_MAX * AMBIENT_BIRDS_PER_FLOCK;
 export const AMBIENT_MOTH_POOL = 16;
-export const MAX_FOOTPRINTS = 48;
 export const MOTION_POSE_FPS = 12;
 
 export const AMBIENT_FISH_COLOR = "#34586a";
 export const AMBIENT_FROG_COLOR = "#6f8c56";
 export const AMBIENT_BIRD_COLOR = "#3f3a36";
 export const AMBIENT_MOTH_COLOR = "#ffe3a4";
-export const FOOTPRINT_MUD_COLOR = "#5a4636";
-export const FOOTPRINT_GRASS_COLOR = "#6f8254";
-export const FOOTPRINT_COBBLE_COLOR = "#b8aa96";
 
 const FISH_SURFACE_Y = -0.038;
-const BRIDGE_DECK_Y = 0.16;
 const FROG_HOP_WINDOW = 0.26;
 const FLOCK_DUTY = 0.62;
 const FLOCK_SPACING_BACK = 0.46;
 const FLOCK_SPACING_SIDE = 0.36;
-const FOOTPRINT_STEP_DISTANCE = 0.36;
-const FOOTPRINT_SIDE_OFFSET = 0.052;
-const FOOTPRINT_FADE_START = 0.55;
-const FOOTPRINT_GROUND_LIFT = 0.02;
-const AGENT_TRACK_POOL = 64;
 const TAU = Math.PI * 2;
 
 const CARDINAL_OFFSETS: ReadonlyArray<readonly [number, number]> = [
@@ -80,203 +68,6 @@ function onTwos(
   const safeFps = fps > 0 ? fps : MOTION_POSE_FPS;
   const safeTime = Number.isFinite(seconds) ? seconds : 0;
   return Math.floor(safeTime * safeFps + phase) / safeFps;
-}
-
-// --- Footprint materials, ring buffer & fade curve -------------------------
-
-export type FootprintSurface = "mud" | "grass" | "cobble";
-
-export interface FootprintSurfaceStyle {
-  readonly surface: FootprintSurface;
-  readonly colorHex: string;
-  /** Seconds before the decal has completely faded. */
-  readonly lifetime: number;
-  readonly opacity: number;
-  readonly scale: number;
-  readonly wet: boolean;
-}
-
-const MUD_STYLE: FootprintSurfaceStyle = Object.freeze({
-  surface: "mud",
-  colorHex: FOOTPRINT_MUD_COLOR,
-  lifetime: 8.5,
-  opacity: 0.5,
-  scale: 1.16,
-  wet: true,
-});
-
-const GRASS_STYLE: FootprintSurfaceStyle = Object.freeze({
-  surface: "grass",
-  colorHex: FOOTPRINT_GRASS_COLOR,
-  lifetime: 4.2,
-  opacity: 0.34,
-  scale: 1.0,
-  wet: false,
-});
-
-const COBBLE_STYLE: FootprintSurfaceStyle = Object.freeze({
-  surface: "cobble",
-  colorHex: FOOTPRINT_COBBLE_COLOR,
-  lifetime: 2.1,
-  opacity: 0.3,
-  scale: 0.92,
-  wet: false,
-});
-
-/**
- * Classifies a cell into its watercolor footprint material. Paths read as dry
- * cobble/dust, cells near water or sandy banks as damp umber mud, and dry
- * meadow/hill as soft pressed grass. Returns a frozen style constant so
- * callers allocate nothing.
- */
-export function classifyFootprintSurface(
-  terrain: TerrainKind,
-  hasPath: boolean,
-  nearWater: boolean
-): FootprintSurfaceStyle {
-  if (hasPath) return COBBLE_STYLE;
-  if (terrain === "water" || terrain === "bank" || nearWater) return MUD_STYLE;
-  return GRASS_STYLE;
-}
-
-export interface FootprintSpawn {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  terrain: TerrainKind;
-  hasPath: boolean;
-  nearWater: boolean;
-  bornAt: number;
-  scale?: number;
-  side?: 1 | -1;
-}
-
-export interface FootprintSlot {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-  surface: FootprintSurface;
-  colorHex: string;
-  bornAt: number;
-  lifetime: number;
-  baseOpacity: number;
-  scale: number;
-  side: 1 | -1;
-  seed: number;
-  generation: number;
-}
-
-export interface FootprintBuffer {
-  readonly max: number;
-  readonly slots: FootprintSlot[];
-  cursor: number;
-  count: number;
-  pushes: number;
-}
-
-function createFootprintSlot(): FootprintSlot {
-  return {
-    x: 0,
-    y: 0,
-    z: 0,
-    yaw: 0,
-    surface: "grass",
-    colorHex: FOOTPRINT_GRASS_COLOR,
-    bornAt: -Infinity,
-    lifetime: 0,
-    baseOpacity: 0,
-    scale: 1,
-    side: 1,
-    seed: 0,
-    generation: 0,
-  };
-}
-
-export function createFootprintBuffer(
-  max: number = MAX_FOOTPRINTS
-): FootprintBuffer {
-  const capacity = Math.max(
-    1,
-    Math.min(
-      MAX_FOOTPRINTS,
-      Number.isFinite(max) ? Math.floor(max) : MAX_FOOTPRINTS
-    )
-  );
-  return {
-    max: capacity,
-    slots: Array.from({ length: capacity }, createFootprintSlot),
-    cursor: 0,
-    count: 0,
-    pushes: 0,
-  };
-}
-
-/**
- * Writes a footprint into the next ring-buffer slot (evicting the oldest slot
- * when full) and returns that reused slot. Performs zero allocation.
- */
-export function pushFootprint(
-  buffer: FootprintBuffer,
-  spawn: FootprintSpawn
-): FootprintSlot {
-  const style = classifyFootprintSurface(
-    spawn.terrain,
-    spawn.hasPath,
-    spawn.nearWater
-  );
-  const slot = buffer.slots[buffer.cursor]!;
-  buffer.cursor += 1;
-  if (buffer.cursor >= buffer.max) buffer.cursor = 0;
-  buffer.pushes += 1;
-  if (buffer.count < buffer.max) buffer.count += 1;
-
-  const x = Number.isFinite(spawn.x) ? spawn.x : 0;
-  const y = Number.isFinite(spawn.y) ? spawn.y : 0;
-  const z = Number.isFinite(spawn.z) ? spawn.z : 0;
-  const yaw = Number.isFinite(spawn.yaw) ? spawn.yaw : 0;
-  const bornAt = Number.isFinite(spawn.bornAt) ? spawn.bornAt : 0;
-  const scale =
-    spawn.scale !== undefined &&
-    Number.isFinite(spawn.scale) &&
-    spawn.scale > 0
-      ? spawn.scale
-      : 1;
-
-  slot.x = x;
-  slot.y = y;
-  slot.z = z;
-  slot.yaw = yaw;
-  slot.surface = style.surface;
-  slot.colorHex = style.colorHex;
-  slot.bornAt = bornAt;
-  slot.lifetime = style.lifetime;
-  slot.baseOpacity = style.opacity;
-  slot.scale = style.scale * scale;
-  slot.side = spawn.side === -1 ? -1 : 1;
-  slot.generation = buffer.pushes;
-  const hash =
-    Math.sin(x * 12.9898 + z * 78.233 + buffer.pushes * 37.719) * 43758.5453;
-  slot.seed = hash - Math.floor(hash);
-  return slot;
-}
-
-/**
- * Pure fade curve for one footprint decal at simulation `time`: full base
- * opacity until `FOOTPRINT_FADE_START`, then a smooth fade to zero at
- * `lifetime`. Expired, unborn, and non-finite samples return 0.
- */
-export function footprintOpacity(slot: FootprintSlot, time: number): number {
-  if (!Number.isFinite(time) || slot.lifetime <= 0) return 0;
-  const age = time - slot.bornAt;
-  if (!Number.isFinite(age) || age < 0) return 0;
-  if (age >= slot.lifetime) return 0;
-  const fadeStart = slot.lifetime * FOOTPRINT_FADE_START;
-  if (age <= fadeStart) return slot.baseOpacity;
-  const t = (age - fadeStart) / (slot.lifetime - fadeStart);
-  const fade = 1 - t * t * (3 - 2 * t);
-  return slot.baseOpacity * fade;
 }
 
 // --- Fish & flock motion helpers -------------------------------------------
@@ -568,77 +359,12 @@ export function createAmbientLifeResources(): AmbientLifeResources {
   };
 }
 
-export interface FootprintResources {
-  geometry: THREE.PlaneGeometry;
-  materials: THREE.MeshBasicMaterial[];
-  dispose: () => void;
-}
-
-/**
- * One shared ground quad + a pooled set of soft transparent materials. Each
- * slot owns its material so per-decal opacity can fade independently while
- * sharing a single geometry.
- */
-export function createFootprintResources(
-  max: number = MAX_FOOTPRINTS
-): FootprintResources {
-  const capacity = Math.max(
-    1,
-    Math.min(
-      MAX_FOOTPRINTS,
-      Number.isFinite(max) ? Math.floor(max) : MAX_FOOTPRINTS
-    )
-  );
-  const geometry = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
-  const materials = Array.from(
-    { length: capacity },
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: FOOTPRINT_GRASS_COLOR,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -2,
-        polygonOffsetUnits: -2,
-        side: THREE.DoubleSide,
-      })
-  );
-  let disposed = false;
-  return {
-    geometry,
-    materials,
-    dispose() {
-      if (disposed) return;
-      disposed = true;
-      geometry.dispose();
-      for (let i = 0; i < materials.length; i += 1) materials[i]!.dispose();
-    },
-  };
-}
-
 // --- Scene layer ------------------------------------------------------------
 
 export type AmbientWorldSource = VillageWorldState | VillageWorld;
 
-export interface AmbientActor {
-  /** Stable identity used to track stride distance across frames. */
-  id?: string | number;
-  x: number;
-  y?: number;
-  z: number;
-  heading?: number;
-  /** Optional footprint size multiplier (e.g. species scale). */
-  scale?: number;
-}
-
 export interface AmbientDetails {
-  update(
-    dt: number,
-    elapsed: number,
-    duskFactor: number,
-    actors?: readonly AmbientActor[]
-  ): void;
+  update(dt: number, elapsed: number, duskFactor: number): void;
   rebuild(world: AmbientWorldSource): void;
   dispose(): void;
 }
@@ -674,22 +400,10 @@ interface MothOrbitSpec {
 }
 
 interface AmbientLayout {
-  state: VillageWorldState;
-  size: number;
-  offset: number;
-  pathGrid: Uint8Array;
-  nearWaterGrid: Uint8Array;
   fishOrbits: FishOrbit[];
   frogSpots: FrogSpotSpec[];
   flockConfigs: FlockFlightConfig[];
   mothOrbits: MothOrbitSpec[];
-}
-
-interface AgentTrack {
-  lastX: number;
-  lastZ: number;
-  accum: number;
-  side: 1 | -1;
 }
 
 function readWorldState(source: AmbientWorldSource): VillageWorldState {
@@ -709,31 +423,6 @@ function buildLayout(state: VillageWorldState): AmbientLayout {
     const path = plan.paths[i]!;
     if (path.x < 0 || path.z < 0 || path.x >= size || path.z >= size) continue;
     pathGrid[path.z * size + path.x] = 1;
-  }
-
-  const nearWaterGrid = new Uint8Array(size * size);
-  for (let z = 0; z < size; z += 1) {
-    const row = state.terrain[z];
-    if (!row) continue;
-    for (let x = 0; x < size; x += 1) {
-      const cell = row[x];
-      if (!cell) continue;
-      const index = z * size + x;
-      let nearWater = cell.kind === "bank";
-      if (!nearWater && cell.kind !== "water") {
-        for (let n = 0; n < CARDINAL_OFFSETS.length; n += 1) {
-          const step = CARDINAL_OFFSETS[n]!;
-          const nx = x + step[0];
-          const nz = z + step[1];
-          if (nx < 0 || nz < 0 || nx >= size || nz >= size) continue;
-          if (state.terrain[nz]?.[nx]?.kind === "water") {
-            nearWater = true;
-            break;
-          }
-        }
-      }
-      nearWaterGrid[index] = nearWater ? 1 : 0;
-    }
   }
 
   const brookSpots: AnchorPoint[] = [];
@@ -900,11 +589,6 @@ function buildLayout(state: VillageWorldState): AmbientLayout {
   }
 
   return {
-    state,
-    size,
-    offset,
-    pathGrid,
-    nearWaterGrid,
     fishOrbits,
     frogSpots,
     flockConfigs,
@@ -928,12 +612,9 @@ export function createAmbientDetails(
   birdRoot.name = "ambient-bird-flocks";
   const mothRoot = new THREE.Group();
   mothRoot.name = "ambient-lantern-moths";
-  const footprintRoot = new THREE.Group();
-  footprintRoot.name = "ambient-footprints";
-  group.add(fishRoot, frogRoot, birdRoot, mothRoot, footprintRoot);
+  group.add(fishRoot, frogRoot, birdRoot, mothRoot);
 
   const resources = createAmbientLifeResources();
-  const footprintResources = createFootprintResources(MAX_FOOTPRINTS);
 
   const fishMesh = new THREE.InstancedMesh(
     resources.fishGeometry,
@@ -983,45 +664,6 @@ export function createAmbientDetails(
   mothMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mothRoot.add(mothMesh);
 
-  const footprintMeshes: THREE.Mesh[] = [];
-  for (let i = 0; i < MAX_FOOTPRINTS; i += 1) {
-    const mesh = new THREE.Mesh(
-      footprintResources.geometry,
-      footprintResources.materials[i]!
-    );
-    mesh.name = `ambient-footprint-${i}`;
-    mesh.visible = false;
-    mesh.renderOrder = 3;
-    mesh.frustumCulled = false;
-    footprintRoot.add(mesh);
-    footprintMeshes.push(mesh);
-  }
-
-  const footprintBuffer = createFootprintBuffer(MAX_FOOTPRINTS);
-  const renderedGeneration = new Int32Array(MAX_FOOTPRINTS);
-  const palette = {
-    mud: new THREE.Color(FOOTPRINT_MUD_COLOR),
-    grass: new THREE.Color(FOOTPRINT_GRASS_COLOR),
-    cobble: new THREE.Color(FOOTPRINT_COBBLE_COLOR),
-  };
-  const tracks = new Map<string | number, AgentTrack>();
-  const trackPool: AgentTrack[] = Array.from(
-    { length: AGENT_TRACK_POOL },
-    () => ({ lastX: 0, lastZ: 0, accum: 0, side: 1 as 1 | -1 })
-  );
-  let trackPoolCursor = 0;
-  const spawnScratch: FootprintSpawn = {
-    x: 0,
-    y: 0,
-    z: 0,
-    yaw: 0,
-    terrain: "meadow",
-    hasPath: false,
-    nearWater: false,
-    bornAt: 0,
-    scale: 1,
-    side: 1,
-  };
   const dummy = new THREE.Object3D();
   const fishScratch: FishPose = {
     x: 0,
@@ -1048,22 +690,6 @@ export function createAmbientDetails(
     if (disposed) return;
     layout = buildLayout(readWorldState(nextWorld));
 
-    footprintBuffer.cursor = 0;
-    footprintBuffer.count = 0;
-    footprintBuffer.pushes = 0;
-    for (let i = 0; i < MAX_FOOTPRINTS; i += 1) {
-      const slot = footprintBuffer.slots[i]!;
-      slot.bornAt = -Infinity;
-      slot.lifetime = 0;
-      slot.generation = 0;
-      renderedGeneration[i] = 0;
-      const mesh = footprintMeshes[i]!;
-      mesh.visible = false;
-      footprintResources.materials[i]!.opacity = 0;
-    }
-    tracks.clear();
-    trackPoolCursor = 0;
-
     fishMesh.count = 0;
     frogMesh.count = 0;
     birdMesh.count = 0;
@@ -1073,8 +699,7 @@ export function createAmbientDetails(
   const update = (
     _dt: number,
     elapsed: number,
-    duskFactor: number,
-    actors?: readonly AmbientActor[]
+    duskFactor: number
   ): void => {
     if (disposed || !layout) return;
     const time = Number.isFinite(elapsed) ? elapsed : 0;
@@ -1195,137 +820,6 @@ export function createAmbientDetails(
       mothMesh.setMatrixAt(i, dummy.matrix);
     }
     if (activeMoths > 0) mothMesh.instanceMatrix.needsUpdate = true;
-
-    // Material-specific footprints from moving actors.
-    const state = layout.state;
-    const size = layout.size;
-    const offset = layout.offset;
-    const pathGrid = layout.pathGrid;
-    const nearWaterGrid = layout.nearWaterGrid;
-
-    if (actors) {
-      for (let actorIndex = 0; actorIndex < actors.length; actorIndex += 1) {
-        const actor = actors[actorIndex]!;
-        if (!actor) continue;
-        const ax = Number.isFinite(actor.x) ? actor.x : 0;
-        const az = Number.isFinite(actor.z) ? actor.z : 0;
-        const key = actor.id !== undefined ? actor.id : -1 - actorIndex;
-        let track = tracks.get(key);
-        if (!track) {
-          if (trackPoolCursor >= trackPool.length) continue;
-          track = trackPool[trackPoolCursor]!;
-          trackPoolCursor += 1;
-          track.lastX = ax;
-          track.lastZ = az;
-          track.accum = 0;
-          track.side = 1;
-          tracks.set(key, track);
-          continue;
-        }
-
-        const dx = ax - track.lastX;
-        const dz = az - track.lastZ;
-        const distSq = dx * dx + dz * dz;
-        if (!Number.isFinite(distSq) || distSq > 2.25) {
-          track.lastX = ax;
-          track.lastZ = az;
-          track.accum = 0;
-          continue;
-        }
-        if (distSq < 1e-8) continue;
-        const dist = Math.sqrt(distSq);
-        track.lastX = ax;
-        track.lastZ = az;
-        track.accum += dist;
-        let spawned = 0;
-        const ux = dx / dist;
-        const uz = dz / dist;
-        while (
-          track.accum >= FOOTPRINT_STEP_DISTANCE &&
-          spawned < 2
-        ) {
-          track.accum -= FOOTPRINT_STEP_DISTANCE;
-          spawned += 1;
-          const side = track.side;
-          track.side = side === 1 ? -1 : 1;
-          const px = ax + -uz * FOOTPRINT_SIDE_OFFSET * side;
-          const pz = az + ux * FOOTPRINT_SIDE_OFFSET * side;
-          const gx = Math.round((px + offset) / TILE_SIZE);
-          const gz = Math.round((pz + offset) / TILE_SIZE);
-          if (gx < 0 || gz < 0 || gx >= size || gz >= size) continue;
-          const cell = state.terrain[gz]?.[gx];
-          if (!cell) continue;
-          const cellIndex = gz * size + gx;
-          const hasPath = pathGrid[cellIndex] === 1;
-          if (cell.kind === "water" && !hasPath) continue;
-          const nearWater = nearWaterGrid[cellIndex] === 1;
-
-          // Sample the exact rendered terrain surface (same continuous
-          // heightfield as the mesh and critter feet) at the footprint point.
-          let ground: number;
-          if (cell.kind === "water") {
-            ground = BRIDGE_DECK_Y;
-          } else {
-            const sx = Math.min(
-              Math.max((px + offset) / TILE_SIZE, 0),
-              size - 1
-            );
-            const sz = Math.min(
-              Math.max((pz + offset) / TILE_SIZE, 0),
-              size - 1
-            );
-            ground = sampleTerrainHeight(state, sx, sz);
-          }
-
-          const actorScale =
-            actor.scale !== undefined &&
-            Number.isFinite(actor.scale) &&
-            actor.scale > 0
-              ? actor.scale
-              : 1;
-          spawnScratch.x = px;
-          spawnScratch.y = ground + FOOTPRINT_GROUND_LIFT;
-          spawnScratch.z = pz;
-          spawnScratch.yaw =
-            actor.heading !== undefined && Number.isFinite(actor.heading)
-              ? actor.heading
-              : Math.atan2(ux, uz);
-          spawnScratch.terrain = cell.kind;
-          spawnScratch.hasPath = hasPath;
-          spawnScratch.nearWater = nearWater;
-          spawnScratch.bornAt = time;
-          spawnScratch.scale = actorScale;
-          spawnScratch.side = side;
-          pushFootprint(footprintBuffer, spawnScratch);
-        }
-      }
-    }
-
-    for (let i = 0; i < MAX_FOOTPRINTS; i += 1) {
-      const slot = footprintBuffer.slots[i]!;
-      const mesh = footprintMeshes[i]!;
-      const opacity = footprintOpacity(slot, time);
-      if (opacity <= 0.001) {
-        if (mesh.visible) mesh.visible = false;
-        continue;
-      }
-      const material = footprintResources.materials[i]!;
-      if (renderedGeneration[i] !== slot.generation) {
-        renderedGeneration[i] = slot.generation;
-        material.color.copy(palette[slot.surface]);
-      }
-      mesh.visible = true;
-      material.opacity = opacity;
-      mesh.position.set(slot.x, slot.y, slot.z);
-      mesh.rotation.y = slot.yaw + slot.side * 0.07;
-      const spread =
-        0.9 + 0.1 * (opacity / Math.max(0.001, slot.baseOpacity));
-      mesh.scale.set(
-        0.09 * slot.scale * spread,
-        1,
-        0.17 * slot.scale * spread
-      );
-    }
   };
 
   const dispose = (): void => {
@@ -1333,18 +827,14 @@ export function createAmbientDetails(
     disposed = true;
     group.removeFromParent();
     resources.dispose();
-    footprintResources.dispose();
     fishMesh.dispose();
     frogMesh.dispose();
     birdMesh.dispose();
     mothMesh.dispose();
-    footprintMeshes.length = 0;
-    tracks.clear();
     fishRoot.clear();
     frogRoot.clear();
     birdRoot.clear();
     mothRoot.clear();
-    footprintRoot.clear();
     group.clear();
     layout = null;
   };

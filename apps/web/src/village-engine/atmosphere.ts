@@ -1,8 +1,7 @@
 /**
  * Ambient nature layer for the clean watercolor storybook village engine:
- * paper-fold swallows gliding above the island, garden butterflies fluttering
- * low over the flower beds, dusk fireflies drifting over meadow and bank
- * cells, and a soft, slowly wandering wind.
+ * paper-fold swallows gliding above the island, dusk fireflies drifting over
+ * meadow and bank cells, and a soft, slowly wandering wind.
  *
  * Plain Three.js, zero React. Every geometry and material is allocated once in
  * `createAtmosphereLayer` and disposed together in `dispose()`.
@@ -12,6 +11,14 @@ import * as THREE from "three";
 
 import { TILE_SIZE, gridToWorld } from "./buildings";
 import type { VillagePlan } from "./resolve";
+import {
+  DEFAULT_VILLAGE_SEASON,
+  SEASON_WIND_SCALE,
+  createSeasonBlend,
+  stepSeasonBlend,
+  type SeasonBlend,
+  type VillageSeason,
+} from "./seasonVisuals";
 import { GRID_SIZE } from "./world";
 import type { VillageWorldState } from "./world";
 
@@ -29,18 +36,20 @@ export interface AtmosphereLayer {
   wind: WindState;
   duskFactor: number;
   sync(world: VillageWorldState, plan: VillagePlan): void;
-  update(dt: number, elapsed: number, targetDusk: boolean): void;
+  update(
+    dt: number,
+    elapsed: number,
+    targetDusk: boolean,
+    season?: VillageSeason
+  ): void;
   dispose(): void;
 }
 
 const SWALLOW_COUNT = 5;
-const BUTTERFLY_COUNT = 8;
 const FIREFLY_COUNT = 22;
 
 const SWALLOW_SLATE = "#4f5d6b";
 const SWALLOW_CREAM = "#f2eadc";
-const BUTTERFLY_OCHRE = "#e8b85c";
-const BUTTERFLY_PERIWINKLE = "#8fa8c8";
 const FIREFLY_AMBER = "#ffd97d";
 
 const FIREFLY_DAY_THRESHOLD = 0.2;
@@ -61,19 +70,6 @@ interface Swallow {
   flapSpeed: number;
   bobSpeed: number;
   bobPhase: number;
-}
-
-interface Butterfly {
-  root: THREE.Group;
-  wingLeft: THREE.Mesh;
-  wingRight: THREE.Mesh;
-  phase: number;
-  speed: number;
-  radius: number;
-  flapSpeed: number;
-  anchorX: number;
-  anchorY: number;
-  anchorZ: number;
 }
 
 interface Firefly {
@@ -108,11 +104,9 @@ export function createAtmosphereLayer(
 
   const swallowsRoot = new THREE.Group();
   swallowsRoot.name = "atmosphere-swallows";
-  const butterfliesRoot = new THREE.Group();
-  butterfliesRoot.name = "atmosphere-butterflies";
   const firefliesRoot = new THREE.Group();
   firefliesRoot.name = "atmosphere-fireflies";
-  group.add(swallowsRoot, butterfliesRoot, firefliesRoot);
+  group.add(swallowsRoot, firefliesRoot);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -143,24 +137,6 @@ export function createAtmosphereLayer(
       metalness: 0,
     })
   );
-  const butterflyOchreMaterial = trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: BUTTERFLY_OCHRE,
-      roughness: 0.95,
-      metalness: 0,
-      side: THREE.DoubleSide,
-      flatShading: true,
-    })
-  );
-  const butterflyPeriwinkleMaterial = trackMaterial(
-    new THREE.MeshStandardMaterial({
-      color: BUTTERFLY_PERIWINKLE,
-      roughness: 0.95,
-      metalness: 0,
-      side: THREE.DoubleSide,
-      flatShading: true,
-    })
-  );
 
   // Swallow wing: a tiny swept triangle in the XZ plane extending along +X.
   const swallowWingGeometry = trackGeometry(new THREE.BufferGeometry());
@@ -178,22 +154,6 @@ export function createAtmosphereLayer(
   const swallowBellyGeometry = trackGeometry(
     new THREE.SphereGeometry(0.042, 6, 5)
   );
-
-  // Butterfly wing: a softly folded paper shape (forewing + hindwing).
-  const butterflyWingGeometry = trackGeometry(new THREE.BufferGeometry());
-  butterflyWingGeometry.setAttribute(
-    "position",
-    new THREE.Float32BufferAttribute(
-      [
-        0, 0, 0.06, 0.15, 0.01, 0.11, 0.17, 0.005, 0.01, 0.11, 0, -0.09, 0, 0,
-        -0.06,
-      ],
-      3
-    )
-  );
-  butterflyWingGeometry.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4]);
-  butterflyWingGeometry.computeVertexNormals();
-  butterflyWingGeometry.computeBoundingSphere();
 
   const fireflyGeometry = trackGeometry(
     new THREE.SphereGeometry(FIREFLY_RADIUS, 8, 6)
@@ -253,41 +213,6 @@ export function createAtmosphereLayer(
     });
   }
 
-  // --- Garden butterflies (up to 8) ----------------------------------------
-  const butterflies: Butterfly[] = [];
-  for (let i = 0; i < BUTTERFLY_COUNT; i += 1) {
-    const root = new THREE.Group();
-    root.name = `atmosphere-butterfly-${i}`;
-    root.rotation.order = "YXZ";
-
-    const wingMaterial =
-      i % 2 === 0 ? butterflyOchreMaterial : butterflyPeriwinkleMaterial;
-    const wingRight = new THREE.Mesh(butterflyWingGeometry, wingMaterial);
-    const wingLeft = new THREE.Mesh(butterflyWingGeometry, wingMaterial);
-    wingLeft.scale.x = -1;
-    root.add(wingRight, wingLeft);
-
-    const initialAngle = i * GOLDEN_ANGLE + 0.6;
-    const initialSpread = 0.7 + (i % 4) * 0.3;
-    const anchorX = Math.cos(initialAngle) * initialSpread;
-    const anchorZ = Math.sin(initialAngle) * initialSpread;
-    root.position.set(anchorX, 0.55, anchorZ);
-
-    butterfliesRoot.add(root);
-    butterflies.push({
-      root,
-      wingLeft,
-      wingRight,
-      phase: i * 1.9 + 0.4,
-      speed: 0.5 + (i % 5) * 0.09,
-      radius: 0.14 + (i % 4) * 0.035,
-      flapSpeed: 13 + (i % 4) * 1.6,
-      anchorX,
-      anchorY: 0,
-      anchorZ,
-    });
-  }
-
   // --- Dusk fireflies (22) -------------------------------------------------
   const fireflies: Firefly[] = [];
   for (let i = 0; i < FIREFLY_COUNT; i += 1) {
@@ -326,80 +251,19 @@ export function createAtmosphereLayer(
   let orbitSpan = worldSize * TILE_SIZE;
   let islandCenterX = 0;
   let islandCenterZ = 0;
-  let meadowCenterX = 0;
-  let meadowCenterY = 0;
-  let meadowCenterZ = 0;
 
   // Reused scratch buffers for deterministic firefly anchor selection.
   const fireflyRanks = new Int32Array(FIREFLY_COUNT);
   const fireflyJitterX = new Float32Array(FIREFLY_COUNT);
   const fireflyJitterZ = new Float32Array(FIREFLY_COUNT);
 
-  const sync = (world: VillageWorldState, plan: VillagePlan): void => {
+  const sync = (world: VillageWorldState, _plan: VillagePlan): void => {
     const size = world.size;
     orbitSpan = size * TILE_SIZE;
 
     const center = gridToWorld((size - 1) / 2, (size - 1) / 2, size, 0);
     islandCenterX = center[0];
     islandCenterZ = center[2];
-
-    // Find the village's meadow centre (fallback for butterflies pre-garden).
-    let meadowSumX = 0;
-    let meadowSumZ = 0;
-    let meadowCount = 0;
-    for (let z = 0; z < size; z += 1) {
-      const row = world.terrain[z];
-      if (!row) continue;
-      for (let x = 0; x < size; x += 1) {
-        const cell = row[x];
-        if (cell?.kind !== "meadow") continue;
-        meadowSumX += x;
-        meadowSumZ += z;
-        meadowCount += 1;
-      }
-    }
-    if (meadowCount > 0) {
-      const meadow = gridToWorld(
-        meadowSumX / meadowCount,
-        meadowSumZ / meadowCount,
-        size,
-        0
-      );
-      meadowCenterX = meadow[0];
-      meadowCenterY = meadow[1];
-      meadowCenterZ = meadow[2];
-    } else {
-      meadowCenterX = islandCenterX;
-      meadowCenterY = 0;
-      meadowCenterZ = islandCenterZ;
-    }
-
-    // Butterflies re-anchor over garden beds, or over the meadow centre.
-    const gardens = plan.gardens;
-    for (let i = 0; i < BUTTERFLY_COUNT; i += 1) {
-      const butterfly = butterflies[i]!;
-      if (gardens.length > 0) {
-        const garden = gardens[i % gardens.length]!;
-        const position = gridToWorld(
-          garden.x,
-          garden.z,
-          size,
-          garden.elevation
-        );
-        const gardenAngle = ((garden.seed % 1024) / 1024) * Math.PI * 2;
-        const angle = gardenAngle + i * GOLDEN_ANGLE;
-        const offset = 0.12 + (i % 4) * 0.04;
-        butterfly.anchorX = position[0] + Math.cos(angle) * offset;
-        butterfly.anchorY = position[1];
-        butterfly.anchorZ = position[2] + Math.sin(angle) * offset;
-      } else {
-        const angle = i * GOLDEN_ANGLE + 0.6;
-        const spread = 0.65 + (i % 4) * 0.3;
-        butterfly.anchorX = meadowCenterX + Math.cos(angle) * spread;
-        butterfly.anchorY = meadowCenterY;
-        butterfly.anchorZ = meadowCenterZ + Math.sin(angle) * spread;
-      }
-    }
 
     // Fireflies re-anchor across meadow / bank cells, scattered deterministically.
     let eligibleCount = 0;
@@ -459,10 +323,25 @@ export function createAtmosphereLayer(
 
   // --- Per-frame update ----------------------------------------------------
   let duskFactor = 0;
+  let seasonTarget: VillageSeason = DEFAULT_VILLAGE_SEASON;
+  const seasonBlend: SeasonBlend = createSeasonBlend();
 
-  const update = (dt: number, elapsed: number, targetDusk: boolean): void => {
+  const update = (
+    dt: number,
+    elapsed: number,
+    targetDusk: boolean,
+    season?: VillageSeason
+  ): void => {
+    if (season !== undefined) seasonTarget = season;
+    stepSeasonBlend(seasonBlend, seasonTarget, dt, 1.8);
+    const windScale =
+      seasonBlend.bloom * SEASON_WIND_SCALE.bloom +
+      seasonBlend.highWater * SEASON_WIND_SCALE.high_water +
+      seasonBlend.winter * SEASON_WIND_SCALE.winter;
+
     // Wind: low-frequency direction wander and gentle gusting.
     updateWind(elapsed);
+    wind.strength *= windScale;
 
     // Dusk glides toward its target so toggling dusk passes through golden hour.
     const duskTarget = targetDusk ? 1 : 0;
@@ -538,47 +417,6 @@ export function createAtmosphereLayer(
       swallow.wingLeft.rotation.z = -flap;
     }
 
-    // Butterflies: tiny paired wings fluttering low over gardens / meadow.
-    for (let i = 0; i < BUTTERFLY_COUNT; i += 1) {
-      const butterfly = butterflies[i]!;
-      const angle = elapsed * butterfly.speed + butterfly.phase;
-      const radius = butterfly.radius;
-
-      const windPush =
-        Math.sin(angle * 0.6 + butterfly.phase) * 0.08 * wind.strength;
-      const x =
-        butterfly.anchorX +
-        Math.sin(angle) * radius +
-        Math.sin(angle * 2.7 + 0.6) * radius * 0.22 +
-        wind.x * windPush;
-      const z =
-        butterfly.anchorZ +
-        Math.cos(angle * 0.83) * radius * 0.78 +
-        Math.cos(angle * 2.3 + 1.1) * radius * 0.18 +
-        wind.z * windPush;
-      const y =
-        butterfly.anchorY +
-        0.55 +
-        Math.sin(angle * 1.6 + 0.4) * 0.16 +
-        Math.sin(angle * 0.9) * 0.04;
-
-      butterfly.root.position.set(x, y, z);
-      const headingX =
-        Math.cos(angle) * 1 +
-        Math.cos(angle * 2.7 + 0.6) * 2.7 * 0.22;
-      const headingZ =
-        -Math.sin(angle * 0.83) * 0.83 * 0.78 -
-        Math.sin(angle * 2.3 + 1.1) * 2.3 * 0.18;
-      butterfly.root.rotation.y = Math.atan2(headingX, headingZ);
-
-      const fold =
-        0.26 +
-        (0.5 + 0.5 * Math.sin(elapsed * butterfly.flapSpeed + butterfly.phase * 3.1)) *
-          0.72;
-      butterfly.wingRight.rotation.z = fold;
-      butterfly.wingLeft.rotation.z = -fold;
-    }
-
     // Fireflies: invisible by day, gently pulsing warm-amber motes at dusk.
     const firefliesVisible = duskFactor >= FIREFLY_DAY_THRESHOLD;
     let firefliesRise = 0;
@@ -639,7 +477,6 @@ export function createAtmosphereLayer(
     geometries.length = 0;
     materials.length = 0;
     swallows.length = 0;
-    butterflies.length = 0;
     fireflies.length = 0;
     group.clear();
   };

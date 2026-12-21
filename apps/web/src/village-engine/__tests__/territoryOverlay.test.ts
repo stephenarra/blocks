@@ -6,24 +6,44 @@ import {
   createWorldSim,
   stepWorldSim,
   type TerritorySimState,
+  type WorldSimState,
 } from "@blocks/core";
 
 import { TILE_SIZE, sampleTerrainHeight } from "../buildings";
 import {
   EAST_WASH_COLOR,
+  GATE_LENS_COLOR,
+  INSTITUTION_LENS_COLORS,
+  MIND_LENS_BOARD_COLOR,
+  MIND_LENS_FADE,
+  MIND_LENS_SECRET_COLOR,
+  RESOURCE_MARKER_COLORS,
   TERRITORY_BASE_STEP_SECONDS,
   TERRITORY_WASH_LIFT,
+  TRUST_LENS_HIGH_COLOR,
+  TRUST_LENS_LOW_COLOR,
+  TRUST_LENS_NEUTRAL_COLOR,
+  WALL_LENS_COLOR,
   WEST_WASH_COLOR,
   advanceTerritorySim,
   applyPlacementInfluence,
+  classifyOutgroupTrust,
   createTerritoryOverlay,
   influenceForPlacement,
   isSimSpeed,
+  mindLensBeliefKind,
+  pickNearestWorldSimAgent,
+  pickNearestWorldSimAgentAlongRay,
   placementInfluenceAction,
   territoryStepInterval,
   territoryTileCenterWorld,
   territoryVillagerPace,
+  worldSimAgentWorldPosition,
   worldToTerritoryTile,
+} from "../territoryOverlay";
+import type {
+  TerritoryOverlayState,
+  TerritoryOverlayTile,
 } from "../territoryOverlay";
 import { createVillageWorld } from "../world";
 
@@ -57,14 +77,10 @@ describe("territory speed stepping", () => {
   });
 
   it("scales villager pace only gently (and not at all when paused/1x)", () => {
-    expect(territoryVillagerPace(0)).toBe(1);
+    expect(territoryVillagerPace(0)).toBe(0);
     expect(territoryVillagerPace(1)).toBe(1);
-    expect(territoryVillagerPace(2)).toBeGreaterThan(1);
-    expect(territoryVillagerPace(2)).toBeLessThanOrEqual(1.25);
-    expect(territoryVillagerPace(4)).toBeGreaterThan(
-      territoryVillagerPace(2)
-    );
-    expect(territoryVillagerPace(4)).toBeLessThanOrEqual(1.4);
+    expect(territoryVillagerPace(2)).toBe(2);
+    expect(territoryVillagerPace(4)).toBe(4);
   });
 
   it("advances simulation ticks at the configured speed and freezes when paused", () => {
@@ -321,6 +337,444 @@ describe("territory watercolor overlay", () => {
     }
     expect(overlay.group.children).toHaveLength(childCount);
     overlay.dispose();
+  });
+
+  it("thins and retints washes by season while joining owned neighbours", () => {
+    const scene = new THREE.Scene();
+    const overlay = createTerritoryOverlay(scene);
+    const worldState = createVillageWorld(7).getState();
+    overlay.syncTerrain(worldState);
+    const emptyTile: TerritoryOverlayTile = {
+      owner: null,
+      strength: 0,
+      fogDepth: 0,
+      erasedRecently: false,
+      playerInfluence: "none",
+    };
+    const westTile: TerritoryOverlayTile = {
+      ...emptyTile,
+      owner: "west",
+      strength: 0.8,
+    };
+    const tiles: TerritoryOverlayTile[] = Array.from(
+      { length: overlay.width * overlay.height },
+      () => emptyTile
+    );
+    tiles[0] = westTile;
+    tiles[1] = westTile;
+    const bloomState: TerritoryOverlayState = {
+      width: overlay.width,
+      height: overlay.height,
+      tiles,
+      season: "bloom",
+    };
+
+    overlay.update(bloomState, 0.016);
+    const first = meshForTile(overlay.group, 0, 0);
+    const bloomOpacity = first.userData.opacity as number;
+    expect(bloomOpacity).toBeGreaterThan(0);
+    expect(bloomOpacity).toBeLessThan(0.3);
+    expect(first.material.uniforms.uNeighborX!.value.x).toBe(0);
+    expect(first.material.uniforms.uNeighborX!.value.y).toBe(1);
+    expect(first.material.uniforms.uColor!.value.getHexString()).toBe(
+      new THREE.Color(WEST_WASH_COLOR).getHexString()
+    );
+
+    const winterState = { ...bloomState, season: "winter" as const };
+    overlay.update(winterState, 2);
+    expect(first.userData.opacity as number).toBeLessThan(bloomOpacity);
+    expect(first.material.uniforms.uColor!.value.getHexString()).not.toBe(
+      new THREE.Color(WEST_WASH_COLOR).getHexString()
+    );
+
+    overlay.dispose();
+  });
+
+  it("classifies trust stances and belief lens provenance", () => {
+    expect(classifyOutgroupTrust(-0.26)).toBe("guarded");
+    expect(classifyOutgroupTrust(-0.25)).toBe("cautious");
+    expect(classifyOutgroupTrust(0)).toBe("cautious");
+    expect(classifyOutgroupTrust(0.25)).toBe("cautious");
+    expect(classifyOutgroupTrust(0.26)).toBe("cooperative");
+    expect(classifyOutgroupTrust(Number.NaN)).toBe("cautious");
+
+    expect(mindLensBeliefKind({ visibility: "secret", source: "seen" })).toBe(
+      "secret"
+    );
+    expect(mindLensBeliefKind({ visibility: "public", source: "board" })).toBe(
+      "board"
+    );
+    expect(mindLensBeliefKind({ visibility: "trusted", source: "gossip" })).toBe(
+      "known"
+    );
+  });
+
+  it("maps agent grid coords and picks the nearest agent within a radius", () => {
+    const a = worldSimAgentWorldPosition(0, 0);
+    expect(a.x).toBeCloseTo((((0.5 / 12) * 24 - 12) * 0.66), 5);
+    expect(a.z).toBeCloseTo((((0.5 / 8) * 24 - 12) * 0.66), 5);
+    const b = worldSimAgentWorldPosition(6, 4);
+
+    const agents = [
+      { id: "a", x: 0, y: 0 },
+      { id: "b", x: 6, y: 4 },
+    ];
+    expect(
+      pickNearestWorldSimAgent(agents, a.x + 0.1, a.z, { radius: 0.5 })
+    ).toBe("a");
+    expect(
+      pickNearestWorldSimAgent(agents, b.x, b.z, { radius: 0.2 })
+    ).toBe("b");
+    expect(
+      pickNearestWorldSimAgent(agents, a.x + 5, a.z, { radius: 0.5 })
+    ).toBeNull();
+
+    // A shallow ray aimed at an elevated agent's torso/head hits reliably
+    // even though the ground-plane intersection at y=0 would be far behind it.
+    const groundY = 1.5;
+    const hitElevated = pickNearestWorldSimAgentAlongRay(
+      agents,
+      { x: a.x, y: groundY + 1.1, z: a.z + 10 },
+      { x: 0, y: -0.02, z: -1 },
+      {
+        radius: 0.95,
+        bodyHeight: 1.25,
+        sampleWorldHeight: () => groundY,
+      }
+    );
+    expect(hitElevated).toBe("a");
+
+    const missElevated = pickNearestWorldSimAgentAlongRay(
+      agents,
+      { x: a.x + 3, y: groundY + 1.1, z: a.z + 10 },
+      { x: 0, y: -0.02, z: -1 },
+      {
+        radius: 0.95,
+        bodyHeight: 1.25,
+        sampleWorldHeight: () => groundY,
+      }
+    );
+    expect(missElevated).toBeNull();
+  });
+
+  it("renders the Agent Mind Lens belief tints, unknown fade, and target ink line", () => {
+    const scene = new THREE.Scene();
+    const overlay = createTerritoryOverlay(scene);
+    const worldState = createVillageWorld(3).getState();
+    overlay.syncTerrain(worldState);
+
+    const worldSim = createWorldSim({
+      seed: 42,
+      westSpecies: "otter",
+      eastSpecies: "badger",
+    });
+    const baseAgent = worldSim.agents[0]!;
+    const template = Object.values(baseAgent.beliefs)[0];
+    if (!template) throw new Error("expected initial agent belief");
+    const secretIndex = 0;
+    const boardIndex = 1;
+    const selectedAgent = {
+      ...baseAgent,
+      id: "mind-lens-agent",
+      x: 0,
+      y: 0,
+      targetX: 6,
+      targetY: 4,
+      beliefs: {
+        [secretIndex]: {
+          ...template,
+          tileIndex: secretIndex,
+          visibility: "secret" as const,
+          source: "seen" as const,
+        },
+        [boardIndex]: {
+          ...template,
+          tileIndex: boardIndex,
+          visibility: "public" as const,
+          source: "board" as const,
+        },
+      },
+    };
+    const lensState: WorldSimState = {
+      ...worldSim,
+      agents: [selectedAgent, ...worldSim.agents.slice(1)],
+    };
+
+    overlay.update(lensState, 0.016, { selectedAgentId: selectedAgent.id });
+
+    const secretMesh = meshForTile(overlay.group, 0, 0);
+    expect(secretMesh.visible).toBe(true);
+    expect(secretMesh.userData.lensKnown).toBe(true);
+    expect(secretMesh.userData.lensKind).toBe("secret");
+    expect(secretMesh.material.uniforms.uLensTintAmount!.value).toBeGreaterThan(
+      0.5
+    );
+    expect(
+      (secretMesh.material.uniforms.uLensTint!.value as THREE.Color).getHexString()
+    ).toBe(new THREE.Color(MIND_LENS_SECRET_COLOR).getHexString());
+
+    const boardMesh = meshForTile(overlay.group, 1, 0);
+    expect(boardMesh.visible).toBe(true);
+    expect(boardMesh.userData.lensKind).toBe("board");
+    expect(
+      (boardMesh.material.uniforms.uLensTint!.value as THREE.Color).getHexString()
+    ).toBe(new THREE.Color(MIND_LENS_BOARD_COLOR).getHexString());
+
+    const unknownMesh = meshForTile(overlay.group, 11, 0);
+    expect(unknownMesh.visible).toBe(true);
+    expect(unknownMesh.userData.lensKnown).toBe(false);
+    expect(unknownMesh.material.uniforms.uLensFade!.value).toBeCloseTo(
+      MIND_LENS_FADE,
+      5
+    );
+
+    const mindLine = scene.getObjectByName("territory-mind-line") as
+      | THREE.Line
+      | undefined;
+    expect(mindLine).toBeDefined();
+    expect(mindLine!.visible).toBe(true);
+    const linePosition = mindLine!.geometry.getAttribute(
+      "position"
+    ) as THREE.BufferAttribute;
+    const target = territoryTileCenterWorld(6, 4);
+    expect(linePosition.getX(1)).toBeCloseTo(target.x, 5);
+    expect(linePosition.getZ(1)).toBeCloseTo(target.z, 5);
+
+    overlay.update(lensState, 0.016);
+    expect(mindLine!.visible).toBe(false);
+    expect(secretMesh.material.uniforms.uLensTintAmount!.value).toBe(0);
+    expect(unknownMesh.material.uniforms.uLensFade!.value).toBe(0);
+    overlay.dispose();
+  });
+
+  it("renders Gossip & Trust Lens institution rings and stance markers", () => {
+    const scene = new THREE.Scene();
+    const overlay = createTerritoryOverlay(scene);
+    const base = createWorldSim({
+      seed: 42,
+      westSpecies: "otter",
+      eastSpecies: "badger",
+    });
+    const template = base.agents[0]!;
+    const agents = [
+      { ...template, id: "low", x: 0, y: 0, outgroupTrust: -0.8 },
+      { ...template, id: "mid", x: 0, y: 1, outgroupTrust: 0.1 },
+      { ...template, id: "high", x: 0, y: 2, outgroupTrust: 0.8 },
+    ];
+    const withInstitutions: WorldSimState = {
+      ...base,
+      agents,
+      tiles: base.tiles.map((tile, index) => {
+        if (index === 0) return { ...tile, building: "notice_board" };
+        if (index === 1) return { ...tile, building: "town_hall" };
+        if (index === 2) return { ...tile, building: "market" };
+        return tile;
+      }),
+    };
+
+    overlay.update(withInstitutions, 0.016, { trustLensEnabled: true });
+
+    const notice = scene.getObjectByName(
+      "territory-institution-marker-0"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const hall = scene.getObjectByName(
+      "territory-institution-marker-1"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const market = scene.getObjectByName(
+      "territory-institution-marker-2"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    expect(notice.visible).toBe(true);
+    expect(notice.userData.kind).toBe("notice_board");
+    expect(notice.material.color.getHexString()).toBe(
+      new THREE.Color(INSTITUTION_LENS_COLORS.notice_board).getHexString()
+    );
+    expect(hall.userData.kind).toBe("town_hall");
+    expect(hall.material.color.getHexString()).toBe(
+      new THREE.Color(INSTITUTION_LENS_COLORS.town_hall).getHexString()
+    );
+    expect(market.userData.kind).toBe("market");
+    expect(market.material.color.getHexString()).toBe(
+      new THREE.Color(INSTITUTION_LENS_COLORS.market).getHexString()
+    );
+    expect(hall.visible).toBe(true);
+    expect(market.visible).toBe(true);
+
+    const stanceMarkers = [0, 1, 2].map(
+      (index) =>
+        scene.getObjectByName(
+          `territory-stance-marker-${index}`
+        ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>
+    );
+    expect(stanceMarkers.map((marker) => marker.userData.stance)).toEqual([
+      "guarded",
+      "cautious",
+      "cooperative",
+    ]);
+    expect(stanceMarkers.map((marker) => marker.userData.agentId)).toEqual([
+      "low",
+      "mid",
+      "high",
+    ]);
+    expect(stanceMarkers[0]!.visible).toBe(true);
+    expect(stanceMarkers[0]!.material.color.getHexString()).toBe(
+      new THREE.Color(TRUST_LENS_LOW_COLOR).getHexString()
+    );
+    expect(stanceMarkers[1]!.material.color.getHexString()).toBe(
+      new THREE.Color(TRUST_LENS_NEUTRAL_COLOR).getHexString()
+    );
+    expect(stanceMarkers[2]!.material.color.getHexString()).toBe(
+      new THREE.Color(TRUST_LENS_HIGH_COLOR).getHexString()
+    );
+
+    overlay.update(withInstitutions, 0.016, { trustLensEnabled: false });
+    expect(notice.visible).toBe(false);
+    expect(hall.visible).toBe(false);
+    expect(market.visible).toBe(false);
+    expect(stanceMarkers[0]!.visible).toBe(false);
+
+    expect(scene.getObjectByName("territory-lens-overlay")).toBeDefined();
+    overlay.dispose();
+    expect(scene.getObjectByName("territory-lens-overlay")).toBeUndefined();
+  });
+
+  it("renders distinct bird's-eye wall bars and gate rings", () => {
+    const scene = new THREE.Scene();
+    const overlay = createTerritoryOverlay(scene);
+    const base = createWorldSim({
+      seed: 42,
+      westSpecies: "otter",
+      eastSpecies: "badger",
+    });
+    const withForts: WorldSimState = {
+      ...base,
+      tiles: base.tiles.map((tile, index) => {
+        if (index === 0) return { ...tile, building: "wall" };
+        if (index === 1) return { ...tile, building: "gate" };
+        return tile;
+      }),
+    };
+
+    overlay.update(withForts, 0.016);
+    const wall = scene.getObjectByName(
+      "territory-wall-marker-0"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const gate = scene.getObjectByName(
+      "territory-gate-marker-0"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    expect(wall.visible).toBe(true);
+    expect(wall.userData.kind).toBe("wall");
+    expect(wall.material.color.getHexString()).toBe(
+      new THREE.Color(WALL_LENS_COLOR).getHexString()
+    );
+    expect(gate.visible).toBe(true);
+    expect(gate.userData.kind).toBe("gate");
+    expect(gate.material.color.getHexString()).toBe(
+      new THREE.Color(GATE_LENS_COLOR).getHexString()
+    );
+
+    overlay.update(base, 0.016);
+    expect(wall.visible).toBe(false);
+    expect(gate.visible).toBe(false);
+
+    const wallMaterialDispose = vi.spyOn(wall.material, "dispose");
+    const gateGeometryDispose = vi.spyOn(gate.geometry, "dispose");
+    overlay.dispose();
+    expect(wallMaterialDispose).toHaveBeenCalledTimes(1);
+    expect(gateGeometryDispose).toHaveBeenCalledTimes(1);
+    expect(scene.getObjectByName("territory-wall-marker-0")).toBeUndefined();
+    expect(scene.getObjectByName("territory-gate-marker-0")).toBeUndefined();
+  });
+
+  it("surfaces timber, stone, and meadow deposits that fade and regrow with resourceAmount", () => {
+    const scene = new THREE.Scene();
+    const overlay = createTerritoryOverlay(scene);
+    overlay.syncTerrain(createVillageWorld(3).getState());
+    const base = createWorldSim({
+      seed: 42,
+      westSpecies: "otter",
+      eastSpecies: "badger",
+    });
+    const withResources: WorldSimState = {
+      ...base,
+      tiles: base.tiles.map((tile, index) => {
+        if (index === 0)
+          return { ...tile, resource: "timber", resourceAmount: 0.9 };
+        if (index === 1)
+          return { ...tile, resource: "water", resourceAmount: 1 };
+        if (index === 2)
+          return { ...tile, resource: "stone", resourceAmount: 0.5 };
+        if (index === 3)
+          return { ...tile, resource: "meadow", resourceAmount: 0.75 };
+        return { ...tile, resource: "none", resourceAmount: 0 };
+      }),
+    };
+
+    overlay.update(withResources, 0.016);
+    const timber = scene.getObjectByName(
+      "territory-resource-marker-0"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const stone = scene.getObjectByName(
+      "territory-resource-marker-1"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const meadow = scene.getObjectByName(
+      "territory-resource-marker-2"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    const unused = scene.getObjectByName(
+      "territory-resource-marker-3"
+    ) as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    expect(timber.visible).toBe(true);
+    expect(timber.userData.resource).toBe("timber");
+    expect(timber.material.color.getHexString()).toBe(
+      new THREE.Color(RESOURCE_MARKER_COLORS.timber).getHexString()
+    );
+    expect(timber.scale.x).toBeGreaterThan(1);
+    const richScale = timber.scale.x;
+    const richOpacity = timber.material.opacity;
+
+    // Water draws no marker, and the next available marker carries stone.
+    expect(stone.visible).toBe(true);
+    expect(stone.userData.resource).toBe("stone");
+    expect(stone.material.color.getHexString()).toBe(
+      new THREE.Color(RESOURCE_MARKER_COLORS.stone).getHexString()
+    );
+    expect(meadow.visible).toBe(true);
+    expect(meadow.userData.resource).toBe("meadow");
+    expect(meadow.material.color.getHexString()).toBe(
+      new THREE.Color(RESOURCE_MARKER_COLORS.meadow).getHexString()
+    );
+    expect(unused.visible).toBe(false);
+
+    const depleted: WorldSimState = {
+      ...withResources,
+      tiles: withResources.tiles.map((tile, index) =>
+        index === 0 ? { ...tile, resourceAmount: 0.01 } : tile
+      ),
+    };
+    overlay.update(depleted, 0.016);
+    expect(timber.visible).toBe(false);
+    expect(timber.userData.resourceAmount).toBeCloseTo(0.01);
+    expect(timber.scale.x).toBeCloseTo(richScale);
+
+    const regrowing: WorldSimState = {
+      ...withResources,
+      tiles: withResources.tiles.map((tile, index) =>
+        index === 0 ? { ...tile, resourceAmount: 0.4 } : tile
+      ),
+    };
+    overlay.update(regrowing, 0.016);
+    expect(timber.visible).toBe(true);
+    expect(timber.userData.resourceAmount).toBeCloseTo(0.4);
+    expect(timber.scale.x).toBeLessThan(richScale);
+    expect(timber.scale.x).toBeGreaterThan(0.4);
+    expect(timber.material.opacity).toBeLessThan(richOpacity);
+    expect(timber.material.opacity).toBeGreaterThan(0.2);
+
+    const materialDispose = vi.spyOn(timber.material, "dispose");
+    const geometryDispose = vi.spyOn(timber.geometry, "dispose");
+    overlay.dispose();
+    expect(materialDispose).toHaveBeenCalledTimes(1);
+    expect(geometryDispose).toHaveBeenCalledTimes(1);
+    expect(scene.getObjectByName("territory-resource-overlay")).toBeUndefined();
   });
 
   it("disposes cleanly and is idempotent", () => {

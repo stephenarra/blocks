@@ -8,30 +8,19 @@ import {
   AMBIENT_FLOCK_MAX,
   AMBIENT_FROG_POOL,
   AMBIENT_MOTH_POOL,
-  FOOTPRINT_COBBLE_COLOR,
-  FOOTPRINT_GRASS_COLOR,
-  FOOTPRINT_MUD_COLOR,
-  MAX_FOOTPRINTS,
   MOTION_POSE_FPS,
-  classifyFootprintSurface,
   createAmbientDetails,
   createAmbientLifeResources,
-  createFootprintBuffer,
-  createFootprintResources,
-  footprintOpacity,
-  pushFootprint,
   stepFishOrbit,
   stepFlockFlight,
-  type AmbientActor,
   type FishOrbit,
   type FishPose,
   type FlockFlightConfig,
   type FlockPose,
-  type FootprintSpawn,
 } from "../ambientDetails";
 import { TILE_SIZE, gridToWorld } from "../buildings";
 import { resolveWorld } from "../resolve";
-import { createVillageWorld, type VillageWorldState } from "../world";
+import { createVillageWorld } from "../world";
 
 function findByName<T extends THREE.Object3D>(
   root: THREE.Object3D,
@@ -64,132 +53,6 @@ function worldToGrid(x: number, z: number, size: number) {
     z: Math.round((z + offset) / TILE_SIZE),
   };
 }
-
-function findDryMeadowCell(
-  state: VillageWorldState
-): { x: number; z: number; elevation: number } {
-  for (let z = 1; z < state.size - 1; z += 1) {
-    for (let x = 1; x < state.size - 1; x += 1) {
-      const cell = state.terrain[z]?.[x];
-      if (!cell || cell.kind !== "meadow") continue;
-      if ((state.heights.get(`${x},${z}`) ?? 0) !== 0) continue;
-      const neighbors = [
-        state.terrain[z - 1]?.[x],
-        state.terrain[z + 1]?.[x],
-        state.terrain[z]?.[x - 1],
-        state.terrain[z]?.[x + 1],
-      ];
-      if (neighbors.some((neighbor) => neighbor?.kind === "water")) continue;
-      return { x, z, elevation: cell.elevation };
-    }
-  }
-  throw new Error("no dry meadow cell found");
-}
-
-const makeSpawn = (
-  overrides: Partial<FootprintSpawn> = {}
-): FootprintSpawn => ({
-  x: 0,
-  y: 0,
-  z: 0,
-  yaw: 0,
-  terrain: "meadow",
-  hasPath: false,
-  nearWater: false,
-  bornAt: 0,
-  ...overrides,
-});
-
-describe("footprint material classification and ring buffer", () => {
-  it("classifies paths as cobble, near-water cells as mud and meadow as grass", () => {
-    expect(classifyFootprintSurface("hill", true, true).surface).toBe("cobble");
-    expect(classifyFootprintSurface("meadow", false, true).surface).toBe("mud");
-    expect(classifyFootprintSurface("bank", false, false).surface).toBe("mud");
-    expect(classifyFootprintSurface("water", false, false).surface).toBe("mud");
-    expect(classifyFootprintSurface("meadow", false, false).surface).toBe(
-      "grass"
-    );
-    expect(classifyFootprintSurface("meadow", false, false).colorHex).toBe(
-      FOOTPRINT_GRASS_COLOR
-    );
-    expect(classifyFootprintSurface("meadow", false, true).colorHex).toBe(
-      FOOTPRINT_MUD_COLOR
-    );
-    expect(classifyFootprintSurface("meadow", true, false).colorHex).toBe(
-      FOOTPRINT_COBBLE_COLOR
-    );
-  });
-
-  it("caps the ring buffer at 48 slots and evicts the oldest entries", () => {
-    const buffer = createFootprintBuffer();
-    expect(buffer.max).toBe(MAX_FOOTPRINTS);
-    expect(buffer.max).toBe(48);
-    expect(buffer.slots).toHaveLength(48);
-    expect(buffer.count).toBe(0);
-
-    for (let i = 0; i < 60; i += 1) {
-      const slot = pushFootprint(buffer, makeSpawn({ x: i, z: -i, bornAt: i }));
-      expect(slot).toBe(buffer.slots[(i + 48) % 48]);
-    }
-
-    expect(buffer.slots).toHaveLength(48);
-    expect(buffer.count).toBe(48);
-    expect(buffer.pushes).toBe(60);
-    expect(buffer.cursor).toBe(60 % 48);
-    expect(buffer.slots[0]!.bornAt).toBe(48);
-    expect(buffer.slots[11]!.bornAt).toBe(59);
-    expect(buffer.slots[12]!.bornAt).toBe(12);
-
-    const reused = buffer.slots[buffer.cursor]!;
-    const returned = pushFootprint(buffer, makeSpawn({ x: 999, bornAt: 60 }));
-    expect(returned).toBe(reused);
-    expect(buffer.slots).toHaveLength(48);
-  });
-
-  it("supports custom capacities, stores surfaces and fades to zero", () => {
-    const small = createFootprintBuffer(4);
-    expect(small.max).toBe(4);
-    expect(createFootprintBuffer(100).max).toBe(MAX_FOOTPRINTS);
-    expect(createFootprintBuffer(0).max).toBe(1);
-
-    const buffer = createFootprintBuffer(4);
-    const mud = pushFootprint(
-      buffer,
-      makeSpawn({ terrain: "meadow", nearWater: true, bornAt: 10, scale: 2 })
-    );
-    const grass = pushFootprint(
-      buffer,
-      makeSpawn({ terrain: "meadow", nearWater: false, bornAt: 10 })
-    );
-    const cobble = pushFootprint(
-      buffer,
-      makeSpawn({ terrain: "hill", hasPath: true, bornAt: 10 })
-    );
-
-    expect(mud.surface).toBe("mud");
-    expect(grass.surface).toBe("grass");
-    expect(cobble.surface).toBe("cobble");
-    expect(mud.lifetime).toBeGreaterThan(grass.lifetime);
-    expect(grass.lifetime).toBeGreaterThan(cobble.lifetime);
-    expect(mud.scale).toBeGreaterThan(1);
-    expect(mud.seed).toBeGreaterThanOrEqual(0);
-    expect(mud.seed).toBeLessThan(1);
-    expect(mud.generation).toBe(1);
-
-    expect(footprintOpacity(mud, 9.9)).toBe(0);
-    expect(footprintOpacity(mud, 10)).toBe(mud.baseOpacity);
-    const mid = footprintOpacity(mud, 10 + mud.lifetime * 0.7);
-    expect(mid).toBeGreaterThan(0);
-    expect(mid).toBeLessThan(mud.baseOpacity);
-    expect(footprintOpacity(mud, 10 + mud.lifetime)).toBe(0);
-    expect(footprintOpacity(mud, Number.NaN)).toBe(0);
-    expect(footprintOpacity(cobble, 13)).toBe(0);
-    expect(footprintOpacity(grass, 13)).toBeGreaterThan(0);
-    expect(footprintOpacity(mud, 13)).toBeGreaterThan(
-      footprintOpacity(grass, 13)
-    );
-  });
-});
 
 describe("fish orbit and V-formation flock helpers", () => {
   it("writes finite darting fish poses inside the orbit ellipse", () => {
@@ -354,35 +217,6 @@ describe("ambient detail resources and lifecycle", () => {
     for (const spy of materialSpies) expect(spy).toHaveBeenCalledTimes(1);
   });
 
-  it("creates pooled footprint decals with depth-safe fading materials", () => {
-    const resources = createFootprintResources();
-    expect(resources.materials).toHaveLength(MAX_FOOTPRINTS);
-    expect(resources.geometry.getAttribute("position").count).toBeGreaterThan(
-      0
-    );
-    resources.geometry.computeBoundingBox();
-    const box = resources.geometry.boundingBox!;
-    expect(Number.isFinite(box.min.x)).toBe(true);
-    expect(Number.isFinite(box.max.z)).toBe(true);
-    for (const material of resources.materials) {
-      expect(material.transparent).toBe(true);
-      expect(material.depthWrite).toBe(false);
-      expect(material.polygonOffset).toBe(true);
-      expect(material.opacity).toBe(0);
-    }
-
-    const geometrySpy = vi.spyOn(resources.geometry, "dispose");
-    const materialSpies = resources.materials.map((m) => vi.spyOn(m, "dispose"));
-    resources.dispose();
-    resources.dispose();
-    expect(geometrySpy).toHaveBeenCalledTimes(1);
-    for (const spy of materialSpies) expect(spy).toHaveBeenCalledTimes(1);
-
-    const small = createFootprintResources(4);
-    expect(small.materials).toHaveLength(4);
-    small.dispose();
-  });
-
   it("places fish on water, frogs on banks, birds overhead and wakes moths at dusk", () => {
     const scene = new THREE.Scene();
     const world = createVillageWorld(2026);
@@ -391,7 +225,7 @@ describe("ambient detail resources and lifecycle", () => {
     const details = createAmbientDetails(scene, state);
 
     expect(scene.getObjectByName("village-ambient-details")).toBeDefined();
-    details.update(0.016, 0, 0, []);
+    details.update(0.016, 0, 0);
 
     const fishMesh = findByName<THREE.InstancedMesh>(
       scene,
@@ -430,7 +264,7 @@ describe("ambient detail resources and lifecycle", () => {
     expect(birdMesh.count).toBeLessThanOrEqual(AMBIENT_BIRD_POOL);
     let flockOverhead = false;
     for (let t = 0; t <= 18 && !flockOverhead; t += 0.25) {
-      details.update(0.016, t, 0, []);
+      details.update(0.016, t, 0);
       for (let i = 0; i < AMBIENT_BIRDS_PER_FLOCK; i += 1) {
         const p = readInstance(birdMesh, i);
         if (p.sy > 0 && p.y > 1.5) {
@@ -446,11 +280,11 @@ describe("ambient detail resources and lifecycle", () => {
       "ambient-moth-mesh"
     );
     const mothMaterial = mothMesh.material as THREE.MeshBasicMaterial;
-    details.update(0.016, 1, 0, []);
+    details.update(0.016, 1, 0);
     const dayMoths = mothMesh.count;
     const dayOpacity = mothMaterial.opacity;
     expect(dayMoths).toBeGreaterThan(0);
-    details.update(0.016, 1, 1, []);
+    details.update(0.016, 1, 1);
     expect(mothMesh.count).toBeGreaterThan(dayMoths);
     expect(mothMesh.count).toBeLessThanOrEqual(AMBIENT_MOTH_POOL);
     expect(mothMaterial.opacity).toBeGreaterThan(dayOpacity);
@@ -475,66 +309,15 @@ describe("ambient detail resources and lifecycle", () => {
     details.dispose();
   });
 
-  it("drops fading footprints behind moving actors and resets on rebuild", () => {
+  it("re-anchors ambient pools on rebuild and disposes them once", () => {
     const scene = new THREE.Scene();
     const world = createVillageWorld(2026);
-    const state = world.getState();
     const details = createAmbientDetails(scene, world);
+    details.update(0.016, 0, 0);
 
-    const footprintRoot = findByName<THREE.Group>(scene, "ambient-footprints");
-    expect(footprintRoot.children).toHaveLength(MAX_FOOTPRINTS);
-    for (const child of footprintRoot.children) {
-      const mesh = child as THREE.Mesh;
-      const material = mesh.material as THREE.MeshBasicMaterial;
-      expect(mesh.visible).toBe(false);
-      expect(material.transparent).toBe(true);
-      expect(material.depthWrite).toBe(false);
-      expect(material.polygonOffset).toBe(true);
-      expect(material.opacity).toBe(0);
-    }
-
-    const emptyMeadow = findDryMeadowCell(state);
-    const [startX, , startZ] = gridToWorld(
-      emptyMeadow.x,
-      emptyMeadow.z,
-      state.size,
-      emptyMeadow.elevation
-    );
-    const actor: AmbientActor = {
-      id: "critter-0",
-      x: startX,
-      y: 0,
-      z: startZ,
-      heading: 0,
-      scale: 1,
-    };
-    details.update(0.016, 0, 0, [actor]);
-    for (let step = 1; step <= 7; step += 1) {
-      actor.x = startX + step * 0.06;
-      details.update(0.016, step * 0.016, 0, [actor]);
-    }
-
-    const visibleFootprints = footprintRoot.children.filter(
-      (child) => child.visible
-    );
-    expect(visibleFootprints.length).toBeGreaterThan(0);
-    for (const child of visibleFootprints) {
-      const material = (child as THREE.Mesh).material as THREE.MeshBasicMaterial;
-      expect(material.opacity).toBeGreaterThan(0);
-      expect(material.color.getHexString()).toBe(
-        FOOTPRINT_GRASS_COLOR.replace("#", "")
-      );
-    }
-
-    // Advance past every footprint lifetime: all decals fade and hide.
-    details.update(0.016, 100, 0, []);
-    expect(footprintRoot.children.some((child) => child.visible)).toBe(false);
-
-    // Rebuild against a new world clears stale state and re-anchors pools.
     const nextState = createVillageWorld(42).getState();
     details.rebuild(nextState);
-    details.update(0.016, 100, 0, []);
-    expect(footprintRoot.children.some((child) => child.visible)).toBe(false);
+    details.update(0.016, 0, 0);
     const fishMesh = findByName<THREE.InstancedMesh>(
       scene,
       "ambient-fish-mesh"
@@ -550,15 +333,10 @@ describe("ambient detail resources and lifecycle", () => {
       fishMesh.material as THREE.Material,
       "dispose"
     );
-    const footprintGeometrySpy = vi.spyOn(
-      (footprintRoot.children[0] as THREE.Mesh).geometry,
-      "dispose"
-    );
     details.dispose();
     details.dispose();
     expect(scene.getObjectByName("village-ambient-details")).toBeUndefined();
     expect(fishGeometrySpy).toHaveBeenCalledTimes(1);
     expect(fishMaterialSpy).toHaveBeenCalledTimes(1);
-    expect(footprintGeometrySpy).toHaveBeenCalledTimes(1);
   });
 });

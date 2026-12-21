@@ -21,6 +21,8 @@
     "test": "npm run test:unit",
     "check": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module turbo run typecheck lint test:unit",
     "check:village": "SKIP_ENV_VALIDATION=1 NODE_OPTIONS=--experimental-require-module sh -c 'npm --workspace=@blocks/core run build && npm --workspace=@blocks/core run test:unit -- src/village && npm --workspace=web run typecheck && npm --workspace=web run test:frontend -- src/village-engine src/test/villageAssetBudget.test.ts src/test/springSecondary.test.ts'",
+    "village": "tsx --tsconfig tsconfig.village.json scripts/village-cli.ts",
+    "village:loop": "npm run check:village && npm run village -- inspect --json && (node scripts/village-capture.mjs || true)",
     "village:a100": "scripts/colab/run_a100.sh",
     "sim:bench": "npm --workspace=@blocks/core run build && node packages/core/scripts/sim-bench.mjs",
     "format": "prettier --write \"**/*.{ts,tsx,md}\""
@@ -36,6 +38,7 @@
     "prettier": "^2.8.4",
     "sharp": "^0.35.5",
     "tsdown": "^0.21.10",
+    "tsx": "^4.23.16",
     "turbo": "^2.3.3",
     "typescript": "^5.7.3"
   },

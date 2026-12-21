@@ -29,7 +29,15 @@ Supporting engine modules in `apps/web/src/village-engine/`:
 
 ## Hero Studio
 
-Open `/village?studio=<id>` to inspect one authored asset up close with orbit/zoom and Day/Dusk. Assets are registered in [studio.ts](../apps/web/src/village-engine/studio.ts): `cottage`, `rabbit`, `badger`, `fox`, `mouse`, `otter`. Buildings expose Complete, Building, Ruined and Burning states; critters expose animation, prop and accessory controls.
+Open `/village?studio=<id>` to inspect one authored asset up close with orbit/zoom and Day/Dusk. Assets are registered in [studio.ts](../apps/web/src/village-engine/studio.ts): `cottage`, `rabbit`, `badger`, `fox`, `mouse`, `otter`. Buildings expose Complete, Building, Ruined and Burning states; critters expose animation, prop and accessory controls. Capture-friendly query params: `dusk=1`, `state=complete|building|ruined|burning`, `anim=idle|walk|carry|chat|celebrate`, `prop=basket|lantern|timber|none`, `accessory=sunhat|spectacles|satchel|none` (invalid values fall back to defaults). GLB ids and byte sizes are listed in [`apps/web/public/models/village/hero/manifest.json`](../apps/web/public/models/village/hero/manifest.json), regenerated with `node scripts/village-asset-manifest.mjs`.
+
+## Agent surfaces
+
+- `npm run village -- inspect [--seed N] [--file state.json] [--json]` — headless world + WorldSim inspection (same SerializedVillage v1 JSON as `blocks.village.v1`); also `apply`, `step`, `reset`, `studio-list`.
+- `node scripts/village-mcp.mjs` — local stdio MCP server (`village_inspect`, `village_apply`, `village_step`, `village_reset`, `studio_list`), registered in `.cursor/mcp.json`.
+- Development builds expose `window.__villageInspect()` on `/village` (session/sim JSON + renderer stats).
+- `node scripts/village-capture.mjs` — optional studio screenshots to `.village-proof/`; exits 0 if the dev server or Playwright is unavailable.
+- See [village/CONTRACT.md](village/CONTRACT.md) for schemas and retired shared-room notes.
 
 ## Visual direction
 
@@ -40,4 +48,6 @@ The visual language is a hand-painted watercolor storybook: warm paper, sepia in
 ```bash
 npm run check:village  # @blocks/core build + village core tests + web typecheck + village-engine/asset tests
 npm run check          # typecheck + lint + unit tests across all workspaces
+npm run village -- inspect --seed 42 --json
+npm run village:loop   # check:village + inspect + optional capture
 ```
