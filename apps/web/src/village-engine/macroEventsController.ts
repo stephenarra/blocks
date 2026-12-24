@@ -104,6 +104,8 @@ export function createMacroEventsController(): MacroEventsController {
     gridSize: 24,
     residentCount: 8,
   });
+  const visualWarmthSources: MistWarmthSource[] = [];
+  const mappedSitesBuffer: { id: string; kind: villageMacro.MacroBuildingKind; x: number; z: number }[] = [];
   let disposed = false;
 
   function update(input: MacroEventsUpdateInput): void {
@@ -115,34 +117,54 @@ export function createMacroEventsController(): MacroEventsController {
     }
 
     if (input.sites.length > 0) {
-      villageMacro.syncMacroBuildings(
-        macroState,
-        input.sites.map((site) => ({
-          id: site.id,
-          kind: toMacroBuildingKind(site.kind),
-          x: site.x,
-          z: site.z,
-        })),
-      );
+      const sites = input.sites;
+      if (mappedSitesBuffer.length !== sites.length) {
+        mappedSitesBuffer.length = sites.length;
+      }
+      for (let i = 0; i < sites.length; i += 1) {
+        const site = sites[i]!;
+        const kind = toMacroBuildingKind(site.kind);
+        const existing = mappedSitesBuffer[i];
+        if (existing) {
+          existing.id = site.id;
+          existing.kind = kind;
+          existing.x = site.x;
+          existing.z = site.z;
+        } else {
+          mappedSitesBuffer[i] = { id: site.id, kind, x: site.x, z: site.z };
+        }
+      }
+      villageMacro.syncMacroBuildings(macroState, mappedSitesBuffer);
     }
 
     villageMacro.stepMacroVillage(macroState, dt);
 
-    const visualWarmthSources: MistWarmthSource[] = [];
+    let warmthCount = 0;
     for (const b of macroState.buildings) {
       if (!isWarmthSite(b.kind)) continue;
       const radius =
         b.kind === "hearth" || b.kind === "lantern" || b.kind === "landmark" ? 3.8 : 2.8;
       const intensity =
-        b.kind === "hearth" || b.kind === "landmark" ? 1 : 0.8;
-      visualWarmthSources.push({
-        id: b.id,
-        x: b.x,
-        z: b.z,
-        radius,
-        intensity: intensity * b.condition,
-      });
+        (b.kind === "hearth" || b.kind === "landmark" ? 1 : 0.8) * b.condition;
+      const existing = visualWarmthSources[warmthCount];
+      if (existing) {
+        existing.id = b.id;
+        existing.x = b.x;
+        existing.z = b.z;
+        existing.radius = radius;
+        existing.intensity = intensity;
+      } else {
+        visualWarmthSources.push({
+          id: b.id,
+          x: b.x,
+          z: b.z,
+          radius,
+          intensity,
+        });
+      }
+      warmthCount += 1;
     }
+    visualWarmthSources.length = warmthCount;
 
     let maxMistIntensity = 0;
     for (const bank of macroState.mist.banks) {

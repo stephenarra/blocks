@@ -315,11 +315,11 @@ export function formatVillageClock(seconds: number): string {
 
 export function formatVillageDay(
   seconds: number,
-  daySeconds = 240
+  daySeconds = 10
 ): string {
   const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   const safeDaySeconds =
-    Number.isFinite(daySeconds) && daySeconds > 0 ? daySeconds : 240;
+    Number.isFinite(daySeconds) && daySeconds > 0 ? daySeconds : 10;
   const dayNumber = Math.floor(safeSeconds / safeDaySeconds) + 1;
   return `Day ${dayNumber}`;
 }

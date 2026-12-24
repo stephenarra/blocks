@@ -32,7 +32,12 @@ interface PassableAdjacency {
   readonly neighbors: ReadonlyMap<string, readonly string[]>;
 }
 
+const passableAdjacencyCache = new WeakMap<VillageGraph, PassableAdjacency>();
+
 function buildPassableAdjacency(graph: VillageGraph): PassableAdjacency {
+  const cached = passableAdjacencyCache.get(graph);
+  if (cached) return cached;
+
   const nodeIds = new Set<string>();
   for (const node of graph.nodes) nodeIds.add(node.id);
 
@@ -51,7 +56,9 @@ function buildPassableAdjacency(graph: VillageGraph): PassableAdjacency {
   for (const [nodeId, adjacent] of neighborSets) {
     neighbors.set(nodeId, [...adjacent].sort(compareVillageIds));
   }
-  return { nodeIds, neighbors };
+  const result: PassableAdjacency = { nodeIds, neighbors };
+  passableAdjacencyCache.set(graph, result);
+  return result;
 }
 
 function normalizeSightHops(maxHops: number): number | null {

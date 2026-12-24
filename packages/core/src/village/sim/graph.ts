@@ -628,6 +628,7 @@ interface VillageGraphIndex {
   readonly edgeById: ReadonlyMap<string, VillageGraphEdge>;
   readonly weighted: boolean;
   readonly routeTrees: Map<string, RouteTree>;
+  readonly weightedRouteTrees: WeakMap<Readonly<Record<string, number>>, Map<string, RouteTree>>;
 }
 
 /**
@@ -660,7 +661,14 @@ function buildGraphIndex(graph: VillageGraph): VillageGraphIndex {
   const weighted = graph.edges.some(
     (edge) => edge.passable && (edge.travelMultiplier ?? 1) !== 1
   );
-  return { nodeIds, adjacency, edgeById, weighted, routeTrees: new Map() };
+  return {
+    nodeIds,
+    adjacency,
+    edgeById,
+    weighted,
+    routeTrees: new Map(),
+    weightedRouteTrees: new WeakMap(),
+  };
 }
 
 function getGraphIndex(graph: VillageGraph): VillageGraphIndex {
@@ -682,6 +690,14 @@ function edgeTravelFactor(
     : 1;
 }
 
+function compareFrontierEntries(
+  a: { nodeId: string; cost: number },
+  b: { nodeId: string; cost: number }
+): number {
+  if (a.cost !== b.cost) return a.cost - b.cost;
+  return compareText(a.nodeId, b.nodeId);
+}
+
 function buildWeightedRouteTree(
   index: VillageGraphIndex,
   fromNodeId: string,
@@ -689,10 +705,47 @@ function buildWeightedRouteTree(
 ): RouteTree {
   const parents = new Map<string, { previous: string; edgeId: string }>();
   const costs = new Map([[fromNodeId, 0]]);
-  const frontier = [{ nodeId: fromNodeId, cost: 0 }];
+  const heap: { nodeId: string; cost: number }[] = [{ nodeId: fromNodeId, cost: 0 }];
   const reachable: string[] = [];
-  while (frontier.length > 0) {
-    const current = frontier.pop()!;
+
+  const pushHeap = (entry: { nodeId: string; cost: number }): void => {
+    let i = heap.length;
+    heap.push(entry);
+    while (i > 0) {
+      const parent = (i - 1) >>> 1;
+      const parentEntry = heap[parent]!;
+      if (compareFrontierEntries(entry, parentEntry) >= 0) break;
+      heap[i] = parentEntry;
+      i = parent;
+    }
+    heap[i] = entry;
+  };
+
+  const popHeap = (): { nodeId: string; cost: number } => {
+    const top = heap[0]!;
+    const last = heap.pop()!;
+    if (heap.length > 0) {
+      let i = 0;
+      const len = heap.length;
+      while (true) {
+        const left = (i << 1) + 1;
+        if (left >= len) break;
+        const right = left + 1;
+        let smallest = left;
+        if (right < len && compareFrontierEntries(heap[right]!, heap[left]!) < 0) {
+          smallest = right;
+        }
+        if (compareFrontierEntries(last, heap[smallest]!) <= 0) break;
+        heap[i] = heap[smallest]!;
+        i = smallest;
+      }
+      heap[i] = last;
+    }
+    return top;
+  };
+
+  while (heap.length > 0) {
+    const current = popHeap();
     if (current.cost !== costs.get(current.nodeId)) continue;
     reachable.push(current.nodeId);
     for (const edge of index.adjacency.get(current.nodeId) ?? []) {
@@ -701,21 +754,7 @@ function buildWeightedRouteTree(
       if (cost >= (costs.get(edge.to) ?? Infinity)) continue;
       costs.set(edge.to, cost);
       parents.set(edge.to, { previous: current.nodeId, edgeId: edge.edgeId });
-      // Keep the cheapest entry at the end. Equivalent costs are expanded in
-      // node ID order, independently of edge input ordering.
-      let low = 0;
-      let high = frontier.length;
-      while (low < high) {
-        const middle = (low + high) >>> 1;
-        const candidate = frontier[middle]!;
-        if (candidate.cost > cost ||
-            (candidate.cost === cost && compareText(candidate.nodeId, edge.to) > 0)) {
-          low = middle + 1;
-        } else {
-          high = middle;
-        }
-      }
-      frontier.splice(low, 0, { nodeId: edge.to, cost });
+      pushHeap({ nodeId: edge.to, cost });
     }
   }
   return { parents, reachable };
@@ -805,9 +844,23 @@ export function findVillageRoute(
   if (fromNodeId === toNodeId) return { nodeIds: [], edgeIds: [] };
 
   const edgeMultipliers = options?.edgeMultipliers;
-  const tree = hasEffectiveEdgeMultipliers(edgeMultipliers)
-    ? buildWeightedRouteTree(index, fromNodeId, edgeMultipliers)
-    : getRouteTree(index, fromNodeId);
+  let tree: RouteTree;
+  if (hasEffectiveEdgeMultipliers(edgeMultipliers) && edgeMultipliers) {
+    let treesByNode = index.weightedRouteTrees.get(edgeMultipliers);
+    if (!treesByNode) {
+      treesByNode = new Map();
+      index.weightedRouteTrees.set(edgeMultipliers, treesByNode);
+    }
+    const cached = treesByNode.get(fromNodeId);
+    if (cached) {
+      tree = cached;
+    } else {
+      tree = buildWeightedRouteTree(index, fromNodeId, edgeMultipliers);
+      treesByNode.set(fromNodeId, tree);
+    }
+  } else {
+    tree = getRouteTree(index, fromNodeId);
+  }
   return routeFromTree(tree, fromNodeId, toNodeId);
 }
 

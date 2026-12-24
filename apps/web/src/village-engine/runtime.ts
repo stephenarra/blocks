@@ -268,7 +268,7 @@ export function observeRuntimeAdaptability(
 }
 
 const DEFAULT_VILLAGE_WORLD_SEED = 42;
-const AUTO_PERSIST_TICK_INTERVAL = 250;
+const AUTO_PERSIST_TICK_INTERVAL = 1000;
 
 function connectedComponentsWithoutBridges(
   compiled: CompiledVillagePlace
@@ -1231,6 +1231,23 @@ export function createVillageRuntime(
     syncSimWorkerState();
   };
 
+  let autoPersistScheduled = false;
+  const scheduleAutoPersist = (): void => {
+    if (autoPersistScheduled) return;
+    if (typeof requestIdleCallback === "function") {
+      autoPersistScheduled = true;
+      requestIdleCallback(
+        () => {
+          autoPersistScheduled = false;
+          persist();
+        },
+        { timeout: 1000 }
+      );
+      return;
+    }
+    persist();
+  };
+
   const persist = (): void => {
     if (applyingReplay || villageFreshStartBlocksPersist() || simWorkerBusy) {
       return;
@@ -1539,13 +1556,10 @@ export function createVillageRuntime(
       const publishObservation = (forcePersist: boolean): void => {
         latestObservation = observeVillageSim(coreState);
         markObservationUpdated();
-        if (
-          forcePersist ||
-          completionApplied ||
-          fixedStepCall ||
-          coreState.tick - lastSavedTick >= AUTO_PERSIST_TICK_INTERVAL
-        ) {
+        if (forcePersist || completionApplied || fixedStepCall) {
           persist();
+        } else if (coreState.tick - lastSavedTick >= AUTO_PERSIST_TICK_INTERVAL) {
+          scheduleAutoPersist();
         }
       };
 
@@ -1580,11 +1594,10 @@ export function createVillageRuntime(
           if (completionApplied) {
             syncSimWorkerState();
           }
-          if (
-            completionApplied ||
-            coreState.tick - lastSavedTick >= AUTO_PERSIST_TICK_INTERVAL
-          ) {
+          if (completionApplied) {
             persist();
+          } else if (coreState.tick - lastSavedTick >= AUTO_PERSIST_TICK_INTERVAL) {
+            scheduleAutoPersist();
           }
         };
         void runWorkerBatches()

@@ -818,6 +818,9 @@ export async function mountVillageScene(
   let cachedMacroTerrainVersion = -1;
   let cachedBuildableMask = new Uint8Array(24 * 24);
   let cachedHeightMap = new Float32Array(24 * 24);
+  let shadowUpdateTimer = 0;
+  const cachedMacroSites: { id: string; kind: string; x: number; z: number }[] = [];
+  const cachedMacroResidents: { x: number; z: number }[] = [];
   let lastEnvironmentRevision = -1;
   let lastEnvironmentFingerprint = "";
   let lastMarkerObservation: VillageObservationView | null = null;
@@ -3419,18 +3422,45 @@ export async function mountVillageScene(
       cachedMacroTerrainVersion = worldVersion;
     }
 
+    const workSites = latestObservation.workSites;
+    if (cachedMacroSites.length !== workSites.length) {
+      cachedMacroSites.length = workSites.length;
+    }
+    for (let i = 0; i < workSites.length; i += 1) {
+      const s = workSites[i]!;
+      const existing = cachedMacroSites[i];
+      if (existing) {
+        existing.id = s.id;
+        existing.kind = s.kind;
+        existing.x = s.cell.x;
+        existing.z = s.cell.z;
+      } else {
+        cachedMacroSites[i] = { id: s.id, kind: s.kind, x: s.cell.x, z: s.cell.z };
+      }
+    }
+
+    const obsResidents = latestObservation.residents;
+    if (cachedMacroResidents.length !== obsResidents.length) {
+      cachedMacroResidents.length = obsResidents.length;
+    }
+    for (let i = 0; i < obsResidents.length; i += 1) {
+      const r = obsResidents[i]!;
+      const existing = cachedMacroResidents[i];
+      if (existing) {
+        existing.x = r.x;
+        existing.z = r.z;
+      } else {
+        cachedMacroResidents[i] = { x: r.x, z: r.z };
+      }
+    }
+
     macroEvents.update({
       dt,
       elapsedSeconds: latestObservation.timeSeconds,
       tick: Math.round(latestObservation.timeSeconds * 50),
       seed: latestObservation.seed,
-      sites: latestObservation.workSites.map((s) => ({
-        id: s.id,
-        kind: s.kind,
-        x: s.cell.x,
-        z: s.cell.z,
-      })),
-      residents: latestObservation.residents.map((r) => ({ x: r.x, z: r.z })),
+      sites: cachedMacroSites,
+      residents: cachedMacroResidents,
       buildableMask: cachedBuildableMask,
       heightMap: cachedHeightMap,
     });
@@ -3528,7 +3558,11 @@ export async function mountVillageScene(
     perf.end("update");
 
     if (renderer.shadowMap.enabled && simSpeed > 0) {
-      renderer.shadowMap.needsUpdate = true;
+      shadowUpdateTimer += dt;
+      if (shadowUpdateTimer >= 0.1) {
+        shadowUpdateTimer = 0;
+        renderer.shadowMap.needsUpdate = true;
+      }
     }
     composer.render(presentationDusk, elapsed, "full", perfPhases);
     perf.recordRenderer(renderer.info);
