@@ -9,6 +9,11 @@ from random import Random
 
 root = Path(__file__).resolve().parents[2]
 out = root / "apps/web/public/models/village/hero/cottage.glb"
+# The committed hero/cottage.glb packs 62,159 triangles (53,455 near / 8,704
+# distant). Future exports target a leaner ceiling while keeping the painted
+# silhouette and LOD split.
+NEAR_TARGET_TRIS = 24000
+FAR_TARGET_TRIS = 4000
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 atlas = bpy.data.images.load(str(root / "docs/art-direction/sheets/materials.png"))
@@ -66,6 +71,29 @@ def recalc_normals(mesh):
     bm.to_mesh(mesh)
     bm.free()
     mesh.update()
+
+def triangle_count(obj):
+    return sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
+
+def decimate_to_budget(obj, budget):
+    bpy.ops.object.select_all(action='DESELECT')
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active=obj
+    tris = triangle_count(obj)
+    for _ in range(6):
+        if tris <= budget:
+            break
+        mod=obj.modifiers.new("Budget silhouette","DECIMATE")
+        mod.ratio=max(0.0005,(budget-2)/float(max(tris,1)))
+        mod.use_collapse_triangulate=True
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        obj.data.validate()
+        obj.data.update()
+        reduced=triangle_count(obj)
+        if reduced>=tris:
+            break
+        tris=reduced
+    return tris
 
 def mesh_part(name, local, faces, center, tile, tint, bevel=0, segments=None, custom=None):
     # Local coordinates use the builder's game axes (right, up, towards lane).
@@ -833,15 +861,12 @@ mesh=obj.data
 mesh.update()
 # Simplify once offline. Preserve disconnected material islands
 # and the original local coordinates for all the procedural washes.
+decimate_to_budget(obj, NEAR_TARGET_TRIS)
 far=obj.copy()
 far.data=obj.data.copy()
 far.name="PorchDistance"
 scene.collection.objects.link(far)
-bpy.context.view_layer.objects.active=far
-mod=far.modifiers.new("Distant silhouette","DECIMATE")
-mod.ratio=.165
-mod.use_collapse_triangulate=True
-bpy.ops.object.modifier_apply(modifier=mod.name)
-far.data.validate()
-far.data.update()
+decimate_to_budget(far, FAR_TARGET_TRIS)
+print(f"PorchCottage {triangle_count(obj)} tris (budget {NEAR_TARGET_TRIS}); "
+      f"PorchDistance {triangle_count(far)} tris (budget {FAR_TARGET_TRIS})")
 bpy.ops.export_scene.gltf(filepath=str(out),export_format='GLB',export_attributes=True,export_vertex_color='ACTIVE',export_image_format='JPEG',export_jpeg_quality=90)

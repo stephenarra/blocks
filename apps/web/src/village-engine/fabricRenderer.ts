@@ -13,6 +13,7 @@
 import * as THREE from "three";
 
 import type { WindState } from "./atmosphere";
+import { mergeStaticGroup } from "./batch";
 import { TILE_SIZE, gridToWorld } from "./buildings";
 import type { FabricPlan } from "./fabric";
 import {
@@ -21,12 +22,14 @@ import {
   type WashMaterialOptions,
 } from "./paint";
 import type { VillagePlan } from "./resolve";
+import { mulberry32 } from "./rng";
 import {
   createSketchBox,
   createSketchCylinder,
   createSketchPlank,
   wobbleGeometry,
 } from "./sketchGeometry";
+import { createTerrainHeightSampler } from "./terrainHeight";
 import { createVillageTextures } from "./textures";
 import {
   coordKey,
@@ -46,10 +49,11 @@ export type VillageFabricLayer = FabricLayer;
 export const createVillageFabricLayer = createFabricLayer;
 
 const HALF_TILE = TILE_SIZE * 0.5;
-const PATH_SURFACE_OFFSET = 0.03;
-const PAD_RADIUS = TILE_SIZE * 0.28;
-const ARM_WIDTH = TILE_SIZE * 0.18;
-const ARM_OVERREACH = TILE_SIZE * 0.66;
+const PATH_SURFACE_OFFSET = 0.026;
+const ARM_WIDTH = TILE_SIZE * 0.46;
+const PAD_RADIUS = ARM_WIDTH * 0.5;
+const SHOULDER_EXTRA = TILE_SIZE * 0.045;
+const ARM_OVERREACH = TILE_SIZE * 0.62;
 
 const OVERHEAD_HEIGHT = 0.72;
 /** Quad-curve control-point drop; midpoint sag is half this. */
@@ -70,10 +74,10 @@ const BARREL_HEIGHT = 0.08;
 
 // Terrain sculpting constants mirrored from buildings.ts so ground-mounted
 // fabric sits flush on the smoothed island heightfield.
-const WATER_CELL_HEIGHT = -0.24;
-const BANK_CELL_HEIGHT = 0.02;
-const MEADOW_CELL_HEIGHT = 0.08;
-const HILL_CELL_HEIGHT = 0.52;
+const WATER_CELL_HEIGHT = -0.28;
+const BANK_CELL_HEIGHT = 0.03;
+const MEADOW_CELL_HEIGHT = 0.14;
+const GENTLE_HILL_CELL_HEIGHT = 0.42;
 const TERRAIN_SAMPLE_RADIUS = 2;
 const TERRAIN_SAMPLE_SIGMA = 0.85;
 
@@ -107,17 +111,6 @@ interface BoatEntry {
   rockAmount: number;
 }
 
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function terrainPhase(seed: number): number {
   const rand = mulberry32((seed ^ 0x3c6ef372) >>> 0);
   return rand() * Math.PI * 2;
@@ -135,7 +128,9 @@ function terrainCellHeight(
     case "bank":
       return BANK_CELL_HEIGHT;
     case "hill":
-      return HILL_CELL_HEIGHT;
+      return GENTLE_HILL_CELL_HEIGHT;
+    case "cliff":
+      return 1.05;
     case "meadow":
     default:
       return (
@@ -153,7 +148,7 @@ function sampleSurfaceHeight(
   z: number,
   phase: number
 ): number {
-  const cell = world.terrain[z]?.[x];
+  const cell = world.terrain[Math.round(z)]?.[Math.round(x)];
   if (!cell) return 0;
   if (cell.kind === "water") return 0;
 
@@ -317,6 +312,248 @@ export function createFabricLayer(): FabricLayer {
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
 
+  const drawFlagstone = (
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rx: number,
+    ry: number,
+    angle: number,
+    rand: () => number
+  ): void => {
+    const verts = 7 + Math.floor(rand() * 3);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    for (let i = 0; i < verts; i += 1) {
+      const a = (i / verts) * Math.PI * 2;
+      const wobble = 0.8 + rand() * 0.32;
+      const px = Math.cos(a) * rx * wobble;
+      const py = Math.sin(a) * ry * wobble;
+      if (i === 0) ctx.moveTo(px, py);
+      else {
+        const prevA = ((i - 0.5) / verts) * Math.PI * 2;
+        const cWobble = 0.86 + rand() * 0.24;
+        ctx.quadraticCurveTo(
+          Math.cos(prevA) * rx * cWobble,
+          Math.sin(prevA) * ry * cWobble,
+          px,
+          py
+        );
+      }
+    }
+    ctx.closePath();
+
+    const tone = rand();
+    if (tone < 0.35) ctx.fillStyle = "rgba(232, 220, 196, 0.88)";
+    else if (tone < 0.72) ctx.fillStyle = "rgba(219, 203, 176, 0.85)";
+    else ctx.fillStyle = "rgba(204, 186, 156, 0.82)";
+    ctx.fill();
+
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = "rgba(138, 114, 84, 0.36)";
+    ctx.stroke();
+
+    // Soft top-left highlight wash so each stone reads as gently rounded.
+    ctx.beginPath();
+    ctx.ellipse(-rx * 0.16, -ry * 0.16, rx * 0.45, ry * 0.35, -0.2, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(248, 240, 224, 0.32)";
+    ctx.fill();
+    ctx.restore();
+  };
+
+  /**
+   * Seamless watercolor road strip running along the texture's vertical (V) axis.
+   * Solid warm sandy-ochre wash down the center, softly wavy/feathered alpha
+   * along the left and right edges, with hand-painted flagstones baked in.
+   */
+  const createWatercolorRoadStripTexture = (): THREE.CanvasTexture | null => {
+    if (typeof document === "undefined") return null;
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, size, size);
+
+    const rand = mulberry32(91827);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+
+    for (let y = 0; y < size; y += 1) {
+      const v = (y / size) * Math.PI * 2;
+      const waveLeft =
+        Math.sin(v * 2 + 0.4) * 0.032 + Math.sin(v * 5 + 1.7) * 0.014;
+      const waveRight =
+        Math.sin(v * 2 + 2.1) * 0.032 + Math.sin(v * 5 + 0.9) * 0.014;
+      const leftEdge = 0.14 + waveLeft;
+      const rightEdge = 0.86 + waveRight;
+      const feather = 0.13;
+
+      for (let x = 0; x < size; x += 1) {
+        const u = x / size;
+        let alpha = 1;
+        if (u < leftEdge) {
+          alpha = Math.max(0, 1 - (leftEdge - u) / feather);
+        } else if (u > rightEdge) {
+          alpha = Math.max(0, 1 - (u - rightEdge) / feather);
+        }
+        // Smoothstep the feathered edge for a soft pigment bleed.
+        alpha = alpha * alpha * (3 - 2 * alpha);
+        if (alpha <= 0.004) continue;
+
+        const mottle =
+          Math.sin(u * 19 + v * 2) * 0.5 +
+          Math.sin(u * 7 - v * 3) * 0.5;
+        const r = Math.round(196 + mottle * 11);
+        const g = Math.round(174 + mottle * 10);
+        const b = Math.round(138 + mottle * 9);
+        const idx = (y * size + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = Math.round(alpha * 238);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Subtle mossy tint bleeding in along the very outer verges.
+    for (let i = 0; i < 24; i += 1) {
+      const side = rand() > 0.5 ? 0.14 + rand() * 0.08 : 0.78 + rand() * 0.08;
+      const cy = rand() * size;
+      const rad = 14 + rand() * 20;
+      const grad = ctx.createRadialGradient(side * size, cy, 1, side * size, cy, rad);
+      grad.addColorStop(0, "rgba(154, 168, 108, 0.24)");
+      grad.addColorStop(1, "rgba(154, 168, 108, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, size, size);
+    }
+
+    // Hand-painted flagstones arranged naturally along the lane.
+    const rows = 5;
+    for (let row = 0; row < rows; row += 1) {
+      const baseY = ((row + 0.5) / rows) * size;
+      const count = 2 + (row % 2);
+      for (let col = 0; col < count; col += 1) {
+        const span = 0.54;
+        const u = 0.5 - span * 0.5 + ((col + 0.5) / count) * span + (rand() - 0.5) * 0.05;
+        const rx = 18 + rand() * 14;
+        const ry = 13 + rand() * 10;
+        const angle = (rand() - 0.5) * 0.6;
+        drawFlagstone(ctx, u * size, baseY + (rand() - 0.5) * 10, rx, ry, angle, rand);
+      }
+    }
+
+    // Sandy granulation speckles for handmade paper tooth.
+    for (let i = 0; i < 220; i += 1) {
+      const u = 0.1 + rand() * 0.8;
+      const py = rand() * size;
+      const sr = 0.7 + rand() * 1.8;
+      const alpha = 0.06 + rand() * 0.09;
+      ctx.fillStyle =
+        rand() > 0.48
+          ? `rgba(142, 118, 86, ${alpha})`
+          : `rgba(244, 234, 212, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(u * size, py, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    return texture;
+  };
+
+  /**
+   * Rounded watercolor junction hub texture matching `roadStripTexture` so
+   * bends, T-junctions, crossings, and dead-ends blend smoothly.
+   */
+  const createWatercolorRoadHubTexture = (): THREE.CanvasTexture | null => {
+    if (typeof document === "undefined") return null;
+    const size = 256;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, size, size);
+
+    const rand = mulberry32(55213);
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+
+    for (let y = 0; y < size; y += 1) {
+      for (let x = 0; x < size; x += 1) {
+        const dx = x / size - 0.5;
+        const dy = y / size - 0.5;
+        const angle = Math.atan2(dy, dx);
+        const dist = Math.hypot(dx, dy);
+        const wobble =
+          Math.sin(angle * 3 + 0.7) * 0.024 + Math.sin(angle * 5 + 1.9) * 0.012;
+        const inner = 0.31 + wobble;
+        const outer = 0.47 + wobble;
+        let alpha = 1;
+        if (dist > inner) {
+          alpha = Math.max(0, 1 - (dist - inner) / (outer - inner));
+        }
+        alpha = alpha * alpha * (3 - 2 * alpha);
+        if (alpha <= 0.004) continue;
+
+        const mottle =
+          Math.sin(x * 0.08 + y * 0.05) * 0.5 +
+          Math.sin(x * 0.04 - y * 0.09) * 0.5;
+        const idx = (y * size + x) * 4;
+        data[idx] = Math.round(196 + mottle * 11);
+        data[idx + 1] = Math.round(174 + mottle * 10);
+        data[idx + 2] = Math.round(138 + mottle * 9);
+        data[idx + 3] = Math.round(alpha * 238);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Center flagstone + soft ring of stones around the junction hub.
+    drawFlagstone(ctx, size * 0.5, size * 0.5, 25, 20, rand() * Math.PI, rand);
+    const ring = 6;
+    for (let i = 0; i < ring; i += 1) {
+      const a = (i / ring) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+      const dist = size * (0.21 + rand() * 0.06);
+      drawFlagstone(
+        ctx,
+        size * 0.5 + Math.cos(a) * dist,
+        size * 0.5 + Math.sin(a) * dist,
+        18 + rand() * 10,
+        14 + rand() * 8,
+        rand() * Math.PI,
+        rand
+      );
+    }
+
+    // Matching sandy granulation speckles.
+    for (let i = 0; i < 180; i += 1) {
+      const a = rand() * Math.PI * 2;
+      const d = Math.sqrt(rand()) * size * 0.42;
+      const sr = 0.7 + rand() * 1.8;
+      const alpha = 0.06 + rand() * 0.09;
+      ctx.fillStyle =
+        rand() > 0.48
+          ? `rgba(142, 118, 86, ${alpha})`
+          : `rgba(244, 234, 212, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(size * 0.5 + Math.cos(a) * d, size * 0.5 + Math.sin(a) * d, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    return texture;
+  };
+
+  const roadStripTexture = createWatercolorRoadStripTexture();
+  const roadHubTexture = createWatercolorRoadHubTexture();
   const trackGeometry = <T extends THREE.BufferGeometry>(geometry: T): T => {
     geometries.push(geometry);
     return geometry;
@@ -325,6 +562,30 @@ export function createFabricLayer(): FabricLayer {
     materials.push(material);
     return material;
   };
+
+  const roadStripMaterial = trackMaterial(
+    new THREE.MeshLambertMaterial({
+      color: "#fff8eb",
+      map: roadStripTexture ?? undefined,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -3,
+    })
+  );
+
+  const roadHubMaterial = trackMaterial(
+    new THREE.MeshLambertMaterial({
+      color: "#fff8eb",
+      map: roadHubTexture ?? undefined,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -3,
+    })
+  );
 
   const makeWash = (
     color: THREE.ColorRepresentation,
@@ -342,14 +603,19 @@ export function createFabricLayer(): FabricLayer {
   // Base tints stay bright and warm so `map * color` reads as luminous
   // hand-painted watercolor rather than muddy or dark.
   const mats = {
-    pathSandstone: makeWash("#fff4e2", {
-      map: textures.stone,
-      surfaceStyle: "stone",
+    pathSandstone: makeWash("#e9d8bc", {
+      map: textures.plaster,
+      surfaceStyle: "plaster",
       pencilMask: 0,
     }),
-    stepStone: makeWash("#f8ecda", {
-      map: textures.stone,
-      surfaceStyle: "stone",
+    roadVerge: makeWash("#c4ad86", {
+      map: textures.plaster,
+      surfaceStyle: "plaster",
+      pencilMask: 0,
+    }),
+    stepStone: makeWash("#f0e3cc", {
+      map: textures.plaster,
+      surfaceStyle: "plaster",
       pencilMask: 0,
     }),
     lanternPlinth: makeWash("#faefde", {
@@ -449,8 +715,10 @@ export function createFabricLayer(): FabricLayer {
   );
 
   // --- Pooled hand-drawn geometries -----------------------------------------
+  // Both geometries span y ∈ [-0.028, +0.028] so pads and arms share one
+  // flush top plane while their skirts seat cleanly into undulating meadow.
   const padDisc = trackGeometry(
-    wobbleGeometry(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2), {
+    wobbleGeometry(new THREE.CylinderGeometry(0.5, 0.54, 0.056, 14), {
       amplitude: 0.03,
       frequency: 6,
       seed: 3,
@@ -458,8 +726,12 @@ export function createFabricLayer(): FabricLayer {
     })
   );
 
+  const washPlaneGeometry = trackGeometry(
+    new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2)
+  );
+
   const pathArmGeometry = trackGeometry(
-    createSketchBox(1, 0.014, 1, {
+    createSketchBox(1, 0.056, 1, {
       widthSegments: 5,
       heightSegments: 1,
       depthSegments: 5,
@@ -467,8 +739,8 @@ export function createFabricLayer(): FabricLayer {
       frequency: 4.5,
       seed: 5,
       lockBottom: true,
-      yWeight: 0.12,
-    })
+      yWeight: 0.08,
+    }).translate(0, -0.028, 0)
   );
 
   const twineCurve = new THREE.QuadraticBezierCurve3(
@@ -669,6 +941,7 @@ export function createFabricLayer(): FabricLayer {
 
   // --- Per-sync state -------------------------------------------------------
   let dynamicRoot: THREE.Group | null = null;
+  const pooledGeometrySet = new Set<THREE.BufferGeometry>(geometries);
   const syncGeometries: THREE.BufferGeometry[] = [];
   const hangingEntries: HangingEntry[] = [];
   const boatEntries: BoatEntry[] = [];
@@ -708,6 +981,7 @@ export function createFabricLayer(): FabricLayer {
 
     const size = world.size;
     const phase = terrainPhase(world.seed);
+    const heightSampler = createTerrainHeightSampler(world);
 
     const buildingKeys = new Set<string>();
     for (const building of plan.buildings) {
@@ -753,13 +1027,54 @@ export function createFabricLayer(): FabricLayer {
         sampleSurfaceHeight(world, path.x, path.z, phase) +
         PATH_SURFACE_OFFSET;
 
-      const pad = new THREE.Mesh(padDisc, mats.pathSandstone);
-      pad.position.set(wx, y, wz);
-      pad.scale.set(PAD_RADIUS * 2, 1, PAD_RADIUS * 2);
-      pad.castShadow = false;
-      pad.receiveShadow = true;
-      pathsRoot.add(pad);
+      // Textured watercolor road hub draped over the local terrain heightfield
+      // so it follows slopes smoothly with zero clipping into hills/shoreline.
+      const buildDrapedPlane = (
+        cx: number,
+        cz: number,
+        width: number,
+        length: number,
+        rotY: number,
+        yLift: number
+      ): THREE.BufferGeometry => {
+        const segs = 4;
+        const geo = trackSyncGeometry(
+          new THREE.PlaneGeometry(width, length, segs, segs)
+        );
+        geo.rotateX(-Math.PI / 2);
+        if (rotY !== 0) geo.rotateY(rotY);
+        const pos = geo.getAttribute("position");
+        for (let i = 0; i < pos.count; i += 1) {
+          const lx = pos.getX(i);
+          const lz = pos.getZ(i);
+          const wvx = cx + lx;
+          const wvz = cz + lz;
+          const gx = wvx / TILE_SIZE + (size - 1) * 0.5;
+          const gz = wvz / TILE_SIZE + (size - 1) * 0.5;
+          const clampedX = Math.max(0, Math.min(size - 1, gx));
+          const clampedZ = Math.max(0, Math.min(size - 1, gz));
+          const h = heightSampler(clampedX, clampedZ);
+          pos.setY(i, h + yLift);
+        }
+        pos.needsUpdate = true;
+        geo.computeVertexNormals();
+        return geo;
+      };
 
+      const hubSize = (PAD_RADIUS + SHOULDER_EXTRA) * 2.55;
+      const hubRot = ((path.x * 7 + path.z * 13) % 8) * (Math.PI / 4);
+      const padHub = new THREE.Mesh(
+        buildDrapedPlane(wx, wz, hubSize, hubSize, hubRot, PATH_SURFACE_OFFSET + 0.024),
+        roadHubMaterial
+      );
+      padHub.position.set(wx, 0, wz);
+      padHub.renderOrder = 1;
+      padHub.castShadow = false;
+      padHub.receiveShadow = true;
+      pathsRoot.add(padHub);
+
+      // Connected watercolor road strips running to each neighbor tile.
+      const stripBreadth = ARM_WIDTH + SHOULDER_EXTRA * 3.1;
       for (const dir of MASK_DIRECTIONS) {
         if ((path.mask & dir.bit) === 0) continue;
         const neighborKey = coordKey(
@@ -770,21 +1085,29 @@ export function createFabricLayer(): FabricLayer {
           buildingKeys.has(neighborKey) || bridgeKeys.has(neighborKey)
             ? ARM_OVERREACH
             : HALF_TILE;
-        const inner = PAD_RADIUS * 0.9;
-        const armLength = outer - inner;
+        const armLength = outer + PAD_RADIUS * 0.25;
         if (armLength <= 0) continue;
-        const center = inner + armLength * 0.5;
+        const center = outer * 0.5;
+        const armX = wx + dir.dx * center;
+        const armZ = wz + dir.dz * center;
+        const armRot = dir.dx !== 0 ? Math.PI / 2 : 0;
 
-        const arm = new THREE.Mesh(pathArmGeometry, mats.pathSandstone);
-        arm.position.set(wx + dir.dx * center, y, wz + dir.dz * center);
-        if (dir.dx !== 0) {
-          arm.scale.set(armLength, 1, ARM_WIDTH);
-        } else {
-          arm.scale.set(ARM_WIDTH, 1, armLength);
-        }
-        arm.castShadow = false;
-        arm.receiveShadow = true;
-        pathsRoot.add(arm);
+        const armStrip = new THREE.Mesh(
+          buildDrapedPlane(
+            armX,
+            armZ,
+            stripBreadth,
+            armLength,
+            armRot,
+            PATH_SURFACE_OFFSET + 0.026
+          ),
+          roadStripMaterial
+        );
+        armStrip.position.set(armX, 0, armZ);
+        armStrip.renderOrder = 1;
+        armStrip.castShadow = false;
+        armStrip.receiveShadow = true;
+        pathsRoot.add(armStrip);
       }
 
       // Automatic stone steps when an orthogonal land/path neighbor rises.
@@ -800,6 +1123,7 @@ export function createFabricLayer(): FabricLayer {
         const neighborKey = coordKey(nx, nz);
         const isLandOrPath =
           neighbor.kind === "hill" ||
+          neighbor.kind === "cliff" ||
           pathKeys.has(neighborKey) ||
           buildingKeys.has(neighborKey);
         if (!isLandOrPath) continue;
@@ -850,6 +1174,7 @@ export function createFabricLayer(): FabricLayer {
             wz + dir.dz * (dist + jitter) + dir.dx * lateral,
             pathsRoot
           );
+          step.castShadow = false;
           step.rotation.y =
             yaw + (seedUnit(stepSeed, 12) - 0.5) * 0.18;
           step.rotation.x = (seedUnit(stepSeed, 13) - 0.5) * 0.07;
@@ -943,6 +1268,7 @@ export function createFabricLayer(): FabricLayer {
         piece.scale.set(width, height, 1);
         piece.castShadow = true;
         piece.receiveShadow = true;
+        piece.userData.dynamic = true;
         overheadRoot.add(piece);
 
         hangingEntries.push({
@@ -985,6 +1311,7 @@ export function createFabricLayer(): FabricLayer {
           alongX ? edgeOffset : offset,
           fenceRoot
         );
+        post.castShadow = false;
         const leanX = (seedUnit(fenceSeed, i * 2) * 2 - 1) * 0.06;
         const leanZ = (seedUnit(fenceSeed, i * 2 + 1) * 2 - 1) * 0.06;
         post.rotation.x = leanX;
@@ -1005,6 +1332,7 @@ export function createFabricLayer(): FabricLayer {
           alongX ? edgeOffset : 0,
           fenceRoot
         );
+        rail.castShadow = false;
         if (!alongX) {
           rail.rotation.y = Math.PI / 2;
         }
@@ -1022,6 +1350,7 @@ export function createFabricLayer(): FabricLayer {
       boatsRoot.add(boatRoot);
 
       const body = new THREE.Group();
+      body.userData.dynamic = true;
       boatRoot.add(body);
 
       const isSailboat = seedUnit(boat.seed, 0) >= 0.5;
@@ -1239,6 +1568,30 @@ export function createFabricLayer(): FabricLayer {
         crate.rotation.y = clutterAngle + 0.35;
       }
     }
+
+    // Batch all static fabric pieces (paths, steps, fences, lantern bases,
+    // overhead poles/twine) across the plan per material. Hanging cloths and
+    // bobbing boat bodies stay dynamic and keep their own transforms.
+    mergeStaticGroup(content, {
+      shouldDisposeGeometry: () => false,
+      respectMeshShadowFlags: true,
+    });
+    for (let i = 0; i < syncGeometries.length; i += 1) {
+      syncGeometries[i]!.dispose();
+    }
+    syncGeometries.length = 0;
+    const mergedGeometries = new Set<THREE.BufferGeometry>();
+    content.traverse((object) => {
+      const holder = object as THREE.Object3D & {
+        geometry?: THREE.BufferGeometry;
+      };
+      const geometry = holder.geometry;
+      if (!geometry) return;
+      if (pooledGeometrySet.has(geometry)) return;
+      if (mergedGeometries.has(geometry)) return;
+      mergedGeometries.add(geometry);
+      syncGeometries.push(geometry);
+    });
   };
 
   // --- Per-frame update (zero allocations) ----------------------------------
@@ -1306,6 +1659,8 @@ export function createFabricLayer(): FabricLayer {
       materials[i]!.dispose();
     }
     materials.length = 0;
+    roadStripTexture?.dispose();
+    roadHubTexture?.dispose();
     textures.dispose();
     group.clear();
   };

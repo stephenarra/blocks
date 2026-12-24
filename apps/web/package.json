@@ -97,7 +97,6 @@
     "autoprefixer": "^10.4.7",
     "dotenv-cli": "^7.0.0",
     "eslint": "^8.57.1",
-    "eslint-config-custom": "*",
     "eslint-config-next": "15.5.29",
     "jsdom": "^25.0.1",
     "msw": "^1.0.1",

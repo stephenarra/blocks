@@ -722,6 +722,12 @@ export interface HalfTimberFrameOptions {
   /** Bottom Y of the framed storey (jetty level). */
   baseY?: number;
   seed?: number;
+  /**
+   * Live map LOD: keep only the jetty beam ring, corner posts, eave plate and
+   * short corner braces in warm oak so the plaster wall stays luminous instead
+   * of collapsing into a block of timber at settlement distance.
+   */
+  simplified?: boolean;
 }
 
 export function addHalfTimberFrame(
@@ -735,6 +741,7 @@ export function addHalfTimberFrame(
     depth = 0.96,
     baseY = 0.56,
     seed = 1,
+    simplified = false,
   } = opts;
   const ctx: BuilderContext = { kit, nextSeed: createSeedSource(seed) };
 
@@ -745,6 +752,129 @@ export function addHalfTimberFrame(
   const hz = depth / 2;
   const centerY = baseY + height / 2;
   const top = baseY + height;
+
+  if (simplified) {
+    // Slim oak jetty beam ring.
+    const beamY = baseY + 0.018 * syScale;
+    for (const sz of [-1, 1]) {
+      addSketch(
+        parent,
+        ctx,
+        width + 0.06 * sxScale,
+        0.068 * syScale,
+        0.045 * szScale,
+        kit.oak,
+        0,
+        beamY,
+        sz * (hz + 0.008 * szScale),
+        { amplitude: 0.005, frequency: 4.5, lockBottom: false }
+      );
+    }
+    for (const sx of [-1, 1]) {
+      addSketch(
+        parent,
+        ctx,
+        0.045 * sxScale,
+        0.068 * syScale,
+        depth + 0.05 * szScale,
+        kit.oak,
+        sx * (hx + 0.008 * sxScale),
+        beamY,
+        0,
+        { amplitude: 0.005, frequency: 4.5, lockBottom: false }
+      );
+    }
+
+    const timberDepth = 0.022;
+    const frameH = height - 0.018 * syScale;
+    const proudZ = hz + 0.005 * szScale;
+    const proudX = hx + 0.005 * sxScale;
+    for (const sz of [-1, 1]) {
+      const z = sz * proudZ;
+      for (const sx of [-1, 1]) {
+        addSketch(
+          parent,
+          ctx,
+          0.052 * sxScale,
+          frameH,
+          timberDepth * szScale,
+          kit.oak,
+          sx * (hx - 0.018 * sxScale),
+          centerY,
+          z,
+          { amplitude: 0.003, frequency: 5, lockBottom: false }
+        );
+        addSketch(
+          parent,
+          ctx,
+          0.145 * sxScale,
+          0.034 * syScale,
+          (timberDepth - 0.004) * szScale,
+          kit.oak,
+          sx * (hx - 0.095 * sxScale),
+          baseY + 0.115 * syScale,
+          z + sz * 0.002 * szScale,
+          { amplitude: 0.003, frequency: 5, lockBottom: false },
+          [0, 0, sx * -0.82]
+        );
+      }
+      addSketch(
+        parent,
+        ctx,
+        width + 0.02 * sxScale,
+        0.042 * syScale,
+        timberDepth * szScale,
+        kit.oak,
+        0,
+        top - 0.028 * syScale,
+        z,
+        { amplitude: 0.003, frequency: 4.5, lockBottom: false }
+      );
+    }
+    for (const sx of [-1, 1]) {
+      const x = sx * proudX;
+      for (const sz of [-1, 1]) {
+        addSketch(
+          parent,
+          ctx,
+          timberDepth * sxScale,
+          frameH,
+          0.052 * szScale,
+          kit.oak,
+          x,
+          centerY,
+          sz * (hz - 0.018 * szScale),
+          { amplitude: 0.003, frequency: 5, lockBottom: false }
+        );
+        addSketch(
+          parent,
+          ctx,
+          (timberDepth - 0.004) * sxScale,
+          0.034 * syScale,
+          0.145 * szScale,
+          kit.oak,
+          x + sx * 0.002 * sxScale,
+          baseY + 0.115 * syScale,
+          sz * (hz - 0.095 * szScale),
+          { amplitude: 0.003, frequency: 5, lockBottom: false },
+          [sz * 0.82, 0, 0]
+        );
+      }
+      addSketch(
+        parent,
+        ctx,
+        timberDepth * sxScale,
+        0.042 * syScale,
+        depth + 0.02 * szScale,
+        kit.oak,
+        x,
+        top - 0.028 * syScale,
+        0,
+        { amplitude: 0.003, frequency: 4.5, lockBottom: false }
+      );
+    }
+    return;
+  }
 
   // Thick horizontal oak bressummer beam all around the jetty.
   const beamY = baseY + 0.018 * syScale;
@@ -978,7 +1108,7 @@ export interface ChimneyStackOptions {
 }
 
 export interface ChimneyStackResult {
-  smokeGroup: THREE.Group;
+  smokeGroup: THREE.Group | null;
   emitterY: number;
 }
 
@@ -1112,20 +1242,22 @@ export function addChimneyStack(
 
   const emitterY = flueY + 0.014;
 
-  // Animated rising watercolor smoke puffs, kept dynamic for batching.
-  const smokeGroup = new THREE.Group();
-  smokeGroup.name = "chimney-smoke";
-  smokeGroup.userData.dynamic = true;
-  parent.add(smokeGroup);
+  let smokeGroup: THREE.Group | null = null;
+  if (smokeCount > 0) {
+    smokeGroup = new THREE.Group();
+    smokeGroup.name = "chimney-smoke";
+    smokeGroup.userData.dynamic = true;
+    parent.add(smokeGroup);
 
-  const smokeGeometry = new THREE.SphereGeometry(1, 10, 8);
-  for (let i = 0; i < smokeCount; i += 1) {
-    const mesh = new THREE.Mesh(smokeGeometry, kit.smoke);
-    mesh.castShadow = false;
-    mesh.receiveShadow = false;
-    mesh.position.set(x, emitterY, z);
-    mesh.scale.set(0.06, 0.035, 0.055);
-    smokeGroup.add(mesh);
+    const smokeGeometry = new THREE.SphereGeometry(1, 10, 8);
+    for (let i = 0; i < smokeCount; i += 1) {
+      const mesh = new THREE.Mesh(smokeGeometry, kit.smoke);
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      mesh.position.set(x, emitterY, z);
+      mesh.scale.set(0.06, 0.035, 0.055);
+      smokeGroup.add(mesh);
+    }
   }
 
   return { smokeGroup, emitterY };
@@ -1146,6 +1278,8 @@ export interface LeanToPorchOptions {
   roofMaterial?: THREE.Material;
   /** When false the pent roof + fascia are omitted (ruined / unfinished). */
   includeRoof?: boolean;
+  /** Live map LOD: warmer oak posts/plate without dark bracing or fascia. */
+  simplified?: boolean;
   seed?: number;
 }
 
@@ -1161,6 +1295,7 @@ export function addLeanToPorch(
     y: yOffset = 0,
     roofMaterial = kit.terracottaRoof,
     includeRoof = true,
+    simplified = false,
     seed = 1,
   } = opts;
   const ctx: BuilderContext = { kit, nextSeed: createSeedSource(seed) };
@@ -1228,7 +1363,7 @@ export function addLeanToPorch(
     0.05,
     0.048,
     0.76,
-    kit.darkTimber,
+    simplified ? kit.oak : kit.darkTimber,
     px(0.31),
     py(0.5),
     pz(0.02),
@@ -1241,28 +1376,30 @@ export function addLeanToPorch(
       depthSegments: 5,
     }
   );
-  // Diagonal knee braces from posts up to the plate.
-  for (const pzValue of [-0.3, 0.34]) {
-    addSketch(
-      leanToGroup,
-      ctx,
-      0.23,
-      0.04,
-      0.034,
-      kit.darkTimber,
-      px(0.205),
-      py(0.435),
-      pz(pzValue),
-      {
-        amplitude: 0.003,
-        frequency: 5,
-        lockBottom: false,
-        widthSegments: 3,
-        heightSegments: 1,
-        depthSegments: 1,
-      },
-      [0, 0, sx * 0.72]
-    );
+  // Diagonal knee braces from posts up to the plate (hero close-up detail).
+  if (!simplified) {
+    for (const pzValue of [-0.3, 0.34]) {
+      addSketch(
+        leanToGroup,
+        ctx,
+        0.23,
+        0.04,
+        0.034,
+        kit.darkTimber,
+        px(0.205),
+        py(0.435),
+        pz(pzValue),
+        {
+          amplitude: 0.003,
+          frequency: 5,
+          lockBottom: false,
+          widthSegments: 3,
+          heightSegments: 1,
+          depthSegments: 1,
+        },
+        [0, 0, sx * 0.72]
+      );
+    }
   }
 
   if (includeRoof) {
@@ -1287,26 +1424,28 @@ export function addLeanToPorch(
       },
       [0, 0, -sx * 0.4]
     );
-    // Timber fascia along the outer pent eave.
-    addSketch(
-      leanToGroup,
-      ctx,
-      0.036,
-      0.06,
-      0.8,
-      kit.darkTimber,
-      px(0.385),
-      py(0.455),
-      pz(0.02),
-      {
-        amplitude: 0.004,
-        frequency: 5,
-        lockBottom: false,
-        widthSegments: 1,
-        heightSegments: 1,
-        depthSegments: 5,
-      }
-    );
+    // Timber fascia along the outer pent eave (hero close-up detail).
+    if (!simplified) {
+      addSketch(
+        leanToGroup,
+        ctx,
+        0.036,
+        0.06,
+        0.8,
+        kit.darkTimber,
+        px(0.385),
+        py(0.455),
+        pz(0.02),
+        {
+          amplitude: 0.004,
+          frequency: 5,
+          lockBottom: false,
+          widthSegments: 1,
+          heightSegments: 1,
+          depthSegments: 5,
+        }
+      );
+    }
   }
 
   // Small wooden crate.

@@ -1,0 +1,5 @@
+[
+  { "type": "damage_bridge", "x": 10, "z": 15 },
+  { "type": "place_structure", "kind": "garden", "x": 8, "z": 15 },
+  { "type": "step", "seconds": 8 }
+]

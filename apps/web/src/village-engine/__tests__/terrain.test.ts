@@ -2,23 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   TERRAIN_MESH_SEGMENTS_PER_TILE,
-  TILE_SIZE,
   sampleTerrainHeight,
   sampleTerrainMeshVertexHeight,
 } from "../buildings";
-import { createVillageLife } from "../life";
-import { resolveWorld } from "../resolve";
 import {
-  createVillageWorld,
+  createClassicIslandWorld,
   type TerrainKind,
   type VillageWorldState,
 } from "../world";
 
 const SUBDIVISIONS = TERRAIN_MESH_SEGMENTS_PER_TILE;
-
-function gridOffset(size: number): number {
-  return ((size - 1) * TILE_SIZE) / 2;
-}
 
 /** Lattice coordinate of mesh vertex index along one axis. */
 function vertexGrid(index: number): number {
@@ -131,7 +124,7 @@ function findHillSlopeEdge(state: VillageWorldState): {
 
 describe("terrain surface height sampling", () => {
   it("matches the rendered mesh midpoint on a hill slope (never below the surface)", () => {
-    const state = createVillageWorld(2026).getState();
+    const state = createClassicIslandWorld(2026).getState();
     const edge = findHillSlopeEdge(state);
     const step = 1 / SUBDIVISIONS;
     const midGx = edge.gx + (edge.dirX * step) / 2;
@@ -167,46 +160,4 @@ describe("terrain surface height sampling", () => {
     }
   });
 
-  it("keeps wandering critters on top of the rendered terrain surface", () => {
-    const world = createVillageWorld(2026);
-    const state = world.getState();
-    const plan = resolveWorld(state);
-    const life = createVillageLife(state.seed);
-    life.sync(state, plan);
-
-    const roots = life.group.children.filter((child) =>
-      child.name.startsWith("critter-")
-    );
-    expect(roots.length).toBeGreaterThan(0);
-
-    const offset = gridOffset(state.size);
-    const dt = 0.05;
-    for (let step = 0; step < 240; step += 1) {
-      life.update(dt, step * dt, false);
-      for (const root of roots) {
-        const gx = (root.position.x + offset) / TILE_SIZE;
-        const gz = (root.position.z + offset) / TILE_SIZE;
-        const cellX = Math.min(
-          Math.max(Math.round(gx), 0),
-          state.size - 1
-        );
-        const cellZ = Math.min(
-          Math.max(Math.round(gz), 0),
-          state.size - 1
-        );
-        const cell = state.terrain[cellZ]?.[cellX];
-        const isBridge = plan.buildings.some(
-          (building) =>
-            building.kind === "bridge" &&
-            building.x === cellX &&
-            building.z === cellZ
-        );
-        if (isBridge || cell?.kind === "water") continue;
-        const surface = sampleTerrainHeight(state, gx, gz);
-        expect(root.position.y).toBeGreaterThanOrEqual(surface - 1e-6);
-        expect(root.position.y).toBeLessThanOrEqual(surface + 0.08);
-      }
-    }
-    life.dispose();
-  });
 });

@@ -17,7 +17,7 @@ A Studio creator makes something beautiful. A Village player makes a place where
 
 ### Cozy Village
 
-The village is a local watercolor sandbox rendered by `apps/web/src/village-engine/`. The player paints terrain, water and trees and stacks blocks to shape a small island; a deterministic two-species settlement simulation responds with territories, buildings, ruins, seasons, trade, raids, tension and wandering critters. Each placement changes the balance between the west and east species, and the HUD shows the consequences without hiding the picture. `/village` is one sandbox scene, with `/village?studio=<id>` for close-up hero asset inspection. Changes follow [docs/village/WORKFLOW.md](village/WORKFLOW.md) and [docs/VILLAGE.md](VILLAGE.md).
+The village is a local watercolor sandbox rendered by `apps/web/src/village-engine/`. The player paints terrain, water and trees and stacks blocks to shape a small shoreline island; a deterministic settlement simulation responds with residents carrying goods, work, trades, projects, stores, seasons, fallow beds, irrigation and wandering critters. Each placement changes resident routes, work and the growing settlement, and the HUD shows census, trades, deliveries and shortage readouts without hiding the picture. `/village` is one sandbox scene, with `/village?studio=<id>` for close-up hero asset inspection. Changes follow [docs/village/WORKFLOW.md](village/WORKFLOW.md) and [docs/VILLAGE.md](VILLAGE.md).
 
 The current slice is local-only: shared rooms and public village visits are not available yet. Persistence uses `localStorage`; the retired storybook Play/Sandbox implementation is archived in `docs/village/archive/legacy-storybook/`.
 

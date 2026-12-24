@@ -21,6 +21,9 @@ from mathutils import Vector
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "apps/web/public/models/village/hero/goods.glb"
+# Carried goods are tiny in the live village; keep each mesh in the 500-1,200
+# triangle band instead of the earlier ~2.9k per-mesh export (~8.7k total).
+TARGET_TRIS_PER_MESH = 900
 
 # Local axis-aligned bounds measured from the cached Paint goods (right, up, front).
 TARGET_BOUNDS = {
@@ -1301,6 +1304,34 @@ def make_object(mb, sharp_angle_deg=55.0):
     return obj, src_min, src_max
 
 
+def triangle_count(obj):
+    return sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
+
+
+def decimate_to_budget(obj, budget):
+    if triangle_count(obj) <= budget:
+        return triangle_count(obj)
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+    tris = triangle_count(obj)
+    for _ in range(6):
+        if tris <= budget:
+            break
+        mod = obj.modifiers.new("Budget Decimate", "DECIMATE")
+        mod.decimate_type = "COLLAPSE"
+        mod.ratio = max(0.0005, (budget - 2) / float(max(tris, 1)))
+        mod.use_collapse_triangulate = True
+        bpy.ops.object.modifier_apply(modifier=mod.name)
+        obj.data.validate()
+        obj.data.update()
+        reduced = triangle_count(obj)
+        if reduced >= tris:
+            break
+        tris = reduced
+    return tris
+
+
 def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
@@ -1311,12 +1342,14 @@ def main():
     objs = []
     for mb in builders:
         obj, src_min, src_max = make_object(mb)
+        decimate_to_budget(obj, TARGET_TRIS_PER_MESH)
         objs.append(obj)
         mesh = obj.data
         tris = sum(len(p.vertices) - 2 for p in mesh.polygons)
         gmin = [min(p[i] for p in mb.game) for i in range(3)]
         gmax = [max(p[i] for p in mb.game) for i in range(3)]
-        print(f"{obj.name}: {len(mesh.vertices)} verts, {tris} tris, "
+        print(f"{obj.name}: {len(mesh.vertices)} verts, {tris} tris "
+              f"(budget {TARGET_TRIS_PER_MESH}), "
               f"authored {tuple(round(v, 4) for v in src_min)}..{tuple(round(v, 4) for v in src_max)}, "
               f"bounds {tuple(round(v, 4) for v in gmin)}..{tuple(round(v, 4) for v in gmax)}")
 

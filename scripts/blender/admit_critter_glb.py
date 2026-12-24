@@ -17,6 +17,7 @@ CLI arguments after `--`:
     input_glb             source TRELLIS.2 + UniRig GLB (required)
     output_glb            destination GLB path (required)
     --height FLOAT        target height in metres (default: 0.68)
+    --target-tris INT     triangle budget (default: 5000)
 
 Coordinate conventions:
     Blender is Z-up; the glTF exporter converts to Y-up. Critters face
@@ -43,6 +44,9 @@ import bpy
 from mathutils import Matrix, Vector
 
 DEFAULT_HEIGHT = 0.68
+# Live village critters (*-mixamo.glb) render at small on-screen scale, so keep
+# them in the 4.5k-5.5k triangle band instead of the ~12k Mixamo/UniRig export.
+DEFAULT_TARGET_TRIS = 5000
 
 # (socket name, (x, y, z) proportional to target height in Blender Z-up space,
 #  bone role used for parenting when an armature is present)
@@ -104,6 +108,72 @@ def mesh_objects() -> list[bpy.types.Object]:
 
 def armature_objects() -> list[bpy.types.Object]:
     return [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"]
+
+
+def triangle_count(obj: bpy.types.Object) -> int:
+    return sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
+
+
+def total_triangles(objects: list[bpy.types.Object]) -> int:
+    return sum(triangle_count(obj) for obj in objects)
+
+
+def _activate(obj: bpy.types.Object) -> None:
+    bpy.ops.object.select_all(action="DESELECT")
+    obj.select_set(True)
+    bpy.context.view_layer.objects.active = obj
+
+
+def _triangulate(obj: bpy.types.Object) -> None:
+    if all(len(poly.vertices) == 3 for poly in obj.data.polygons):
+        return
+    _activate(obj)
+    mod = obj.modifiers.new("Triangulate", "TRIANGULATE")
+    mod.quad_method = "BEAUTY"
+    bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.data.validate()
+    obj.data.update()
+
+
+def _decimate(obj: bpy.types.Object, ratio: float) -> None:
+    _activate(obj)
+    mod = obj.modifiers.new("Budget Decimate", "DECIMATE")
+    mod.decimate_type = "COLLAPSE"
+    mod.ratio = ratio
+    mod.use_collapse_triangulate = True
+    # Apply ahead of the Armature modifier so skinning and vertex groups stay intact.
+    bpy.ops.object.modifier_move_to_index(modifier=mod.name, index=0)
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.data.validate()
+    obj.data.update()
+
+
+def decimate_meshes(target_tris: int) -> tuple[int, int]:
+    """Collapse all skinned meshes proportionally into a total triangle budget."""
+    meshes = mesh_objects()
+    source_tris = total_triangles(meshes)
+    if source_tris <= target_tris:
+        return source_tris, source_tris
+    for obj in meshes:
+        _triangulate(obj)
+    current = total_triangles(meshes)
+    for _ in range(8):
+        if current <= target_tris:
+            break
+        ratio = max(0.0005, (target_tris - 2) / float(max(current, 1)))
+        for obj in meshes:
+            if triangle_count(obj) > 0:
+                _decimate(obj, ratio)
+        reduced = total_triangles(meshes)
+        if reduced >= current:
+            break
+        current = reduced
+    if current > target_tris:
+        print(
+            f"ADMIT_CRITTER_WARN decimation left {current} tris over {target_tris} budget"
+        )
+    return source_tris, current
 
 
 def world_bounds(objects: list[bpy.types.Object]) -> tuple[Vector, Vector]:
@@ -279,11 +349,19 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default=DEFAULT_HEIGHT,
         help="Target height in metres (default: 0.68)",
     )
+    parser.add_argument(
+        "--target-tris",
+        type=int,
+        default=DEFAULT_TARGET_TRIS,
+        help=f"Triangle budget (default: {DEFAULT_TARGET_TRIS})",
+    )
     args = parser.parse_args(argv)
     args.input_glb = args.input_glb.resolve()
     args.output_glb = args.output_glb.resolve()
     if args.height <= 0.0:
         raise SystemExit("--height must be greater than 0")
+    if args.target_tris < 100:
+        raise SystemExit("--target-tris must be at least 100")
     return args
 
 
@@ -294,6 +372,7 @@ def main() -> None:
 
     clear_scene()
     import_glb(args.input_glb)
+    source_tris, decimated_tris = decimate_meshes(args.target_tris)
     normalization = normalize_scene(args.height)
     sockets = create_sockets(args.height)
     export_glb(args.output_glb)
@@ -302,6 +381,9 @@ def main() -> None:
         "input": str(args.input_glb),
         "output": str(args.output_glb),
         "targetHeight": args.height,
+        "sourceTriangles": source_tris,
+        "targetTriangles": args.target_tris,
+        "triangles": decimated_tris,
         "bytes": args.output_glb.stat().st_size,
         "normalization": normalization,
         "sockets": sockets,

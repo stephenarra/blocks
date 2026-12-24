@@ -9,9 +9,9 @@
       "gamePath": "apps/web/public/models/village/badger_hero.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "baseline": "apps/web/public/models/village/badger_hero.glb",
       "profile": "cloth",
@@ -36,9 +36,9 @@
       "gamePath": "apps/web/public/models/village/rabbit_villager_hero.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -63,9 +63,9 @@
       "gamePath": "apps/web/public/models/village/hedgehog_hero.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -90,9 +90,9 @@
       "gamePath": "apps/web/public/models/village/otter_hero.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "baseline": "apps/web/public/models/village/otter_hero.glb",
       "profile": "cloth",
@@ -168,9 +168,9 @@
       "gamePath": null,
       "rig": false,
       "lod": [
-        8400,
-        2200,
-        733
+        6000,
+        1500,
+        500
       ],
       "profile": "plaster",
       "anchors": [
@@ -198,9 +198,9 @@
       "gamePath": null,
       "rig": false,
       "lod": [
-        3500,
-        900,
-        450
+        1200,
+        360,
+        120
       ],
       "profile": "oak",
       "anchors": [
@@ -342,9 +342,9 @@
       "rig": false,
       "targetHeight": 0.29,
       "lod": [
-        4500,
-        1100,
-        366
+        1000,
+        300,
+        100
       ],
       "profile": "plaster",
       "anchors": [
@@ -365,9 +365,9 @@
       "rig": false,
       "targetHeight": 0.32,
       "lod": [
-        4500,
-        1100,
-        366
+        1000,
+        300,
+        100
       ],
       "profile": "oak",
       "anchors": [
@@ -391,9 +391,9 @@
       "rig": false,
       "targetHeight": 0.28,
       "lod": [
-        4500,
-        1100,
-        366
+        1000,
+        300,
+        100
       ],
       "profile": "stone",
       "anchors": [
@@ -413,9 +413,9 @@
       "gamePath": null,
       "rig": false,
       "lod": [
-        3500,
-        900,
-        300
+        800,
+        240,
+        80
       ],
       "profile": "cloth",
       "anchors": [],
@@ -431,9 +431,9 @@
       "gamePath": "apps/web/public/models/village/hero/oren.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -458,9 +458,9 @@
       "gamePath": "apps/web/public/models/village/hero/clara.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -485,9 +485,9 @@
       "gamePath": "apps/web/public/models/village/hero/finch.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -512,9 +512,9 @@
       "gamePath": "apps/web/public/models/village/hero/pip.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -539,9 +539,9 @@
       "gamePath": "apps/web/public/models/village/hero/harlan.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -566,9 +566,9 @@
       "gamePath": "apps/web/public/models/village/hero/milo.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -593,9 +593,9 @@
       "gamePath": "apps/web/public/models/village/hero/wren.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -620,9 +620,9 @@
       "gamePath": "apps/web/public/models/village/hero/rook.glb",
       "rig": true,
       "lod": [
-        14000,
-        3500,
-        1166
+        9000,
+        2400,
+        800
       ],
       "profile": "cloth",
       "anchors": [
@@ -647,9 +647,9 @@
       "gamePath": "apps/web/public/models/village/hero/river-dock.glb",
       "rig": false,
       "lod": [
-        9000,
-        2400,
-        800
+        6000,
+        1500,
+        500
       ],
       "profile": "oak",
       "anchors": [
@@ -670,9 +670,9 @@
       "gamePath": "apps/web/public/models/village/hero/watermill.glb",
       "rig": false,
       "lod": [
-        14000,
-        3800,
-        1200
+        9000,
+        2400,
+        800
       ],
       "profile": "stone",
       "anchors": [
@@ -693,9 +693,9 @@
       "gamePath": "apps/web/public/models/village/hero/river-lantern.glb",
       "rig": false,
       "lod": [
-        3600,
-        1000,
-        350
+        900,
+        270,
+        90
       ],
       "profile": "oak",
       "anchors": [
@@ -715,9 +715,9 @@
       "gamePath": "apps/web/public/models/village/hero/hearth-bench.glb",
       "rig": false,
       "lod": [
-        5000,
-        1400,
-        450
+        1200,
+        360,
+        120
       ],
       "profile": "stone",
       "anchors": [
@@ -739,9 +739,9 @@
       "gamePath": "apps/web/public/models/village/hero/river-raft.glb",
       "rig": false,
       "lod": [
-        5000,
-        1400,
-        450
+        1200,
+        360,
+        120
       ],
       "profile": "oak",
       "anchors": [
@@ -762,9 +762,9 @@
       "gamePath": "apps/web/public/models/village/hero/rook-staff.glb",
       "rig": false,
       "lod": [
-        3200,
-        900,
-        300
+        700,
+        210,
+        70
       ],
       "profile": "oak",
       "anchors": [

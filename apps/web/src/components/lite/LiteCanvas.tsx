@@ -138,8 +138,12 @@ const TrialArenaVisuals: React.FC<{
   const isIcy = environment.surfaceFriction <= 0.25;
   const deckColor = isIcy ? "#BAE6FD" : "#B7AFC8";
   const deckRoughness = isIcy ? 0.14 : 0.82;
-  const wbPos: Position = wreckingBall?.position ?? [-5.8, 2.3, 0];
-  const wbPivot: Position = wreckingBall?.pivot ?? [0, 9.5, 0];
+  const wbPosX = wreckingBall?.position[0] ?? -5.8;
+  const wbPosY = wreckingBall?.position[1] ?? 2.3;
+  const wbPosZ = wreckingBall?.position[2] ?? 0;
+  const wbPivotX = wreckingBall?.pivot[0] ?? 0;
+  const wbPivotY = wreckingBall?.pivot[1] ?? 9.5;
+  const wbPivotZ = wreckingBall?.pivot[2] ?? 0;
   const clearedSet = useMemo(() => new Set(clearedHoopIds ?? []), [clearedHoopIds]);
   const displayWindmills: readonly WindmillPose[] =
     windmills && windmills.length > 0
@@ -152,8 +156,8 @@ const TrialArenaVisuals: React.FC<{
         : [];
 
   const chainTransform = useMemo(() => {
-    const start = new THREE.Vector3(...wbPivot);
-    const end = new THREE.Vector3(...wbPos);
+    const start = new THREE.Vector3(wbPivotX, wbPivotY, wbPivotZ);
+    const end = new THREE.Vector3(wbPosX, wbPosY, wbPosZ);
     const mid = start.clone().add(end).multiplyScalar(0.5);
     const dir = end.clone().sub(start);
     const len = dir.length();
@@ -166,7 +170,7 @@ const TrialArenaVisuals: React.FC<{
       len,
       quat,
     };
-  }, [wbPivot, wbPos]);
+  }, [wbPivotX, wbPivotY, wbPivotZ, wbPosX, wbPosY, wbPosZ]);
 
   return (
     <group>
@@ -444,7 +448,7 @@ const TrialArenaVisuals: React.FC<{
             <meshStandardMaterial color="#475569" metalness={0.8} roughness={0.3} />
           </mesh>
           {/* Giant Wrecking Ball */}
-          <mesh position={wbPos} castShadow>
+          <mesh position={[wbPosX, wbPosY, wbPosZ]} castShadow>
             <sphereGeometry args={[1.45, 24, 24]} />
             <meshStandardMaterial color="#334155" metalness={0.85} roughness={0.22} />
           </mesh>

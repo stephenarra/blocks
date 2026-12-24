@@ -3,34 +3,59 @@
  * Headless `/village` CLI for agents and local proof loops.
  *
  * Usage:
- *   npm run village -- inspect [--seed N] [--file path] [--json]
+ *   npm run village -- inspect [--seed N] [--layout id] [--ecosystem 0|1] [--file path] [--json]
  *   npm run village -- apply --file actions.json [--seed N] [--out path] [--json]
  *   npm run village -- step --seconds N [--seed N] [--file path] [--json]
- *   npm run village -- reset [--seed N] [--json]
+ *   npm run village -- reset [--seed N] [--out path] [--json]
  *   npm run village -- studio-list [--json]
+ *   npm run village -- screenshot [--views gameplay,overview] [--seed N] [--layout id] [--file save.json] [--json]
+ *   npm run village -- playtest [--goal ID|all] [--seconds N] [--seed N] [--layout id] [--file save.json] [--out dir] [--json]
  *
- * Reads and writes the same SerializedVillage v1 JSON as localStorage
- * `blocks.village.v1`, but uses files instead of browser storage.
+ * Drives the village runtime (default seed 42, layout cliffside-harbor,
+ * living profile). `--ecosystem 0` selects logistics-only. `--file`/`--out`
+ * read and write the v2 village save JSON
+ * produced by this runtime.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
-  DEFAULT_VILLAGE_WORLD_SEED,
-  VILLAGE_MANIFEST_PATH,
-  createVillageSession,
+  formatVillageSessionInspection,
   parseVillageSessionActions,
-  parseVillageSimSidecar,
-  villageSimSidecarPath,
   type VillageSession,
   type VillageSessionInspection,
+  type VillageSessionOptions,
 } from "../apps/web/src/village-engine/session";
 import {
-  deserializeVillageState,
-  type SerializedVillage,
-} from "../apps/web/src/village-engine/storage";
-import { STUDIO_ASSET_METADATA } from "../apps/web/src/village-engine/studioAssets";
+  VILLAGE_LAYOUT_IDS,
+  isVillageLayoutId,
+  type VillageLayoutId,
+} from "../apps/web/src/village-engine/layouts";
+import {
+  createFreshVillageSession,
+  loadVillageSessionFromFile,
+  writeVillageSessionFile,
+} from "./village-save-file";
+import {
+  VillageScreenshotError,
+  captureVillageScreenshots,
+  parseVillageScreenshotFlags,
+} from "./village-screenshot";
+import {
+  runVillagePlaytestCli,
+  parseVillagePlaytestCliFlags,
+  verifyVillagePlaytestReplayFile,
+} from "./village-playtest";
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  ".."
+);
+
+const VILLAGE_MANIFEST_PATH =
+  "apps/web/public/models/village/hero/manifest.json";
 
 interface ParsedArgs {
   flags: Record<string, string | boolean>;
@@ -73,6 +98,35 @@ function flagNumber(flags: ParsedArgs["flags"], name: string): number | null {
   return parsed;
 }
 
+function flagBool(flags: ParsedArgs["flags"], name: string): boolean | null {
+  if (flags[name] === undefined) return null;
+  if (typeof flags[name] === "boolean") return flags[name] as boolean;
+  const raw = String(flags[name]).trim().toLowerCase();
+  if (raw === "1" || raw === "true" || raw === "yes" || raw === "on") {
+    return true;
+  }
+  if (raw === "0" || raw === "false" || raw === "no" || raw === "off") {
+    return false;
+  }
+  fail(`--${name} expects 0 or 1, got "${String(flags[name])}"`);
+}
+
+function flagLayout(
+  flags: ParsedArgs["flags"]
+): VillageLayoutId | undefined {
+  const raw = flagString(flags, "layout");
+  if (raw === null) {
+    if (flags.layout === true) {
+      fail(`--layout requires ${VILLAGE_LAYOUT_IDS.join(" or ")}`);
+    }
+    return undefined;
+  }
+  if (!isVillageLayoutId(raw)) {
+    fail(`--layout expects ${VILLAGE_LAYOUT_IDS.join(" or ")}, got "${raw}"`);
+  }
+  return raw;
+}
+
 function fail(message: string): never {
   console.error(`village: ${message}`);
   process.exit(1);
@@ -86,150 +140,49 @@ function readTextFile(filePath: string): string {
   return fs.readFileSync(resolved, "utf8");
 }
 
-function loadStateFromFile(filePath: string): ReturnType<typeof deserializeVillageState> {
-  const raw = readTextFile(filePath);
-  const state = deserializeVillageState(raw);
-  if (!state) {
-    fail(`invalid SerializedVillage JSON in ${filePath}`);
-  }
-  return state;
-}
-
-function restoreSidecarIfPresent(session: VillageSession, filePath: string): void {
-  const sidecarFile = villageSimSidecarPath(path.resolve(process.cwd(), filePath));
-  if (!fs.existsSync(sidecarFile)) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(sidecarFile, "utf8"));
-  } catch (error) {
-    fail(
-      `could not parse ${sidecarFile}: ${error instanceof Error ? error.message : String(error)}`
-    );
-  }
-  const sidecar = parseVillageSimSidecar(parsed);
-  if (!sidecar) {
-    fail(`invalid WorldSim sidecar JSON in ${sidecarFile}`);
-  }
-  if (!session.restoreSimSidecar(sidecar)) {
-    fail(`could not restore WorldSim sidecar ${sidecarFile}`);
-  }
-}
-
-function createSessionFromArgs(flags: ParsedArgs["flags"]): VillageSession {
+function sessionOptionsFromFlags(
+  flags: ParsedArgs["flags"]
+): Omit<VillageSessionOptions, "resume"> {
   const seed = flagNumber(flags, "seed");
+  const layout = flagLayout(flags);
+  const ecosystem = flagBool(flags, "ecosystem");
+  const simProfile =
+    ecosystem === false ? ("logistics-only" as const) : undefined;
+  return {
+    ...(seed !== null ? { seed: Math.floor(seed) } : {}),
+    ...(layout !== undefined ? { layout } : {}),
+    ...(simProfile ? { simProfile } : {}),
+  };
+}
+
+function createSessionFromFlags(flags: ParsedArgs["flags"]): VillageSession {
   const file = flagString(flags, "file");
   if (file) {
-    const state = loadStateFromFile(file);
-    const simSeed = seed !== null ? Math.floor(seed) : state.seed;
-    const session = createVillageSession({
-      worldState: state,
-      seed: seed !== null ? Math.floor(seed) : undefined,
-      simSeed,
-    });
-    restoreSidecarIfPresent(session, file);
-    return session;
-  }
-  return createVillageSession({
-    seed: seed !== null ? Math.floor(seed) : undefined,
-  });
-}
-
-function writeSerialized(outPath: string, session: VillageSession): void {
-  const resolved = path.resolve(process.cwd(), outPath);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  const raw = session.serialize();
-  const payload = JSON.parse(raw) as SerializedVillage;
-  if (payload.v !== 1) {
-    fail("internal error: serialized payload is not v1");
-  }
-  fs.writeFileSync(resolved, raw + "\n");
-  fs.writeFileSync(
-    villageSimSidecarPath(resolved),
-    JSON.stringify(session.captureSimSidecar(), null, 2) + "\n"
-  );
-}
-
-function kindCounts(inspection: VillageSessionInspection): string {
-  const counts = new Map<string, number>();
-  for (const building of inspection.resolved.buildings) {
-    counts.set(building.kind, (counts.get(building.kind) ?? 0) + 1);
-  }
-  if (counts.size === 0) return "none";
-  return [...counts.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([kind, count]) => `${kind} ${count}`)
-    .join(", ");
-}
-
-function formatInspectionText(inspection: VillageSessionInspection): string {
-  const sim = inspection.sim;
-  const lines: string[] = [];
-  lines.push(
-    `Village seed ${inspection.seed} · ${inspection.size}x${inspection.size} · cohort ${inspection.cohort}`
-  );
-  lines.push(
-    `Terrain: water ${inspection.terrainCounts.water} · bank ${inspection.terrainCounts.bank} · meadow ${inspection.terrainCounts.meadow} · hill ${inspection.terrainCounts.hill}`
-  );
-  lines.push(
-    `Trees: ${inspection.treeCount} · heights: ${inspection.heightStacks.cells} stacks / ${inspection.heightStacks.blocks} blocks / max ${inspection.heightStacks.maxHeight}`
-  );
-  lines.push(
-    `Resolved: ${inspection.resolved.buildings.length} buildings (${kindCounts(inspection)}) · ${inspection.resolved.gardens} gardens · ${inspection.resolved.paths} paths`
-  );
-  lines.push(
-    `WorldSim: seed ${sim.seed} · tick ${sim.tick} · ${sim.elapsedSeconds}s · ${sim.season} · ${sim.phase} · winner ${sim.winner ?? "none"}`
-  );
-  lines.push(
-    `  West ${sim.west.species}: tiles ${sim.west.tiles} · bldgs ${sim.west.buildings} · res ${sim.west.resources} · food ${sim.west.food} · mats ${sim.west.materials}`
-  );
-  lines.push(
-    `  East ${sim.east.species}: tiles ${sim.east.tiles} · bldgs ${sim.east.buildings} · res ${sim.east.resources} · food ${sim.east.food} · mats ${sim.east.materials}`
-  );
-  lines.push(
-    `  Pop ${sim.population} · ruins ${sim.ruinsCount} · worn roads ${sim.wornRoadCount} · tension ${sim.tension} · complementarity ${sim.complementarity}`
-  );
-  lines.push(
-    `  Counts: gossip ${sim.counts.gossipExchanges} · trade ${sim.counts.tradeExchanges} · raids ${sim.counts.raids} · immigrants ${sim.counts.immigrants} · emigrants ${sim.counts.emigrants} · erased ${sim.counts.erased}`
-  );
-  lines.push(`  Whisper: ${sim.topWhisper}`);
-  if (sim.buildings.length > 0) {
-    lines.push(`  Buildings (${sim.buildings.length}):`);
-    for (const building of sim.buildings) {
-      const extras = [
-        building.owner ?? "unowned",
-        building.burning ? "burning" : null,
-        building.scorch !== undefined ? `scorch ${building.scorch}` : null,
-      ].filter(Boolean);
-      lines.push(
-        `    (${building.x},${building.y}) ${building.kind} · ${extras.join(" · ")}`
+    try {
+      return loadVillageSessionFromFile(
+        file,
+        sessionOptionsFromFlags(flags)
       );
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
     }
   }
-  lines.push(`  Agents (${sim.agents.length}):`);
-  for (const agent of sim.agents) {
-    const carry =
-      agent.carriedResource && agent.carriedAmount > 0
-        ? `carrying ${agent.carriedResource} ${agent.carriedAmount}`
-        : "empty";
-    lines.push(
-      `    ${agent.id} ${agent.name} (${agent.species}/${agent.faction}) @ (${agent.x.toFixed(2)},${agent.y.toFixed(2)}) -> (${agent.targetX.toFixed(2)},${agent.targetY.toFixed(2)}) ${agent.intent} · energy ${agent.energy} · ${carry} · trust ${agent.outgroupTrust}${agent.stuck ? " · STUCK" : ""}`
-    );
-    lines.push(`      why: ${agent.trace.reason}`);
-  }
-  lines.push(`Hero manifest: ${inspection.manifest}`);
-  return lines.join("\n");
+  return createFreshVillageSession(sessionOptionsFromFlags(flags));
 }
 
-function printInspection(inspection: VillageSessionInspection, json: boolean): void {
+function printInspection(
+  inspection: VillageSessionInspection,
+  json: boolean
+): void {
   if (json) {
     console.log(JSON.stringify(inspection, null, 2));
   } else {
-    console.log(formatInspectionText(inspection));
+    console.log(formatVillageSessionInspection(inspection));
   }
 }
 
 function commandInspect(flags: ParsedArgs["flags"]): void {
-  const session = createSessionFromArgs(flags);
+  const session = createSessionFromFlags(flags);
   printInspection(session.inspect(), flags.json === true);
 }
 
@@ -246,31 +199,36 @@ function commandApply(flags: ParsedArgs["flags"]): void {
   }
   const actions = parseVillageSessionActions(parsed);
   if (!actions) {
-    fail(`${actionsFile} must be a JSON array of valid village actions`);
+    fail(
+      `${actionsFile} must be a JSON array of valid village actions (place_structure, place_bridge, demolish, damage_bridge, paint_terrain, undo, redo, step)`
+    );
   }
 
   const outPath = flagString(flags, "out");
-  const seed = flagNumber(flags, "seed");
+  const options = sessionOptionsFromFlags(flags);
   let session: VillageSession;
-  if (outPath) {
-    const resolvedOut = path.resolve(process.cwd(), outPath);
-    if (fs.existsSync(resolvedOut) && seed === null) {
-      const state = loadStateFromFile(outPath);
-      session = createVillageSession({ worldState: state, simSeed: state.seed });
-      restoreSidecarIfPresent(session, outPath);
-    } else {
-      session = createVillageSession({
-        seed: seed !== null ? Math.floor(seed) : undefined,
-      });
+  if (
+    outPath &&
+    fs.existsSync(path.resolve(process.cwd(), outPath)) &&
+    Object.keys(options).length === 0
+  ) {
+    try {
+      session = loadVillageSessionFromFile(outPath);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
     }
   } else {
-    session = createVillageSession({
-      seed: seed !== null ? Math.floor(seed) : undefined,
-    });
+    session = createFreshVillageSession(options);
   }
 
   const result = session.applyActions(actions);
-  if (outPath) writeSerialized(outPath, session);
+  if (outPath) {
+    try {
+      writeVillageSessionFile(outPath, session);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
   const inspection = session.inspect();
   if (flags.json === true) {
     console.log(
@@ -289,7 +247,7 @@ function commandApply(flags: ParsedArgs["flags"]): void {
     console.log(
       `Applied ${result.applied}/${actions.length} actions${outPath ? ` -> ${outPath}` : ""}\n`
     );
-    console.log(formatInspectionText(inspection));
+    console.log(formatVillageSessionInspection(inspection));
   }
 }
 
@@ -297,22 +255,137 @@ function commandStep(flags: ParsedArgs["flags"]): void {
   const seconds = flagNumber(flags, "seconds");
   if (seconds === null) fail("step requires --seconds N");
   if (seconds < 0) fail("--seconds must be >= 0");
-  const session = createSessionFromArgs(flags);
-  session.stepSim(seconds);
+  const session = createSessionFromFlags(flags);
+  session.step(seconds);
   printInspection(session.inspect(), flags.json === true);
 }
 
 function commandReset(flags: ParsedArgs["flags"]): void {
-  const seed = flagNumber(flags, "seed");
-  const session = createVillageSession({
-    seed: seed !== null ? Math.floor(seed) : DEFAULT_VILLAGE_WORLD_SEED,
-  });
+  const session = createFreshVillageSession(
+    sessionOptionsFromFlags(flags)
+  );
   const outPath = flagString(flags, "out");
-  if (outPath) writeSerialized(outPath, session);
+  if (outPath) {
+    try {
+      writeVillageSessionFile(outPath, session);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
   printInspection(session.inspect(), flags.json === true);
 }
 
-function commandStudioList(flags: ParsedArgs["flags"]): void {
+async function commandScreenshot(flags: ParsedArgs["flags"]): Promise<void> {
+  const parsed = parseVillageScreenshotFlags(flags, REPO_ROOT);
+  if ("error" in parsed) {
+    fail(parsed.error);
+  }
+  try {
+    const result = await captureVillageScreenshots(parsed);
+    if (flags.json === true) {
+      console.log(JSON.stringify(result, null, 2));
+      return;
+    }
+    for (const capture of result.captures) {
+      console.log(
+        `village screenshot: ${capture.view} -> ${capture.file} (seed=${capture.inspect.seed}, layout=${capture.inspect.layout})`
+      );
+    }
+  } catch (error) {
+    if (error instanceof VillageScreenshotError) {
+      fail(error.message);
+    }
+    fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+function commandPlaytest(flags: ParsedArgs["flags"]): void {
+  const parsed = parseVillagePlaytestCliFlags(flags);
+  if ("error" in parsed) {
+    fail(parsed.error);
+  }
+  if (parsed.replayPath) {
+    try {
+      const verified = verifyVillagePlaytestReplayFile(parsed.replayPath);
+      const payload = {
+        ok: verified.result.ok && verified.result.status === verified.envelope.status,
+        replay: parsed.replayPath,
+        goalId: verified.envelope.goalId,
+        recordedStatus: verified.envelope.status,
+        recordedOk: verified.envelope.ok,
+        reloadStatus: verified.result.status,
+        reloadOk: verified.result.ok,
+        tick: verified.inspectionTick,
+        failureReason: verified.result.failureReason,
+        evidence: verified.result.evidence,
+      };
+      if (flags.json === true) {
+        console.log(JSON.stringify(payload, null, 2));
+      } else {
+        console.log(
+          `${payload.ok ? "PASS" : "FAIL"} replay ${verified.envelope.goalId} tick ${verified.inspectionTick}`
+        );
+      }
+      if (!payload.ok) process.exit(1);
+      return;
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error));
+    }
+  }
+  const session = createSessionFromFlags(flags);
+  const result = runVillagePlaytestCli({
+    session,
+    options: parsed,
+    repoRoot: REPO_ROOT,
+  });
+  const payload = {
+    ok: result.summary.allOk,
+    seconds: result.seconds,
+    goals: result.goalIds,
+    results: result.summary.results.map((goalResult, index) => ({
+      goalId: goalResult.goal.id,
+      spectatorSentence: goalResult.goal.spectatorSentence,
+      status: goalResult.status,
+      ok: goalResult.ok,
+      failureReason: goalResult.failureReason,
+      evidence: goalResult.evidence,
+      replay: result.replays[index]?.file ?? null,
+    })),
+    start: result.summary.start,
+    end: result.summary.end,
+    replays: result.replays.map((replay) => replay.file),
+  };
+  if (flags.json === true) {
+    console.log(JSON.stringify(payload, null, 2));
+    if (!payload.ok) process.exit(1);
+    return;
+  }
+  for (const entry of payload.results) {
+    const mark =
+      entry.status === "skip" ? "SKIP" : entry.ok ? "PASS" : "FAIL";
+    console.log(
+      `${mark} ${entry.goalId}: ${entry.spectatorSentence}${entry.failureReason ? ` (${entry.failureReason})` : ""}`
+    );
+    if (entry.replay) {
+      console.log(`  replay -> ${entry.replay}`);
+    }
+  }
+  console.log(
+    `Playtest ${payload.ok ? "passed" : "failed"} after ${result.seconds}s (tick ${result.summary.end.tick})`
+  );
+  if (!payload.ok) {
+    process.exit(1);
+  }
+}
+
+async function commandStudioList(
+  flags: ParsedArgs["flags"]
+): Promise<void> {
+  // Studio metadata is optional close-up inspection content; keep it out of
+  // the live inspect/apply/step/reset module graph.
+  const { STUDIO_ASSET_METADATA } = await import(
+    "../apps/web/src/village-engine/studioAssets"
+  );
   const entries = STUDIO_ASSET_METADATA.map((entry) => ({ ...entry }));
   if (flags.json === true) {
     console.log(
@@ -330,16 +403,26 @@ function printUsage(): void {
   console.error(
     [
       "Usage: npm run village -- <command>",
-      "  inspect [--seed N] [--file path] [--json]",
-      "  apply --file actions.json [--seed N] [--out path] [--json]",
-      "  step --seconds N [--seed N] [--file path] [--json]",
-      "  reset [--seed N] [--out path] [--json]",
+      `  inspect [--seed N] [--layout ${VILLAGE_LAYOUT_IDS.join("|")}] [--ecosystem 0|1] [--file path] [--json]`,
+      "  apply --file actions.json [--seed N] [--layout ...] [--ecosystem 0|1] [--out path] [--json]",
+      "  step --seconds N [--seed N] [--layout ...] [--ecosystem 0|1] [--file path] [--json]",
+      "  reset [--seed N] [--layout ...] [--ecosystem 0|1] [--out path] [--json]",
       "  studio-list [--json]",
+      "  screenshot [--views gameplay,overview] [--seed N] [--layout cliffside-harbor] [--ecosystem 0|1] [--file save.json] [--base-url url] [--out dir] [--width N] [--height N] [--json]",
+      "  playtest [--goal ID|all|baseline|legibility] [--seconds N] [--seed N] [--layout cliffside-harbor] [--ecosystem 0|1] [--file save.json] [--replay path] [--out dir] [--json]",
+      "",
+      "Commands inspect/apply/step/reset drive the village runtime (default seed 42, layout cliffside-harbor, living profile). --ecosystem 0 selects logistics-only.",
+      "screenshot captures HUD-hidden live /village PNGs under .village-proof/live-screenshots (requires dev server + Playwright).",
+      "playtest evaluates inspect goals and writes replay JSON under .village-proof/playtests by default.",
+      "Baseline goals: settlement-fed, homes-occupied, community-active, crossings-open, ecosystem-projects.",
+      "Legibility goals: use --goal legibility for all four, or one id (legibility-decision-trace, legibility-desire-path, legibility-notice-edit, legibility-bridge-route damages primary crossing at run start).",
+      "Actions: place_structure {kind,x,z} (cottage|garden|store|dock|road|wall|workshop|bakery|boathouse|mill|smokehouse|kiln), place_bridge {x,z}, demolish {x,z}, damage_bridge {x,z}, paint_terrain {x,z,kind}, undo, redo, step {seconds}.",
+      "--file/--out read and write village v2 save JSON (not legacy SerializedVillage v1 fixtures).",
     ].join("\n")
   );
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const { positionals, flags } = parseArgs(process.argv.slice(2));
   const command = positionals[0];
   switch (command) {
@@ -356,7 +439,13 @@ function main(): void {
       commandReset(flags);
       break;
     case "studio-list":
-      commandStudioList(flags);
+      await commandStudioList(flags);
+      break;
+    case "screenshot":
+      await commandScreenshot(flags);
+      break;
+    case "playtest":
+      commandPlaytest(flags);
       break;
     default:
       printUsage();
@@ -364,4 +453,4 @@ function main(): void {
   }
 }
 
-main();
+void main();

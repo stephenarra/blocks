@@ -35,5 +35,5 @@ cam.data.lens=49
 for name,p in [('front',(-1.74,-4.14,1.62)),('back',(2.65,3.67,2.05)),('build',(2.03,-3.05,3.52))]:
     cam.location=p
     cam.rotation_euler=(Vector((0,-.05,.83))-cam.location).to_track_quat('-Z','Y').to_euler()
-    scene.render.filepath=str(root / f'docs/village/porch-{name}.png')
+    scene.render.filepath=str(root / f'docs/village/reference/porch-{name}.png')
     bpy.ops.render.render(write_still=True)

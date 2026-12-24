@@ -17,7 +17,7 @@ The sections below describe behavior that already runs in Play. Edit it only by 
 
 Open the editable village, choose **Islands → Willow Bend**, then select **Play**. Follow a courier in a russet coat from the cottage steps to the striped market awning. Watch the basket change hands and the courier walk home empty-handed. The founding island starts with Town Hall and a short lane. For a cottage-to-market trip, build a cottage and connect a market. Sandbox walks remain recreational.
 
-![A courier hands a basket of fruit to the vendor in Willow Bend](market-handoff.png)
+![A courier hands a basket of fruit to the vendor in Willow Bend](../reference/market-handoff.png)
 
 This close-up comes from a review camera aimed at the live exchange. It uses the in-game models and animation.
 
@@ -97,7 +97,7 @@ Wear that already exists stays one cause at a time. This note does not add a cau
 
 ## A fisher beside the crossing
 
-Trace the cast from the [bank](river-street.png) to the [float](river-float.png). Run `node_modules/.bin/tsx scripts/blender/capture-waterfront.ts` against the local village app to repeat the Willow Bend views. The camera waits for the float's expanding ripple.
+Trace the cast from the [bank](../reference/river-street.png) to the [float](../reference/river-float.png). Run `node_modules/.bin/tsx scripts/blender/capture-waterfront.ts` against the local village app to repeat the Willow Bend views. The camera waits for the float's expanding ripple.
 
 The painted meadow has two different heights at the river. The field describes the submerged bed. The visible water and curved grassy edge come from the displaced meadow triangles. Use [surfaceY](../../apps/web/src/components/village/waterfront.ts) for seats, rocks, reeds and floats. Sample when the layout changes. The field remains useful for terrain away from the channel.
 

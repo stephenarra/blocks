@@ -1,9 +1,9 @@
 /**
- * Local stdio MCP server for the Blocks `/village` sandbox.
+ * Local stdio MCP server for the Blocks `/village` village simulation.
  *
  * Speaks JSON-RPC 2.0 over MCP stdio framing (Content-Length) and also accepts
- * newline-delimited JSON for manual probes. Keeps one in-memory VillageSession
- * so inspect/apply/step/reset share WorldSim progress.
+ * newline-delimited JSON for manual probes. Keeps one in-memory village
+ * session so inspect/apply/step/reset share simulation progress.
  *
  * Tools:
  *   - village_inspect
@@ -11,6 +11,8 @@
  *   - village_step
  *   - village_reset
  *   - studio_list
+ *   - village_screenshot
+ *   - village_playtest
  *
  * Run: node scripts/village-mcp.mjs
  */
@@ -20,17 +22,37 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  VILLAGE_MANIFEST_PATH,
-  createVillageSession,
   parseVillageSessionActions,
-  parseVillageSimSidecar,
-  villageSimSidecarPath,
   type VillageSession,
+  type VillageSessionOptions,
 } from "../apps/web/src/village-engine/session";
-import { deserializeVillageState } from "../apps/web/src/village-engine/storage";
-import { STUDIO_ASSET_METADATA } from "../apps/web/src/village-engine/studioAssets";
+import {
+  VILLAGE_LAYOUT_IDS,
+  isVillageLayoutId,
+} from "../apps/web/src/village-engine/layouts";
+import {
+  createFreshVillageSession,
+  loadVillageSessionFromFile,
+  writeVillageSessionFile,
+} from "./village-save-file";
+import { parseVillageSave } from "../apps/web/src/village-engine/save";
+import {
+  VillageScreenshotError,
+  applyVillageScreenshotSave,
+  assembleVillageScreenshotMcpContent,
+  captureVillageScreenshots,
+  parseVillageScreenshotMcpArgs,
+} from "./village-screenshot";
+import {
+  defaultVillagePlaytestOutDir,
+  parseVillagePlaytestMcpArgs,
+  runVillagePlaytestCli,
+} from "./village-playtest";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const VILLAGE_MANIFEST_PATH =
+  "apps/web/public/models/village/hero/manifest.json";
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-03-26", "2024-11-05"]);
 const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
@@ -38,7 +60,7 @@ const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 type Framing = "content-length" | "newline";
 
 let framing: Framing = "content-length";
-let session: VillageSession = createVillageSession();
+let session: VillageSession = createFreshVillageSession();
 let sessionFile: string | null = null;
 
 const textResult = (payload: unknown, isError = false) => ({
@@ -51,43 +73,60 @@ const textResult = (payload: unknown, isError = false) => ({
   ...(isError ? { isError: true } : {}),
 });
 
+const SESSION_ARG_PROPERTIES = {
+  seed: {
+    type: "number",
+    description: "Deterministic seed (default 42 for a fresh session).",
+  },
+  layout: {
+    type: "string",
+    enum: [...VILLAGE_LAYOUT_IDS],
+    description: "Starter village layout (default cliffside-harbor).",
+  },
+  ecosystem: {
+    type: "boolean",
+    description: "Settlement growth / ecosystem rules (default true).",
+  },
+  landscape: {
+    type: "boolean",
+    description: "Land-history and irrigation layer.",
+  },
+  emergent: {
+    type: "boolean",
+    description: "Smart-object and utility-AI emergence layer.",
+  },
+  file: {
+    type: "string",
+    description:
+      "Optional village v2 save JSON path written by the CLI --out. Reads resume from it; writes save updates when supplied.",
+  },
+} as const;
+
 const TOOLS = [
   {
     name: "village_inspect",
     description:
-      "Inspect the live local /village sandbox world + WorldSim: seed, terrain counts, trees, heights, resolved buildings/gardens/paths, sim readouts, agents (with decision traces), and buildings.",
+      "Inspect the live local /village simulation: seed, layout, layers, time/tick, census and walking residents, resident summaries, homes/sites, stores/cargo, deliveries, placements, pending opportunities/projects and graph summary.",
     inputSchema: {
       type: "object",
-      properties: {
-        seed: { type: "number", description: "Seed for a fresh session when no state file is loaded." },
-        file: {
-          type: "string",
-          description:
-            "Optional SerializedVillage JSON path to inspect. Also loads `${file}.sim.json` when present.",
-        },
-      },
+      properties: { ...SESSION_ARG_PROPERTIES },
       additionalProperties: false,
     },
   },
   {
     name: "village_apply",
     description:
-      "Apply a JSON array of village actions (paint_terrain, place, erase, toggle_tree, undo, redo, reset, set_cohort, set_species, step_sim) to the local /village sandbox.",
+      "Apply a JSON array of village actions (place_structure, place_bridge, demolish, damage_bridge, paint_terrain, undo, redo, step) to the local /village runtime.",
     inputSchema: {
       type: "object",
       properties: {
         actions: {
           type: "array",
           description:
-            "Village actions, e.g. [{type:'place',x:12,z:10},{type:'step_sim',seconds:4}].",
+            "Village actions, e.g. [{type:'place_structure',kind:'garden',x:12,z:10},{type:'place_structure',kind:'dock',x:17,z:14},{type:'step',seconds:4}]. place_structure kinds: cottage, garden, store, dock, road, wall, workshop, bakery, boathouse, mill, smokehouse, kiln.",
           items: { type: "object", additionalProperties: true },
         },
-        seed: { type: "number", description: "Optional seed (starts fresh when supplied)." },
-        file: {
-          type: "string",
-          description:
-            "Optional SerializedVillage JSON state path. Writes the world file and `${file}.sim.json` sidecar.",
-        },
+        ...SESSION_ARG_PROPERTIES,
       },
       required: ["actions"],
       additionalProperties: false,
@@ -96,17 +135,16 @@ const TOOLS = [
   {
     name: "village_step",
     description:
-      "Step the local /village WorldSim by N seconds and return the resulting inspection JSON.",
+      "Step the local /village simulation by N seconds and return the resulting inspection JSON.",
     inputSchema: {
       type: "object",
       properties: {
-        seconds: { type: "number", minimum: 0, description: "Simulation seconds to step." },
-        seed: { type: "number", description: "Seed for a fresh session when no state is loaded." },
-        file: {
-          type: "string",
-          description:
-            "Optional SerializedVillage JSON path. Also loads/writes `${file}.sim.json`.",
+        seconds: {
+          type: "number",
+          minimum: 0,
+          description: "Simulation seconds to advance.",
         },
+        ...SESSION_ARG_PROPERTIES,
       },
       required: ["seconds"],
       additionalProperties: false,
@@ -115,17 +153,10 @@ const TOOLS = [
   {
     name: "village_reset",
     description:
-      "Reset the local /village sandbox to a fresh seeded island.",
+      "Reset the local /village runtime to a fresh seeded island.",
     inputSchema: {
       type: "object",
-      properties: {
-        seed: { type: "number", description: "Optional seed (default 1337)." },
-        file: {
-          type: "string",
-          description:
-            "Optional SerializedVillage JSON state path to write after reset.",
-        },
-      },
+      properties: { ...SESSION_ARG_PROPERTIES },
       additionalProperties: false,
     },
   },
@@ -139,6 +170,73 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "village_playtest",
+    description:
+      "Run headless community playtest goals on the current village session: step the runtime, evaluate settlement-level inspect goals, write replay JSON under .village-proof/playtests, and return pass/fail evidence.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: {
+          type: "string",
+          description:
+            "Goal id, all or baseline (default baseline macro goals), or legibility (all four legibility-decision-trace, legibility-desire-path, legibility-notice-edit, legibility-bridge-route goals).",
+        },
+        seconds: {
+          type: "number",
+          minimum: 0,
+          description:
+            "Simulation seconds to advance before checking goals (default 90).",
+        },
+        out: {
+          type: "string",
+          description:
+            "Replay output directory relative to repo root (default .village-proof/playtests).",
+        },
+        ...SESSION_ARG_PROPERTIES,
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "village_screenshot",
+    description:
+      "Capture HUD-hidden live /village PNGs of the current MCP village session (default views gameplay and overview). Returns image content for each view plus paths and inspect metadata. Requires localhost dev server and Playwright.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        views: {
+          type: "string",
+          description:
+            "Comma-separated views to capture (default gameplay,overview).",
+        },
+        "base-url": {
+          type: "string",
+          description: "Dev server base URL (default http://localhost:3000).",
+        },
+        out: {
+          type: "string",
+          description:
+            "Output directory relative to repo root (default .village-proof/live-screenshots).",
+        },
+        prefix: {
+          type: "string",
+          description: "Optional filename prefix for PNGs.",
+        },
+        width: { type: "number", description: "Viewport width (default 1280)." },
+        height: {
+          type: "number",
+          description: "Viewport height (default 800).",
+        },
+        "timeout-ms": {
+          type: "number",
+          description: "Per-step browser timeout in ms (default 120000).",
+        },
+        ...SESSION_ARG_PROPERTIES,
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 function resolveFile(file: unknown): string | null {
@@ -147,81 +245,123 @@ function resolveFile(file: unknown): string | null {
     : null;
 }
 
-function persistSession(filePath: string | null): void {
-  if (!filePath) return;
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  fs.writeFileSync(filePath, session.serialize() + "\n");
-  fs.writeFileSync(
-    villageSimSidecarPath(filePath),
-    JSON.stringify(session.captureSimSidecar(), null, 2) + "\n"
-  );
+function resolveOptions(
+  args: Record<string, unknown>
+): { options: Omit<VillageSessionOptions, "resume">; error: null } | { options: null; error: string } {
+  const options: Omit<VillageSessionOptions, "resume"> = {};
+  if (args.seed !== undefined) {
+    if (typeof args.seed !== "number" || !Number.isFinite(args.seed)) {
+      return { options: null, error: "`seed` must be a finite number" };
+    }
+    options.seed = Math.floor(args.seed);
+  }
+  if (args.layout !== undefined) {
+    if (!isVillageLayoutId(args.layout)) {
+      return {
+        options: null,
+        error: `\`layout\` must be ${VILLAGE_LAYOUT_IDS.join(" or ")}`,
+      };
+    }
+    options.layout = args.layout;
+  }
+  for (const key of ["ecosystem", "landscape", "emergent"] as const) {
+    if (args[key] !== undefined) {
+      if (typeof args[key] !== "boolean") {
+        return { options: null, error: `\`${key}\` must be a boolean` };
+      }
+      options[key] = args[key];
+    }
+  }
+  return { options, error: null };
 }
 
-function loadSessionFromFile(filePath: string): string | null {
-  if (!fs.existsSync(filePath)) {
-    session = createVillageSession();
+function persistSession(filePath: string | null): string | null {
+  if (!filePath) return null;
+  try {
+    writeVillageSessionFile(filePath, session);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+function ensureSession(
+  args: Record<string, unknown>,
+  resetIfSeed: boolean
+): string | null {
+  const resolved = resolveOptions(args);
+  if (resolved.error) return resolved.error;
+  const options = resolved.options;
+  const filePath = resolveFile(args.file);
+  if (filePath && filePath !== sessionFile) {
+    if (fs.existsSync(filePath)) {
+      try {
+        session = loadVillageSessionFromFile(filePath, options);
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+      }
+      sessionFile = filePath;
+      return null;
+    }
+    session = createFreshVillageSession(options);
     sessionFile = filePath;
     return null;
   }
-  const state = deserializeVillageState(fs.readFileSync(filePath, "utf8"));
-  if (!state) return `invalid SerializedVillage JSON in ${filePath}`;
-  session = createVillageSession({ worldState: state, simSeed: state.seed });
-  const sidecarPath = villageSimSidecarPath(filePath);
-  if (fs.existsSync(sidecarPath)) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(fs.readFileSync(sidecarPath, "utf8"));
-    } catch (error) {
-      return `could not parse ${sidecarPath}: ${error instanceof Error ? error.message : String(error)}`;
-    }
-    const sidecar = parseVillageSimSidecar(parsed);
-    if (!sidecar) return `invalid WorldSim sidecar JSON in ${sidecarPath}`;
-    if (!session.restoreSimSidecar(sidecar)) {
-      return `could not restore WorldSim sidecar ${sidecarPath}`;
-    }
-  }
-  sessionFile = filePath;
-  return null;
-}
-
-function ensureSession(args: Record<string, unknown>, resetIfSeed: boolean): string | null {
-  const filePath = resolveFile(args.file);
-  if (filePath && filePath !== sessionFile) {
-    const error = loadSessionFromFile(filePath);
-    if (error) return error;
-  }
-  if (resetIfSeed && typeof args.seed === "number" && Number.isFinite(args.seed)) {
-    session = createVillageSession({ seed: Math.floor(args.seed) });
+  if (resetIfSeed && options.seed !== undefined) {
+    session = createFreshVillageSession(options);
     sessionFile = filePath;
-  } else if (
-    !filePath &&
-    typeof args.seed === "number" &&
-    Number.isFinite(args.seed) &&
-    session.inspect().sim.elapsedSeconds === 0 &&
-    session.getSeed() !== Math.floor(args.seed)
-  ) {
-    session = createVillageSession({ seed: Math.floor(args.seed) });
+    return null;
+  }
+  if (!filePath && Object.keys(options).length > 0) {
+    const current = session;
+    const currentInspect = current.inspect();
+    const configMismatch =
+      (options.layout !== undefined &&
+        options.layout !== current.getLayout()) ||
+      (options.ecosystem !== undefined &&
+        options.ecosystem !== current.getEcosystemEnabled()) ||
+      (options.landscape !== undefined &&
+        options.landscape !== current.getLandscapeEnabled()) ||
+      (options.emergent !== undefined &&
+        options.emergent !== current.getEmergentEnabled());
+    const seedMismatch =
+      options.seed !== undefined &&
+      currentInspect.timeSeconds === 0 &&
+      options.seed !== current.getSeed();
+    if (configMismatch || seedMismatch) {
+      session = createFreshVillageSession(options);
+    }
   }
   return null;
 }
 
-function handleToolCall(name: string, args: Record<string, unknown>) {
+async function handleToolCall(
+  name: string,
+  args: Record<string, unknown>
+) {
   switch (name) {
-    case "studio_list":
+    case "studio_list": {
+      // Studio metadata is optional inspection content; load it only for the
+      // explicit studio_list tool call.
+      const { STUDIO_ASSET_METADATA } = await import(
+        "../apps/web/src/village-engine/studioAssets"
+      );
       return textResult({
         assets: STUDIO_ASSET_METADATA.map((entry) => ({ ...entry })),
         manifest: VILLAGE_MANIFEST_PATH,
       });
+    }
     case "village_inspect": {
       const error = ensureSession(args, false);
       if (error) return textResult(error, true);
-      if (
-        !resolveFile(args.file) &&
-        typeof args.seed === "number" &&
-        Number.isFinite(args.seed) &&
-        session.inspect().sim.tick === 0
-      ) {
-        session = createVillageSession({ seed: Math.floor(args.seed) });
+      if (resolveFile(args.file) === null && args.seed !== undefined) {
+        const currentInspect = session.inspect();
+        if (currentInspect.timeSeconds === 0) {
+          const resolved = resolveOptions(args);
+          if (!resolved.error) {
+            session = createFreshVillageSession(resolved.options);
+          }
+        }
       }
       return textResult(session.inspect());
     }
@@ -229,32 +369,115 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
       if (typeof args.seconds !== "number" || !Number.isFinite(args.seconds)) {
         return textResult("village_step requires numeric `seconds`", true);
       }
+      if (args.seconds < 0) {
+        return textResult("village_step `seconds` must be >= 0", true);
+      }
       const error = ensureSession(args, false);
       if (error) return textResult(error, true);
-      session.stepSim(args.seconds);
-      persistSession(resolveFile(args.file) ?? sessionFile);
+      session.step(args.seconds);
+      const persistError = persistSession(resolveFile(args.file) ?? sessionFile);
+      if (persistError) return textResult(persistError, true);
       return textResult(session.inspect());
     }
     case "village_reset": {
-      const seed =
-        typeof args.seed === "number" && Number.isFinite(args.seed)
-          ? Math.floor(args.seed)
-          : undefined;
-      session = createVillageSession({ seed });
+      const resolved = resolveOptions(args);
+      if (resolved.error) return textResult(resolved.error, true);
+      session = createFreshVillageSession(resolved.options);
       sessionFile = resolveFile(args.file);
-      persistSession(sessionFile);
+      const persistError = persistSession(sessionFile);
+      if (persistError) return textResult(persistError, true);
       return textResult(session.inspect());
+    }
+    case "village_playtest": {
+      const sessionError = ensureSession(args, false);
+      if (sessionError) return textResult(sessionError, true);
+      const parsed = parseVillagePlaytestMcpArgs(args);
+      if ("error" in parsed) return textResult(parsed.error, true);
+      try {
+        const result = runVillagePlaytestCli({
+          session,
+          options: {
+            goalRaw: parsed.goalRaw,
+            seconds: parsed.seconds,
+            outDir: parsed.outDir ?? defaultVillagePlaytestOutDir(repoRoot),
+            embedSave: true,
+            replayPath: null,
+          },
+          repoRoot,
+        });
+        const persistError = persistSession(resolveFile(args.file) ?? sessionFile);
+        if (persistError) return textResult(persistError, true);
+        return textResult({
+          ok: result.summary.allOk,
+          seconds: result.seconds,
+          goals: result.goalIds,
+          results: result.summary.results.map((goalResult, index) => ({
+            goalId: goalResult.goal.id,
+            spectatorSentence: goalResult.goal.spectatorSentence,
+            status: goalResult.status,
+            ok: goalResult.ok,
+            failureReason: goalResult.failureReason,
+            evidence: goalResult.evidence,
+            replay: result.replays[index]?.file ?? null,
+          })),
+          start: result.summary.start,
+          end: result.summary.end,
+          replays: result.replays.map((replay) => replay.file),
+        });
+      } catch (error) {
+        return textResult(
+          error instanceof Error ? error.message : String(error),
+          true
+        );
+      }
+    }
+    case "village_screenshot": {
+      const sessionError = ensureSession(args, false);
+      if (sessionError) return textResult(sessionError, true);
+      const parsed = parseVillageScreenshotMcpArgs(args, repoRoot);
+      if ("error" in parsed) return textResult(parsed.error, true);
+      const saveJson = session.serialize();
+      if (saveJson === null) {
+        return textResult(
+          "could not serialize the current village session for screenshot",
+          true
+        );
+      }
+      const save = parseVillageSave(saveJson);
+      if (!save) {
+        return textResult(
+          "current village session did not serialize to a v2 save",
+          true
+        );
+      }
+      const request = applyVillageScreenshotSave(parsed, save, {});
+      if ("error" in request) return textResult(request.error, true);
+      try {
+        const result = await captureVillageScreenshots(request);
+        return assembleVillageScreenshotMcpContent(result);
+      } catch (error) {
+        const message =
+          error instanceof VillageScreenshotError
+            ? error.message
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        return textResult(message, true);
+      }
     }
     case "village_apply": {
       const actions = parseVillageSessionActions(args.actions);
       if (!actions) {
-        return textResult("village_apply requires a valid `actions` array", true);
+        return textResult(
+          "village_apply requires a valid `actions` array of village actions",
+          true
+        );
       }
       const error = ensureSession(args, true);
       if (error) return textResult(error, true);
       const result = session.applyActions(actions);
-      const filePath = resolveFile(args.file) ?? sessionFile;
-      persistSession(filePath);
+      const persistError = persistSession(resolveFile(args.file) ?? sessionFile);
+      if (persistError) return textResult(persistError, true);
       return textResult({
         applied: result.applied,
         results: result.results,
@@ -266,7 +489,7 @@ function handleToolCall(name: string, args: Record<string, unknown>) {
   }
 }
 
-function handleMessage(message: unknown) {
+async function handleMessage(message: unknown) {
   if (
     typeof message !== "object" ||
     message === null ||
@@ -318,7 +541,7 @@ function handleMessage(message: unknown) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "blocks-village-mcp", version: "0.1.0" },
         instructions:
-          "Local Blocks /village sandbox MCP (24x24, no shared rooms). Use village_inspect to read the world + WorldSim, village_apply to mutate with action JSON, village_step to advance the sim, village_reset to reseed, and studio_list to list Hero Studio assets. Same logic as `npm run village`.",
+          "Local Blocks /village MCP (24x24, no shared rooms). Use village_inspect to read the village simulation (census, residents, homes/sites, stores, deliveries, placements, opportunities/projects, graph), village_apply to mutate with village action JSON, village_step to advance the simulation, village_reset to reseed, village_playtest for headless community goal checks with replay files, village_screenshot for HUD-hidden live /village PNG captures, and studio_list to list Hero Studio assets. Same logic as `npm run village`.",
       });
     }
     case "ping":
@@ -332,7 +555,7 @@ function handleMessage(message: unknown) {
         params.arguments && typeof params.arguments === "object"
           ? (params.arguments as Record<string, unknown>)
           : {};
-      const toolResult = handleToolCall(name, args);
+      const toolResult = await handleToolCall(name, args);
       if (toolResult === null) {
         return error(-32602, `Unknown tool: ${name}`);
       }
@@ -354,7 +577,7 @@ function writeMessage(payload: unknown): void {
   process.stdout.write(body);
 }
 
-function dispatchRaw(raw: string): void {
+async function dispatchRaw(raw: string): Promise<void> {
   const trimmed = raw.trim();
   if (!trimmed) return;
   let message: unknown;
@@ -368,13 +591,13 @@ function dispatchRaw(raw: string): void {
     });
     return;
   }
-  const response = handleMessage(message);
+  const response = await handleMessage(message);
   if (response) writeMessage(response);
 }
 
 let buffer = Buffer.alloc(0);
 
-function consumeBuffer(): void {
+async function consumeBuffer(): Promise<void> {
   while (buffer.length > 0) {
     const asText = buffer.toString("utf8");
     if (asText.startsWith("Content-Length:") || asText.startsWith("content-length:")) {
@@ -397,7 +620,7 @@ function consumeBuffer(): void {
       if (buffer.length < bodyStart + length) return;
       const body = buffer.slice(bodyStart, bodyStart + length).toString("utf8");
       buffer = buffer.slice(bodyStart + length);
-      dispatchRaw(body);
+      await dispatchRaw(body);
       continue;
     }
 
@@ -406,7 +629,7 @@ function consumeBuffer(): void {
     framing = "newline";
     const line = buffer.slice(0, newline).toString("utf8");
     buffer = buffer.slice(newline + 1);
-    dispatchRaw(line);
+    await dispatchRaw(line);
   }
 }
 
@@ -415,8 +638,8 @@ process.stdin.on("data", (chunk: Buffer | string) => {
     buffer,
     typeof chunk === "string" ? Buffer.from(chunk) : chunk,
   ]);
-  consumeBuffer();
+  void consumeBuffer();
 });
 process.stdin.on("end", () => {
-  consumeBuffer();
+  void consumeBuffer();
 });

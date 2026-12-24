@@ -3,6 +3,6 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "tsdown.config.ts"],
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", "tsdown.config.mts"],
   "exclude": ["dist", "node_modules"]
 }

@@ -4,7 +4,9 @@
     {
       "id": "badger-mixamo",
       "filename": "badger-mixamo.glb",
-      "bytes": 1054516,
+      "bytes": 1172968,
+      "triangles": 11668,
+      "meshes": 1,
       "studio": {
         "id": "badger",
         "label": "Hero Badger",
@@ -15,42 +17,56 @@
       "id": "briar",
       "filename": "briar.glb",
       "bytes": 870508,
+      "triangles": 8508,
+      "meshes": 3,
       "studio": null
     },
     {
       "id": "bridge",
       "filename": "bridge.glb",
       "bytes": 547324,
+      "triangles": 2714,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "brook-willow",
       "filename": "brook-willow.glb",
       "bytes": 417832,
+      "triangles": 8588,
+      "meshes": 2,
       "studio": null
     },
     {
       "id": "clara",
       "filename": "clara.glb",
       "bytes": 807052,
+      "triangles": 13995,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "cottage",
       "filename": "cottage.glb",
       "bytes": 1139964,
+      "triangles": 62159,
+      "meshes": 2,
       "studio": null
     },
     {
       "id": "finch",
       "filename": "finch.glb",
       "bytes": 1157476,
+      "triangles": 13996,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "fox-mixamo",
       "filename": "fox-mixamo.glb",
-      "bytes": 956764,
+      "bytes": 1082748,
+      "triangles": 11892,
+      "meshes": 1,
       "studio": {
         "id": "fox",
         "label": "Hero Fox",
@@ -61,42 +77,56 @@
       "id": "goods",
       "filename": "goods.glb",
       "bytes": 267808,
+      "triangles": 8662,
+      "meshes": 3,
       "studio": null
     },
     {
       "id": "hall",
       "filename": "hall.glb",
       "bytes": 1042372,
+      "triangles": 8017,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "harlan",
       "filename": "harlan.glb",
       "bytes": 969404,
+      "triangles": 13997,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "hearth-bench",
       "filename": "hearth-bench.glb",
       "bytes": 718716,
+      "triangles": 4980,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "market",
       "filename": "market.glb",
       "bytes": 599796,
+      "triangles": 3147,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "milo",
       "filename": "milo.glb",
       "bytes": 896208,
+      "triangles": 13988,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "mouse-mixamo",
       "filename": "mouse-mixamo.glb",
-      "bytes": 1106644,
+      "bytes": 1225152,
+      "triangles": 11775,
+      "meshes": 1,
       "studio": {
         "id": "mouse",
         "label": "Hero Mouse",
@@ -107,12 +137,16 @@
       "id": "oren",
       "filename": "oren.glb",
       "bytes": 966716,
+      "triangles": 13985,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "otter-mixamo",
       "filename": "otter-mixamo.glb",
-      "bytes": 732656,
+      "bytes": 851108,
+      "triangles": 11923,
+      "meshes": 1,
       "studio": {
         "id": "otter",
         "label": "Hero Otter",
@@ -123,18 +157,24 @@
       "id": "pip",
       "filename": "pip.glb",
       "bytes": 1000552,
+      "triangles": 13996,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "rabbit-cloth",
       "filename": "rabbit-cloth.glb",
       "bytes": 388700,
+      "triangles": 1536,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "rabbit-mixamo",
       "filename": "rabbit-mixamo.glb",
-      "bytes": 669208,
+      "bytes": 797708,
+      "triangles": 11697,
+      "meshes": 1,
       "studio": {
         "id": "rabbit",
         "label": "Hero Rabbit",
@@ -145,42 +185,56 @@
       "id": "river-dock",
       "filename": "river-dock.glb",
       "bytes": 736328,
+      "triangles": 8993,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "river-lantern",
       "filename": "river-lantern.glb",
       "bytes": 716828,
+      "triangles": 3589,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "river-raft",
       "filename": "river-raft.glb",
       "bytes": 707380,
+      "triangles": 4989,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "rook-staff",
       "filename": "rook-staff.glb",
       "bytes": 544972,
+      "triangles": 3195,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "rook",
       "filename": "rook.glb",
       "bytes": 1032864,
+      "triangles": 13992,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "watermill",
       "filename": "watermill.glb",
       "bytes": 1182080,
+      "triangles": 13980,
+      "meshes": 1,
       "studio": null
     },
     {
       "id": "wren",
       "filename": "wren.glb",
       "bytes": 1009624,
+      "triangles": 13982,
+      "meshes": 1,
       "studio": null
     }
   ]

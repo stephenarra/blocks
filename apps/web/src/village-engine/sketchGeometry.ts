@@ -606,7 +606,7 @@ export function createInkEdges(
   const seed = opts?.seed ?? 1;
   const color = opts?.color ?? 0x2c221b;
   const opacity = opts?.opacity ?? 0.62;
-  const maxSegmentLength = opts?.maxSegmentLength ?? 0.18;
+  const maxSegmentLength = opts?.maxSegmentLength ?? 0.26;
 
   const edges = new THREE.EdgesGeometry(geo, thresholdAngle);
   const source = getPositionAttribute(edges);

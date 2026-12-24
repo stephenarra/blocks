@@ -20,10 +20,10 @@ The clusters of straw turn down the slope, while the limewash leaves the wall mo
 
 | Procedural fallback | Authored hall |
 | --- | --- |
-| ![Old frontage](../village/before-hall.jpg) | ![Frontage in Play](../village/willow-hall.jpg) |
-| ![Old hall at dusk](../village/before-lamplight.jpg) | ![Lamplit entrance](../village/willow-lamplight.jpg) |
+| ![Old frontage](../village/reference/before-hall.jpg) | ![Frontage in Play](../village/reference/willow-hall.jpg) |
+| ![Old hall at dusk](../village/reference/before-lamplight.jpg) | ![Lamplit entrance](../village/reference/willow-lamplight.jpg) |
 
-[Rear and gable](../village/willow-rear.jpg) · [Founding island](../village/willow-founding.jpg) · [Editable Blender model](../../scripts/blender/bell-hall.blend) · [Runtime GLB](../../apps/web/public/models/village/hero/hall.glb)
+[Rear and gable](../village/reference/willow-rear.jpg) · [Founding island](../village/reference/willow-founding.jpg) · [Editable Blender model](../../scripts/blender/bell-hall.blend) · [Runtime GLB](../../apps/web/public/models/village/hero/hall.glb)
 
 ## Building along the lane
 
@@ -31,9 +31,9 @@ The clusters of straw turn down the slope, while the limewash leaves the wall mo
 | --- | --- |
 | ![Cottage roof, porch and windows](sheets/cottage.png) | ![Open market and produce](sheets/market.png) |
 | Set the ridge well below the hall bell. Keep the porch deep enough for the bench. | Leave a clear view of the vendor through the posts. Let the faded awning carry the colour. |
-| ![Cottage in Play](../village/porch-game-day.png) | ![Market in Play](../village/market-game-day.png) |
+| ![Cottage in Play](../village/reference/porch-game-day.png) | ![Market in Play](../village/reference/market-game-day.png) |
 
-[Willow from behind the hall](../village/willow-rear.jpg) · [Both banks from above](../village/willow-plan.png)
+[Willow from behind the hall](../village/reference/willow-rear.jpg) · [Both banks from above](../village/reference/willow-plan.png)
 
 ## The crossing
 

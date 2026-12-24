@@ -1,201 +1,183 @@
 /**
- * Headless village session: drives the pure `/village` world + WorldSim
- * without a canvas or browser storage.
+ * Headless `/village` session backed by the village simulation runtime.
  *
- * Uses the exact same `world.ts`, `resolve.ts` and `storage.ts` SerializedVillage
- * JSON as the live scene, so CLI fixtures, local MCP tools and the browser can
- * exchange the same save files. Zero DOM/Three.js dependencies.
+ * Same browser-safe runtime as the live `VillageHud`, exposed with a
+ * small JSON-serializable inspection view and an explicit action subset for
+ * the local CLI, stdio MCP server and tests. No DOM/Three.js or node:* imports.
  */
 
-import {
-  COHORT_PRESETS,
-  VILLAGER_SPECIES,
-  createWorldSim,
-  inspectWorldSim,
-  stepWorldSim,
-  type CohortPresetId,
-  type VillagerSpecies,
-  type WorldSimInspection,
-  type WorldSimState,
+import type {
+  Cargo,
+  VillageCargoLedger,
+  VillageObservation,
 } from "@blocks/core";
 
-import { resolveWorld } from "./resolve";
-import { deserializeVillageState, serializeVillageState } from "./storage";
 import {
-  createVillageWorld,
-  createVillageWorldFromState,
-  type TerrainKind,
-  type VillageWorld,
-  type VillageWorldState,
-} from "./world";
+  DEFAULT_VILLAGE_LAYOUT_ID,
+  normalizeVillageLayout,
+  type VillageLayoutId,
+} from "./layouts";
+import {
+  summarizeVillageInspectionLegibility,
+  type VillageInspectionLegibility,
+} from "./playtestLegibility";
+import {
+  isBridgePlacement,
+  isChannelPlacement,
+  isStructurePlacementKind,
+  type VillagePlacement,
+  type StructurePlacementKind,
+} from "./placements";
+import {
+  resolveVillageSimProfileFlags,
+  type VillageSimProfile,
+  type VillageSimProfileResolveInput,
+} from "./livingVillageProfile";
+import {
+  createVillageRuntime,
+  type VillageRuntimeOptions,
+} from "./runtime";
+import {
+  clearVillageSave,
+  loadVillageSave,
+  serializeVillageSave,
+  VILLAGE_SAVE_VERSION,
+} from "./save";
+import type {
+  VillageCell,
+  VillageGraphView,
+  VillageOpportunityView,
+  VillagePaintKind,
+  VillageWorkSiteView,
+} from "./sceneTypes";
 
-export const DEFAULT_VILLAGE_WORLD_SEED = 1337;
-export const DEFAULT_VILLAGE_SIM_SEED = 42;
-export const VILLAGE_SIM_STEP_SECONDS = 0.5;
-export const VILLAGE_MANIFEST_PATH =
-  "apps/web/public/models/village/hero/manifest.json";
+export const DEFAULT_VILLAGE_SESSION_SEED = 42;
 
-export const VILLAGE_WEST_SPECIES: VillagerSpecies = "otter";
-export const VILLAGE_EAST_SPECIES: VillagerSpecies = "badger";
-export const VILLAGE_DEFAULT_COHORT: CohortPresetId = "balanced_storybook";
-
-export type PaintableTerrainKind = "meadow" | "water" | "hill";
+export interface VillageSessionOptions extends VillageSimProfileResolveInput {
+  seed?: number;
+  layout?: VillageLayoutId;
+  simProfile?: VillageSimProfile;
+  /**
+   * Resume from an existing save in the active storage slot instead of
+   * clearing the slot and starting fresh. Used by file-backed loaders after
+   * staging a village save; headless callers default to fresh.
+   */
+  resume?: boolean;
+}
 
 export type VillageSessionAction =
-  | { type: "paint_terrain"; x: number; z: number; kind: PaintableTerrainKind }
-  | { type: "place"; x: number; z: number }
-  | { type: "erase"; x: number; z: number }
-  | { type: "toggle_tree"; x: number; z: number }
+  | {
+      type: "place_structure";
+      kind: StructurePlacementKind;
+      x: number;
+      z: number;
+    }
+  | { type: "place_bridge"; x: number; z: number }
+  | { type: "demolish"; x: number; z: number }
+  | { type: "damage_bridge"; x: number; z: number }
+  | { type: "paint_terrain"; x: number; z: number; kind: VillagePaintKind }
   | { type: "undo" }
   | { type: "redo" }
-  | {
-      type: "reset";
-      seed?: number;
-      westSpecies?: VillagerSpecies;
-      eastSpecies?: VillagerSpecies;
-      cohort?: CohortPresetId;
-    }
-  | { type: "set_cohort"; preset: CohortPresetId }
-  | { type: "set_species"; westSpecies?: VillagerSpecies; eastSpecies?: VillagerSpecies }
-  | { type: "step_sim"; seconds: number };
+  | { type: "step"; seconds: number };
 
-export interface VillageSessionOptions {
-  seed?: number;
-  simSeed?: number;
-  westSpecies?: VillagerSpecies;
-  eastSpecies?: VillagerSpecies;
-  cohort?: CohortPresetId;
-  worldState?: VillageWorldState;
-}
-
-/** Sidecar persisted next to SerializedVillage JSON so CLI/MCP can resume WorldSim. */
-export interface VillageSimSidecar {
-  v: 1;
-  simSeed: number;
-  westSpecies: VillagerSpecies;
-  eastSpecies: VillagerSpecies;
-  cohort: CohortPresetId;
-  elapsedSeconds: number;
-}
-
-export interface VillageResolvedBuildingSummary {
-  x: number;
-  z: number;
-  kind: string;
-  height: number;
-}
-
-export interface VillageSessionInspection {
-  seed: number;
-  size: number;
-  cohort: CohortPresetId;
-  terrainCounts: Record<TerrainKind, number>;
-  treeCount: number;
-  heightStacks: {
-    cells: number;
-    blocks: number;
-    maxHeight: number;
-  };
-  resolved: {
-    buildings: VillageResolvedBuildingSummary[];
-    gardens: number;
-    paths: number;
-  };
-  canUndo: boolean;
-  canRedo: boolean;
-  sim: WorldSimInspection;
-  manifest: string;
-}
-
-export interface VillageApplyResult {
+export interface VillageSessionApplyResult {
   applied: number;
   results: boolean[];
 }
 
-const PAINTABLE_TERRAIN_KINDS: ReadonlySet<string> = new Set<PaintableTerrainKind>([
+export interface VillageSessionInspection {
+  seed: number;
+  layout: VillageLayoutId;
+  ecosystem: boolean;
+  landscape: boolean;
+  emergent: boolean;
+  timeSeconds: number;
+  tick: number;
+  census: {
+    population: number;
+    residents: number;
+    walking: number;
+    waiting: number;
+    working: number;
+    resting: number;
+  };
+  residents: Array<{
+    id: string;
+    name: string;
+    species: string;
+    activity: string;
+    x: number;
+    z: number;
+    moving: boolean;
+    homeNodeId: string | null;
+    nodeId: string;
+    taskKind: string | null;
+    cargo: Cargo;
+    cargoLabel: string;
+    cargoAmount: number;
+    waiting: boolean;
+    workSiteId: string | null;
+    workAction: string | null;
+  }>;
+  homes: Array<{
+    id: string;
+    kind: string;
+    label: string | null;
+    nodeIds: string[];
+    capacity: number;
+    occupants: number;
+  }>;
+  sites: Array<{
+    id: string;
+    kind: string;
+    label: string | null;
+    ruleType: string;
+    nodeIds: string[];
+    cell: VillageCell | null;
+    progressSeconds: number;
+    completed: number;
+    progress: number | null;
+    active: boolean;
+    waiting: boolean;
+    workerId: string | null;
+    workerIds: string[];
+    passable: boolean | null;
+    blockedReason: string | null;
+    selected?: boolean;
+    demand?: number;
+    demandThreshold?: number;
+  }>;
+  stores: Array<{
+    siteId: string;
+    nodeId: string;
+    cargo: Cargo;
+    committed: Cargo;
+    available: Cargo;
+  }>;
+  cargo: {
+    ledger: VillageCargoLedger;
+    totals: VillageObservation["totals"];
+  };
+  deliveries: number;
+  placements: Array<Record<string, unknown>>;
+  opportunities: Array<Record<string, unknown>>;
+  projects: Array<Record<string, unknown>>;
+  graph: VillageGraphView;
+  lastEventId: string | null;
+  legibility: VillageInspectionLegibility;
+}
+
+const PAINT_KINDS: ReadonlySet<string> = new Set<VillagePaintKind>([
   "meadow",
-  "water",
   "hill",
+  "water",
 ]);
-
-const SPECIES = new Set<string>(VILLAGER_SPECIES);
-
-const isVillagerSpecies = (value: unknown): value is VillagerSpecies =>
-  typeof value === "string" && SPECIES.has(value);
-
-const isCohortPresetId = (value: unknown): value is CohortPresetId =>
-  typeof value === "string" &&
-  Object.prototype.hasOwnProperty.call(COHORT_PRESETS, value);
 
 const isIntegerCoordinate = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value);
 
 const isFiniteSeconds = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0;
-
-/**
- * Pure inspection projection shared by the headless session and the live
- * scene's `inspect()` hook.
- */
-export function inspectVillageSnapshot(
-  worldState: VillageWorldState,
-  worldSim: WorldSimState,
-  options: {
-    cohort?: CohortPresetId;
-    canUndo?: boolean;
-    canRedo?: boolean;
-  } = {}
-): VillageSessionInspection {
-  const terrainCounts: Record<TerrainKind, number> = {
-    water: 0,
-    bank: 0,
-    meadow: 0,
-    hill: 0,
-  };
-  for (const row of worldState.terrain) {
-    for (const cell of row) {
-      terrainCounts[cell.kind] += 1;
-    }
-  }
-
-  let cells = 0;
-  let blocks = 0;
-  let maxHeight = 0;
-  for (const height of worldState.heights.values()) {
-    if (height <= 0) continue;
-    cells += 1;
-    blocks += height;
-    if (height > maxHeight) maxHeight = height;
-  }
-
-  const plan = resolveWorld(worldState);
-  return {
-    seed: worldState.seed,
-    size: worldState.size,
-    cohort: options.cohort ?? VILLAGE_DEFAULT_COHORT,
-    terrainCounts,
-    treeCount: worldState.trees.size,
-    heightStacks: {
-      cells,
-      blocks: Math.round(blocks * 10_000) / 10_000,
-      maxHeight,
-    },
-    resolved: {
-      buildings: plan.buildings.map((building) => ({
-        x: building.x,
-        z: building.z,
-        kind: building.kind,
-        height: building.height,
-      })),
-      gardens: plan.gardens.length,
-      paths: plan.paths.length,
-    },
-    canUndo: options.canUndo ?? false,
-    canRedo: options.canRedo ?? false,
-    sim: inspectWorldSim(worldSim),
-    manifest: VILLAGE_MANIFEST_PATH,
-  };
-}
 
 export function parseVillageSessionActions(
   raw: unknown
@@ -210,302 +192,287 @@ export function parseVillageSessionActions(
   return actions;
 }
 
-export function villageSimSidecarPath(stateFilePath: string): string {
-  return `${stateFilePath}.sim.json`;
-}
-
-export function parseVillageSimSidecar(raw: unknown): VillageSimSidecar | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+function parseVillageSessionAction(
+  raw: unknown
+): VillageSessionAction | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
   const record = raw as Record<string, unknown>;
-  if (record.v !== 1) return null;
-  if (typeof record.simSeed !== "number" || !Number.isFinite(record.simSeed)) {
-    return null;
-  }
-  if (!isVillagerSpecies(record.westSpecies) || !isVillagerSpecies(record.eastSpecies)) {
-    return null;
-  }
-  if (!isCohortPresetId(record.cohort)) return null;
-  if (
-    typeof record.elapsedSeconds !== "number" ||
-    !Number.isFinite(record.elapsedSeconds) ||
-    record.elapsedSeconds < 0
-  ) {
-    return null;
-  }
-  return {
-    v: 1,
-    simSeed: Math.floor(record.simSeed),
-    westSpecies: record.westSpecies,
-    eastSpecies: record.eastSpecies,
-    cohort: record.cohort,
-    elapsedSeconds: record.elapsedSeconds,
-  };
-}
-
-function parseVillageSessionAction(raw: unknown): VillageSessionAction | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const record = raw as Record<string, unknown>;
-  const type = record.type;
-  switch (type) {
-    case "paint_terrain": {
-      if (!isIntegerCoordinate(record.x) || !isIntegerCoordinate(record.z)) {
-        return null;
-      }
-      if (typeof record.kind !== "string" || !PAINTABLE_TERRAIN_KINDS.has(record.kind)) {
+  switch (record.type) {
+    case "place_structure": {
+      if (
+        !isStructurePlacementKind(record.kind) ||
+        !isIntegerCoordinate(record.x) ||
+        !isIntegerCoordinate(record.z)
+      ) {
         return null;
       }
       return {
-        type,
+        type: "place_structure",
+        kind: record.kind,
         x: record.x,
         z: record.z,
-        kind: record.kind as PaintableTerrainKind,
       };
     }
-    case "place":
-    case "erase":
-    case "toggle_tree": {
+    case "place_bridge":
+    case "demolish":
+    case "damage_bridge": {
       if (!isIntegerCoordinate(record.x) || !isIntegerCoordinate(record.z)) {
         return null;
       }
-      return { type, x: record.x, z: record.z };
+      return { type: record.type, x: record.x, z: record.z };
+    }
+    case "paint_terrain": {
+      if (
+        !isIntegerCoordinate(record.x) ||
+        !isIntegerCoordinate(record.z) ||
+        typeof record.kind !== "string" ||
+        !PAINT_KINDS.has(record.kind)
+      ) {
+        return null;
+      }
+      return {
+        type: "paint_terrain",
+        x: record.x,
+        z: record.z,
+        kind: record.kind as VillagePaintKind,
+      };
     }
     case "undo":
     case "redo":
-      return { type };
-    case "reset": {
-      const action: Extract<VillageSessionAction, { type: "reset" }> = {
-        type: "reset",
-      };
-      if (record.seed !== undefined) {
-        if (typeof record.seed !== "number" || !Number.isFinite(record.seed)) {
-          return null;
-        }
-        action.seed = Math.floor(record.seed);
-      }
-      if (record.westSpecies !== undefined) {
-        if (!isVillagerSpecies(record.westSpecies)) return null;
-        action.westSpecies = record.westSpecies;
-      }
-      if (record.eastSpecies !== undefined) {
-        if (!isVillagerSpecies(record.eastSpecies)) return null;
-        action.eastSpecies = record.eastSpecies;
-      }
-      if (record.cohort !== undefined) {
-        if (!isCohortPresetId(record.cohort)) return null;
-        action.cohort = record.cohort;
-      }
-      return action;
-    }
-    case "set_cohort": {
-      if (!isCohortPresetId(record.preset)) return null;
-      return { type, preset: record.preset };
-    }
-    case "set_species": {
-      const action: Extract<VillageSessionAction, { type: "set_species" }> = {
-        type: "set_species",
-      };
-      if (record.westSpecies !== undefined) {
-        if (!isVillagerSpecies(record.westSpecies)) return null;
-        action.westSpecies = record.westSpecies;
-      }
-      if (record.eastSpecies !== undefined) {
-        if (!isVillagerSpecies(record.eastSpecies)) return null;
-        action.eastSpecies = record.eastSpecies;
-      }
-      return action;
-    }
-    case "step_sim": {
+      return { type: record.type };
+    case "step": {
       if (!isFiniteSeconds(record.seconds)) return null;
-      return { type, seconds: record.seconds };
+      return { type: "step", seconds: record.seconds };
     }
     default:
       return null;
   }
 }
 
+function cloneCargo(cargo: Cargo | undefined): Cargo {
+  return { ...(cargo ?? {}) };
+}
+
+function cloneCell(cell: VillageCell): VillageCell {
+  return { x: cell.x, z: cell.z };
+}
+
+function summarizePlacement(
+  placement: VillagePlacement
+): Record<string, unknown> {
+  const cells = placement.cells.map(cloneCell);
+  if (isBridgePlacement(placement)) {
+    return {
+      id: placement.id,
+      kind: placement.kind,
+      cells,
+      endpoints: [
+        cloneCell(placement.endpoints[0]),
+        cloneCell(placement.endpoints[1]),
+      ],
+      variant: placement.variant,
+      status: placement.status,
+    };
+  }
+  if (isChannelPlacement(placement)) {
+    return {
+      id: placement.id,
+      kind: placement.kind,
+      cells,
+      targetSiteId: placement.targetSiteId,
+      sourceCell: cloneCell(placement.sourceCell),
+    };
+  }
+  return {
+    id: placement.id,
+    kind: placement.kind,
+    cells,
+    approach: cloneCell(placement.approach),
+    facing: placement.facing,
+    ...(placement.replacesSiteId !== undefined
+      ? { replacesSiteId: placement.replacesSiteId }
+      : {}),
+    ...(placement.upgrade !== undefined ? { upgrade: placement.upgrade } : {}),
+  };
+}
+
+function summarizeOpportunity(
+  opportunity: VillageOpportunityView
+): Record<string, unknown> {
+  return {
+    kind: opportunity.kind,
+    siteId: opportunity.siteId,
+    label: opportunity.label,
+    cell: cloneCell(opportunity.cell),
+    ...(opportunity.markerCell
+      ? { markerCell: cloneCell(opportunity.markerCell) }
+      : {}),
+    ...(opportunity.markerKind !== undefined
+      ? { markerKind: opportunity.markerKind }
+      : {}),
+    ...(opportunity.phase !== undefined ? { phase: opportunity.phase } : {}),
+    ...(opportunity.completionKind !== undefined
+      ? { completionKind: opportunity.completionKind }
+      : {}),
+    progress: opportunity.progress,
+    active: opportunity.active,
+    workerIds: [...opportunity.workerIds],
+    demand: opportunity.demand,
+    demandThreshold: opportunity.demandThreshold,
+    selected: opportunity.selected,
+    inputs: cloneCargo(opportunity.inputs),
+    workSeconds: opportunity.workSeconds,
+    completed: opportunity.completed,
+  };
+}
+
+function summarizeSite(
+  site: VillageObservation["sites"][number],
+  workSite: VillageWorkSiteView | undefined
+): VillageSessionInspection["sites"][number] {
+  return {
+    id: site.id,
+    kind: site.kind,
+    label: site.label ?? workSite?.label ?? null,
+    ruleType: site.rule.type,
+    nodeIds: [...site.nodeIds],
+    cell: workSite ? cloneCell(workSite.cell) : null,
+    progressSeconds: site.progressSeconds,
+    completed: site.completed,
+    progress: workSite?.progress ?? null,
+    active: workSite?.active ?? Boolean(site.workerId),
+    waiting: workSite?.waiting ?? false,
+    workerId: site.workerId,
+    workerIds: workSite
+      ? [...workSite.workerIds]
+      : site.workerId
+        ? [site.workerId]
+        : [],
+    passable: site.passable,
+    blockedReason: workSite?.blockedReason ?? null,
+    ...(workSite?.selected !== undefined
+      ? {
+          selected: workSite.selected,
+          demand: workSite.demand,
+          demandThreshold: workSite.demandThreshold,
+        }
+      : {}),
+  };
+}
+
+interface NormalizedVillageSessionOptions {
+  seed: number;
+  layout: VillageLayoutId;
+  simProfile: VillageSimProfile;
+  ecosystem: boolean;
+  landscape: boolean;
+  emergent: boolean;
+}
+
+function normalizeOptions(
+  options: Omit<VillageSessionOptions, "resume">
+): NormalizedVillageSessionOptions {
+  const flags = resolveVillageSimProfileFlags(options);
+  return {
+    seed:
+      typeof options.seed === "number" && Number.isFinite(options.seed)
+        ? Math.floor(options.seed)
+        : DEFAULT_VILLAGE_SESSION_SEED,
+    layout: normalizeVillageLayout(
+      options.layout ?? DEFAULT_VILLAGE_LAYOUT_ID
+    ),
+    simProfile: flags.simProfile,
+    ecosystem: flags.ecosystem,
+    landscape: flags.landscape,
+    emergent: flags.emergent,
+  };
+}
+
 export class VillageSession {
-  private world: VillageWorld;
-  private worldSim: WorldSimState;
-  private seed: number;
-  private simSeed: number;
-  private cohort: CohortPresetId;
-  private westSpecies: VillagerSpecies;
-  private eastSpecies: VillagerSpecies;
+  private options: NormalizedVillageSessionOptions;
+  private runtime: ReturnType<typeof createVillageRuntime>;
 
   constructor(options: VillageSessionOptions = {}) {
-    const seed = options.seed ?? DEFAULT_VILLAGE_WORLD_SEED;
-    this.world = options.worldState
-      ? createVillageWorldFromState(options.worldState)
-      : createVillageWorld(seed);
-    this.seed = options.worldState?.seed ?? seed;
-    this.simSeed =
-      options.simSeed ?? (options.seed !== undefined ? options.seed : DEFAULT_VILLAGE_SIM_SEED);
-    this.cohort = options.cohort ?? VILLAGE_DEFAULT_COHORT;
-    this.westSpecies = options.westSpecies ?? VILLAGE_WEST_SPECIES;
-    this.eastSpecies = options.eastSpecies ?? VILLAGE_EAST_SPECIES;
-    this.worldSim = createWorldSim({
-      seed: this.simSeed,
-      westSpecies: this.westSpecies,
-      eastSpecies: this.eastSpecies,
-    });
+    this.options = normalizeOptions(options);
+    if (options.resume !== true) this.clearStoredSave();
+    this.runtime = this.createRuntime();
   }
 
-  getSeed(): number {
-    return this.seed;
-  }
-
-  getSimSeed(): number {
-    return this.simSeed;
-  }
-
-  getCohort(): CohortPresetId {
-    return this.cohort;
-  }
-
-  getWestSpecies(): VillagerSpecies {
-    return this.westSpecies;
-  }
-
-  getEastSpecies(): VillagerSpecies {
-    return this.eastSpecies;
-  }
-
-  captureSimSidecar(): VillageSimSidecar {
+  private runtimeOptions(): VillageRuntimeOptions {
     return {
-      v: 1,
-      simSeed: this.simSeed,
-      westSpecies: this.westSpecies,
-      eastSpecies: this.eastSpecies,
-      cohort: this.cohort,
-      elapsedSeconds: this.worldSim.elapsedSeconds,
+      seed: this.options.seed,
+      layout: this.options.layout,
+      simProfile: this.options.simProfile,
     };
   }
 
-  restoreSimSidecar(sidecar: VillageSimSidecar): boolean {
-    const parsed = parseVillageSimSidecar(sidecar);
-    if (!parsed) return false;
-    this.simSeed = parsed.simSeed;
-    this.westSpecies = parsed.westSpecies;
-    this.eastSpecies = parsed.eastSpecies;
-    this.cohort = parsed.cohort;
-    this.worldSim = createWorldSim({
-      seed: this.simSeed,
-      westSpecies: this.westSpecies,
-      eastSpecies: this.eastSpecies,
-    });
-    this.stepSim(parsed.elapsedSeconds);
-    return true;
+  private createRuntime(): ReturnType<typeof createVillageRuntime> {
+    return createVillageRuntime(this.runtimeOptions());
   }
 
-  getSimState(): WorldSimState {
-    return this.worldSim;
+  private clearStoredSave(): void {
+    clearVillageSave(this.options.layout);
   }
 
-  getWorldState(): VillageWorldState {
-    return this.world.getState();
+  getSeed(): number {
+    return this.options.seed;
   }
 
-  setCohort(preset: CohortPresetId): boolean {
-    if (!isCohortPresetId(preset)) return false;
-    this.cohort = preset;
-    return true;
+  getLayout(): VillageLayoutId {
+    return this.options.layout;
   }
 
-  setSpecies(westSpecies?: VillagerSpecies, eastSpecies?: VillagerSpecies): boolean {
-    const nextWest = westSpecies ?? this.westSpecies;
-    const nextEast = eastSpecies ?? this.eastSpecies;
-    if (!isVillagerSpecies(nextWest) || !isVillagerSpecies(nextEast)) return false;
-    this.westSpecies = nextWest;
-    this.eastSpecies = nextEast;
-    this.worldSim = createWorldSim({
-      seed: this.simSeed,
-      westSpecies: this.westSpecies,
-      eastSpecies: this.eastSpecies,
-    });
-    return true;
+  getEcosystemEnabled(): boolean {
+    return this.options.ecosystem;
   }
 
-  reset(seed?: number): void {
-    if (typeof seed === "number" && Number.isFinite(seed)) {
-      this.seed = Math.floor(seed);
-      this.simSeed = this.seed;
-    }
-    this.world = createVillageWorld(this.seed);
-    this.worldSim = createWorldSim({
-      seed: this.simSeed,
-      westSpecies: this.westSpecies,
-      eastSpecies: this.eastSpecies,
-    });
+  getLandscapeEnabled(): boolean {
+    return this.options.landscape;
   }
 
-  paintTerrain(x: number, z: number, kind: PaintableTerrainKind): boolean {
-    return this.world.paintTerrain(x, z, kind);
+  getEmergentEnabled(): boolean {
+    return this.options.emergent;
   }
 
-  place(x: number, z: number): boolean {
-    return this.world.place(x, z);
+  getRuntime(): ReturnType<typeof createVillageRuntime> {
+    return this.runtime;
   }
 
-  erase(x: number, z: number): boolean {
-    return this.world.erase(x, z);
-  }
-
-  toggleTree(x: number, z: number): boolean {
-    return this.world.toggleTree(x, z);
-  }
-
-  undo(): boolean {
-    return this.world.undo();
-  }
-
-  redo(): boolean {
-    return this.world.redo();
-  }
-
-  /** Steps the WorldSim by a number of seconds in fixed deterministic ticks. */
-  stepSim(seconds: number): void {
-    if (!Number.isFinite(seconds) || seconds <= 0) return;
-    let remaining = seconds;
-    while (remaining > 1e-9) {
-      const dt = Math.min(VILLAGE_SIM_STEP_SECONDS, remaining);
-      this.worldSim = stepWorldSim(this.worldSim, dt);
-      remaining -= dt;
-    }
+  step(seconds: number): void {
+    if (!(seconds > 0)) return;
+    this.runtime.advance(seconds);
   }
 
   applyAction(action: VillageSessionAction): boolean {
     switch (action.type) {
+      case "place_structure":
+        return this.runtime.placeStructure(action.kind, {
+          x: action.x,
+          z: action.z,
+        });
+      case "place_bridge":
+        return this.runtime.placeBridge({ x: action.x, z: action.z });
+      case "demolish":
+        return this.runtime.demolishAt(action.x, action.z);
+      case "damage_bridge":
+        return this.runtime.damageBridgeAt(action.x, action.z);
       case "paint_terrain":
-        return this.paintTerrain(action.x, action.z, action.kind);
-      case "place":
-        return this.place(action.x, action.z);
-      case "erase":
-        return this.erase(action.x, action.z);
-      case "toggle_tree":
-        return this.toggleTree(action.x, action.z);
+        return this.runtime.paintTerrainAt(action.x, action.z, action.kind);
       case "undo":
-        return this.undo();
+        return this.runtime.undo();
       case "redo":
-        return this.redo();
-      case "reset": {
-        if (action.cohort !== undefined) this.setCohort(action.cohort);
-        if (action.westSpecies !== undefined || action.eastSpecies !== undefined) {
-          this.setSpecies(action.westSpecies, action.eastSpecies);
-        }
-        this.reset(action.seed);
-        return true;
-      }
-      case "set_cohort":
-        return this.setCohort(action.preset);
-      case "set_species":
-        return this.setSpecies(action.westSpecies, action.eastSpecies);
-      case "step_sim":
-        this.stepSim(action.seconds);
+        return this.runtime.redo();
+      case "step":
+        this.step(action.seconds);
         return true;
     }
   }
 
-  applyActions(actions: readonly VillageSessionAction[]): VillageApplyResult {
+  applyActions(
+    actions: readonly VillageSessionAction[]
+  ): VillageSessionApplyResult {
     const results = actions.map((action) => this.applyAction(action));
     return {
       applied: results.filter(Boolean).length,
@@ -514,30 +481,163 @@ export class VillageSession {
   }
 
   inspect(): VillageSessionInspection {
-    return inspectVillageSnapshot(this.world.getState(), this.worldSim, {
-      cohort: this.cohort,
-      canUndo: this.world.canUndo(),
-      canRedo: this.world.canRedo(),
+    const worldState = this.runtime.getWorldState();
+    const view = this.runtime.getObservation();
+    const core = view.core as VillageObservation;
+    const coreResidentById = new Map(
+      core.residents.map((resident) => [resident.id, resident])
+    );
+    const counts = { working: 0, transit: 0, resting: 0, waiting: 0 };
+    for (const resident of view.residents) {
+      counts[resident.activity] += 1;
+    }
+    const residents = view.residents.map((resident) => {
+      const coreResident = coreResidentById.get(resident.id);
+      return {
+        id: resident.id,
+        name: resident.name,
+        species: resident.species,
+        activity: resident.activity,
+        x: resident.x,
+        z: resident.z,
+        moving: resident.moving,
+        homeNodeId: coreResident?.homeNodeId ?? null,
+        nodeId: coreResident?.nodeId ?? resident.occupancy.nodeId,
+        taskKind: coreResident?.task.kind ?? null,
+        cargo: cloneCargo(coreResident?.carried),
+        cargoLabel: resident.cargoLabel,
+        cargoAmount: resident.cargoAmount,
+        waiting: resident.waiting,
+        workSiteId: resident.workSiteId,
+        workAction: resident.workAction,
+      };
     });
+    const workSiteById = new Map(
+      view.workSites.map((workSite) => [workSite.id, workSite])
+    );
+    const homes = core.sites
+      .filter((site) => site.rule.type === "home")
+      .map((site) => ({
+        id: site.id,
+        kind: site.kind,
+        label: site.label ?? null,
+        nodeIds: [...site.nodeIds],
+        capacity: site.rule.type === "home" ? site.rule.capacity : 0,
+        occupants: core.residents.filter((resident) =>
+          site.nodeIds.includes(resident.homeNodeId)
+        ).length,
+      }));
+    return {
+      seed: this.options.seed,
+      layout: this.options.layout,
+      ecosystem: this.options.ecosystem,
+      landscape: this.options.landscape,
+      emergent: this.options.emergent,
+      timeSeconds: view.timeSeconds,
+      tick: core.tick,
+      census: {
+        population: core.population?.census ?? view.residents.length,
+        residents: view.residents.length,
+        walking: counts.transit,
+        waiting: counts.waiting,
+        working: counts.working,
+        resting: counts.resting,
+      },
+      residents,
+      homes,
+      sites: core.sites.map((site) =>
+        summarizeSite(site, workSiteById.get(site.id))
+      ),
+      stores: core.stores.map((store) => ({
+        siteId: store.siteId,
+        nodeId: store.nodeId,
+        cargo: cloneCargo(store.cargo),
+        committed: cloneCargo(store.committed),
+        available: cloneCargo(store.available),
+      })),
+      cargo: {
+        ledger: {
+          initialStored: cloneCargo(core.ledger.initialStored),
+          produced: cloneCargo(core.ledger.produced),
+          delivered: cloneCargo(core.ledger.delivered),
+          withdrawn: cloneCargo(core.ledger.withdrawn),
+          consumed: cloneCargo(core.ledger.consumed),
+          lost: cloneCargo(core.ledger.lost),
+        },
+        totals: {
+          stored: cloneCargo(core.totals.stored),
+          carried: cloneCargo(core.totals.carried),
+          committed: cloneCargo(core.totals.committed),
+          available: cloneCargo(core.totals.available),
+        },
+      },
+      deliveries: view.deliveries,
+      placements: (worldState.placements ?? []).map(summarizePlacement),
+      opportunities: view.opportunities
+        .filter((opportunity) => !opportunity.completed)
+        .map(summarizeOpportunity),
+      projects: core.projects.map((project) => ({
+        siteId: project.siteId,
+        kind: project.kind,
+        phase: project.phase,
+        completionKind: project.completion.kind,
+        nodeIds: [...project.nodeIds],
+        inputs: cloneCargo(project.inputs),
+        workSeconds: project.workSeconds,
+        progressSeconds: project.progressSeconds,
+        completed: project.completed,
+        selected: project.selected,
+        demand: project.demand,
+        demandThreshold: project.demandThreshold,
+        workerId: project.workerId,
+        passable: project.passable,
+        proposerId: project.proposerId,
+        supporterCount: project.supporters.length,
+      })),
+      graph: {
+        ...view.graph,
+        bridges: view.graph.bridges.map((bridge) => ({
+          ...bridge,
+          cells: bridge.cells.map(cloneCell),
+          endpointCells: [
+            cloneCell(bridge.endpointCells[0]),
+            cloneCell(bridge.endpointCells[1]),
+          ] as [VillageCell, VillageCell],
+        })),
+      },
+      lastEventId: core.lastEventId,
+      legibility: summarizeVillageInspectionLegibility(core),
+    };
   }
 
-  /** Same SerializedVillage v1 JSON used by localStorage `blocks.village.v1`. */
-  serialize(): string {
-    return serializeVillageState(this.world.getState());
+  /**
+   * Persist the current runtime into the active village save slot and return
+   * its village save JSON. Returns null when no browser/localStorage slot
+   * is available (plain Node tests without a headless storage shim).
+   */
+  serialize(): string | null {
+    this.runtime.persist();
+    const save = loadVillageSave(this.options.layout);
+    if (!save || save.v !== VILLAGE_SAVE_VERSION) return null;
+    return serializeVillageSave(save);
   }
 
-  loadSerialized(raw: string): boolean {
-    const state = deserializeVillageState(raw);
-    if (!state) return false;
-    this.world = createVillageWorldFromState(state);
-    this.seed = state.seed;
-    this.simSeed = state.seed;
-    this.worldSim = createWorldSim({
-      seed: this.simSeed,
-      westSpecies: this.westSpecies,
-      eastSpecies: this.eastSpecies,
+  reset(options: Omit<VillageSessionOptions, "resume"> = {}): void {
+    this.clearStoredSave();
+    this.runtime.dispose({ persist: false });
+    this.options = normalizeOptions({
+      seed: options.seed ?? this.options.seed,
+      layout: options.layout ?? this.options.layout,
+      simProfile: options.simProfile ?? this.options.simProfile,
+      ecosystem: options.ecosystem,
+      landscape: options.landscape,
+      emergent: options.emergent,
     });
-    return true;
+    this.runtime = this.createRuntime();
+  }
+
+  dispose(): void {
+    this.runtime.dispose();
   }
 }
 
@@ -545,4 +645,88 @@ export function createVillageSession(
   options: VillageSessionOptions = {}
 ): VillageSession {
   return new VillageSession(options);
+}
+
+export function formatVillageSessionInspection(
+  inspection: VillageSessionInspection
+): string {
+  const lines: string[] = [];
+  lines.push(
+    `Village seed ${inspection.seed} · ${inspection.layout} · profile ${inspection.ecosystem && inspection.landscape && inspection.emergent ? "living" : "logistics-only"}`
+  );
+  lines.push(
+    `Time ${inspection.timeSeconds.toFixed(2)}s · tick ${inspection.tick} · census ${inspection.census.population} · residents ${inspection.census.residents} · walking ${inspection.census.walking} · working ${inspection.census.working} · waiting ${inspection.census.waiting} · resting ${inspection.census.resting}`
+  );
+  lines.push(`Deliveries ${inspection.deliveries}`);
+  if (inspection.residents.length > 0) {
+    lines.push(`Residents (${inspection.residents.length}):`);
+    for (const resident of inspection.residents) {
+      const carry =
+        resident.cargoAmount > 0
+          ? `${resident.cargoLabel} ${resident.cargoAmount}`
+          : "empty";
+      lines.push(
+        `  ${resident.id} ${resident.name} (${resident.species}) · ${resident.activity} · ${carry} · @ (${resident.x.toFixed(2)},${resident.z.toFixed(2)}) · node ${resident.nodeId}${resident.waiting ? " · WAITING" : ""}`
+      );
+    }
+  }
+  if (inspection.homes.length > 0) {
+    lines.push(
+      `Homes (${inspection.homes.length}): ${inspection.homes
+        .map((home) => `${home.id} (${home.occupants}/${home.capacity})`)
+        .join(", ")}`
+    );
+  }
+  if (inspection.sites.length > 0) {
+    const counts = new Map<string, number>();
+    for (const site of inspection.sites) {
+      const key = `${site.kind}:${site.ruleType}`;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    lines.push(
+      `Sites (${inspection.sites.length}): ${[...counts.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([kind, count]) => `${kind} ${count}`)
+        .join(", ")}`
+    );
+  }
+  if (inspection.stores.length > 0) {
+    lines.push(`Stores (${inspection.stores.length}):`);
+    for (const store of inspection.stores) {
+      const cargo =
+        Object.keys(store.cargo).length > 0
+          ? Object.entries(store.cargo)
+              .map(([item, amount]) => `${item} ${amount}`)
+              .join(", ")
+          : "empty";
+      lines.push(`  ${store.siteId} @ ${store.nodeId}: ${cargo}`);
+    }
+  }
+  const placementCounts = new Map<string, number>();
+  for (const placement of inspection.placements) {
+    const kind = String(placement.kind ?? "unknown");
+    placementCounts.set(kind, (placementCounts.get(kind) ?? 0) + 1);
+  }
+  lines.push(
+    `Placements (${inspection.placements.length}): ${
+      placementCounts.size === 0
+        ? "none"
+        : [...placementCounts.entries()]
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([kind, count]) => `${kind} ${count}`)
+            .join(", ")
+    }`
+  );
+  lines.push(
+    `Pending opportunities: ${inspection.opportunities.length} · projects: ${inspection.projects.length}`
+  );
+  if (inspection.opportunities.length > 0) {
+    for (const opportunity of inspection.opportunities) {
+      lines.push(
+        `  ${String(opportunity.kind)} ${String(opportunity.siteId)} · ${String(opportunity.phase ?? "pending")} · progress ${Number(opportunity.progress ?? 0).toFixed(2)}`
+      );
+    }
+  }
+  lines.push(`Graph: ${inspection.graph.summary}`);
+  return lines.join("\n");
 }

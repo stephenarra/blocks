@@ -4,7 +4,7 @@
  * Allocates the procedural paper textures and canonical pen-and-wash materials
  * once per scene so every hero building, prop, and critter shares the same GPU
  * resources. Colors, surface styles, and hatch strengths match the verified v3
- * Hero Cottage palette in `heroCottage.ts`.
+ * Shared palette also feeds the half-timber house builder in `halfTimberHouse.ts`.
  */
 
 import * as THREE from "three";
@@ -15,6 +15,7 @@ import type { WashMaterialOptions } from "./paint";
 import { createInkStrokeMaterial } from "./sketchGeometry";
 import { createVillageTextures } from "./textures";
 import type { VillageTextureSet } from "./textures";
+import type { LivingPaintEffects } from "./visualContract";
 
 export type VillageTextures = VillageTextureSet;
 
@@ -55,6 +56,8 @@ export interface VillageMaterialKit {
   smoke: THREE.MeshBasicMaterial;
   inkLine: THREE.ShaderMaterial;
   setDusk(duskFactor: number): void;
+  /** Applies resolved Living Paint factors to kit windows/ink in place. */
+  setLivingPaint(effects: LivingPaintEffects): void;
   dispose(): void;
 }
 
@@ -221,12 +224,32 @@ export function createVillageMaterialKit(): VillageMaterialKit {
   ];
 
   let disposed = false;
+  let lastDusk = 0;
+  let windowWarmthScale = 1;
+
+  const refreshWindowEmissive = (): void => {
+    const eased = smoothstep(0, 1, lastDusk);
+    windowGlass.emissiveIntensity =
+      (GLASS_DAY_EMISSIVE +
+        (GLASS_DUSK_EMISSIVE - GLASS_DAY_EMISSIVE) * eased) *
+      windowWarmthScale;
+  };
 
   const setDusk = (duskFactor: number): void => {
     const dusk = Number.isFinite(duskFactor) ? clamp01(duskFactor) : 0;
-    const eased = smoothstep(0, 1, dusk);
-    windowGlass.emissiveIntensity =
-      GLASS_DAY_EMISSIVE + (GLASS_DUSK_EMISSIVE - GLASS_DAY_EMISSIVE) * eased;
+    lastDusk = dusk;
+    refreshWindowEmissive();
+  };
+
+  const setLivingPaint = (effects: LivingPaintEffects): void => {
+    const warmth = Number.isFinite(effects.windowWarmthScale)
+      ? effects.windowWarmthScale
+      : 1;
+    windowWarmthScale = Math.min(1.4, Math.max(0.6, warmth));
+    inkLine.opacity = INK_OPACITY * (Number.isFinite(effects.inkOpacityScale)
+      ? Math.min(1.8, Math.max(0.6, effects.inkOpacityScale))
+      : 1);
+    refreshWindowEmissive();
   };
 
   const dispose = (): void => {
@@ -258,6 +281,7 @@ export function createVillageMaterialKit(): VillageMaterialKit {
     smoke,
     inkLine,
     setDusk,
+    setLivingPaint,
     dispose,
   };
 }

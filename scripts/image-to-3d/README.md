@@ -63,6 +63,21 @@ The [Blender pass](../blender/finish_village_asset.py) joins static pieces, grou
 
 The [packer](../blender/pack-village.ts) writes `near.runtime.glb`, `far.runtime.glb` and `tiny.runtime.glb`. It drops metallic, roughness, normal, occlusion and emissive maps, encodes the pigment as WebP, and compresses geometry with Meshopt. Masters stay lossless. The five pilot near files fell from 12.56 MB to 3.03 MB. Far fell from 2.66 MB to 0.89 MB. Tiny fell from 0.89 MB to 0.40 MB. The worst sampled mean RGB error against the matching master was 1.46 out of 255.
 
+## Triangle budgets
+
+Future exports automatically target leaner budgets for the live village:
+
+| Category | Target triangles | Set by |
+| --- | --- | --- |
+| Live critters (`*-mixamo.glb`) | 4,500–5,500 (default 5,000) | `scripts/blender/admit_critter_glb.py --target-tris` |
+| Hero characters (chapter cast) | 8,000–10,000 near (default 9,000) | `scripts/blender/admit_character_sculpt.py --target-tris`, `batch_admit_cast.mjs`, `batch.json` rigged LODs |
+| Buildings / river structures | 6,000–9,000 near, 1,500–2,400 far, 500–800 tiny | `batch.json` LODs |
+| Hero cottage (`hero/cottage.glb`) | ≤24,000 near + ≤4,000 far | `scripts/blender/build_porch.py` constants; the committed file is 62,159 tris and should target this lower ceiling on its next export |
+| Carried / small props | 500–1,200 near (~30% far, ~10% tiny) | `batch.json` LODs, `scripts/blender/build_village_goods.py` (900 per mesh) |
+| Procedural village kit | cottage 4,500, market 3,500, mill 1,500, tower 1,200, oak 1,000, pine 600 | `scripts/blender/build_village_kit.py` |
+
+After any new export, run `node scripts/village-asset-manifest.mjs` to refresh the hero manifest and `npm run check:village` to verify the runtime budgets and village tests.
+
 ## Promotion is a separate decision
 
 Approval requires a matching decision whose `status` is `approved` and whose `build` equals the current pack stamp, plus every required anchor and a footprint within 15% of the baseline in width and depth. Missing grips, a repeated awning, or a cart that is 62% too wide stay studies. Record the job hash, chosen parts, yaw, LOD counts, packed bytes and the decision in [decisions.json](decisions.json). An approved asset becomes the baseline for future reviews: promote its `near.runtime.glb` to `gamePath` for live hero slots, or copy it into `scripts/image-to-3d/baselines/<name>.glb` for library studies, and point the row's `baseline` at that path.

@@ -1,10 +1,5 @@
 [
-  { "type": "paint_terrain", "x": 9, "z": 10, "kind": "hill" },
-  { "type": "place", "x": 9, "z": 10 },
-  { "type": "place", "x": 9, "z": 10 },
-  { "type": "place", "x": 8, "z": 10 },
-  { "type": "place", "x": 13, "z": 10 },
-  { "type": "toggle_tree", "x": 7, "z": 9 },
-  { "type": "toggle_tree", "x": 7, "z": 10 },
-  { "type": "step_sim", "seconds": 4 }
+  { "type": "paint_terrain", "x": 9, "z": 10, "kind": "meadow" },
+  { "type": "place_structure", "kind": "cottage", "x": 8, "z": 10 },
+  { "type": "step", "seconds": 4 }
 ]

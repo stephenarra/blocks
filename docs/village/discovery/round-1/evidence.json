@@ -1,0 +1,650 @@
+{
+  "round": 1,
+  "generatedAt": "2026-12-23",
+  "scenarios": {
+    "cliffside-harbor-seed42-start": {
+      "seed": 42,
+      "layout": "cliffside-harbor",
+      "timeSeconds": 0,
+      "tick": 0,
+      "census": {
+        "population": 8,
+        "residents": 8,
+        "walking": 0,
+        "waiting": 0,
+        "working": 0,
+        "resting": 8
+      },
+      "deliveries": 0,
+      "placements": 14,
+      "placementKinds": [
+        "bridge",
+        "cottage",
+        "dock",
+        "garden",
+        "store"
+      ],
+      "homes": {
+        "count": 7,
+        "capacity": 13,
+        "occupants": 3
+      },
+      "graph": "186 nodes \u00b7 276 edges \u00b7 2/2 bridges open",
+      "bridgeOpen": true,
+      "bridges": [
+        {
+          "id": "bridge:10,6",
+          "status": "open",
+          "open": true
+        },
+        {
+          "id": "bridge:10,15",
+          "status": "open",
+          "open": true
+        }
+      ],
+      "projects": 36,
+      "opportunities": 34,
+      "legibility": {
+        "maxTrailWearLevel": 0,
+        "decisionTraceResidents": 0,
+        "noticeEditReactions": 0,
+        "routeComparableTraces": 0
+      }
+    },
+    "harbor-bend-seed42-start": {
+      "seed": 42,
+      "layout": "harbor-bend",
+      "timeSeconds": 0,
+      "tick": 0,
+      "census": {
+        "population": 8,
+        "residents": 8,
+        "walking": 0,
+        "waiting": 0,
+        "working": 0,
+        "resting": 8
+      },
+      "deliveries": 0,
+      "placements": 16,
+      "placementKinds": [
+        "bridge",
+        "cottage",
+        "dock",
+        "garden",
+        "store"
+      ],
+      "homes": {
+        "count": 10,
+        "capacity": 19,
+        "occupants": 8
+      },
+      "graph": "185 nodes \u00b7 274 edges \u00b7 1/1 bridges open",
+      "bridgeOpen": true,
+      "bridges": [
+        {
+          "id": "bridge:10,12",
+          "status": "open",
+          "open": true
+        }
+      ],
+      "projects": 37,
+      "opportunities": 36,
+      "legibility": {
+        "maxTrailWearLevel": 0,
+        "decisionTraceResidents": 0,
+        "noticeEditReactions": 0,
+        "routeComparableTraces": 0
+      }
+    },
+    "cliffside-harbor-seed42-90s": {
+      "seed": 42,
+      "layout": "cliffside-harbor",
+      "timeSeconds": 90,
+      "tick": 4500,
+      "census": {
+        "population": 30,
+        "residents": 12,
+        "walking": 5,
+        "waiting": 0,
+        "working": 5,
+        "resting": 2
+      },
+      "deliveries": 79,
+      "placements": 31,
+      "placementKinds": [
+        "bakery",
+        "boathouse",
+        "bridge",
+        "channel",
+        "cottage",
+        "dock",
+        "garden",
+        "kiln",
+        "road",
+        "store",
+        "workshop"
+      ],
+      "homes": {
+        "count": 13,
+        "capacity": 33,
+        "occupants": 8
+      },
+      "graph": "176 nodes \u00b7 243 edges \u00b7 2/2 bridges open",
+      "bridgeOpen": true,
+      "bridges": [
+        {
+          "id": "bridge:10,6",
+          "status": "open",
+          "open": true
+        },
+        {
+          "id": "bridge:10,13",
+          "status": "open",
+          "open": true
+        }
+      ],
+      "projects": 22,
+      "opportunities": 20,
+      "legibility": {
+        "maxTrailWearLevel": 3,
+        "decisionTraceResidents": 12,
+        "noticeEditReactions": 0,
+        "routeComparableTraces": 7
+      }
+    },
+    "cliffside-harbor-seed42-edited-8s": {
+      "seed": 42,
+      "layout": "cliffside-harbor",
+      "timeSeconds": 8,
+      "tick": 400,
+      "census": {
+        "population": 10,
+        "residents": 10,
+        "walking": 2,
+        "waiting": 0,
+        "working": 5,
+        "resting": 3
+      },
+      "deliveries": 0,
+      "placements": 15,
+      "placementKinds": [
+        "bridge",
+        "cottage",
+        "dock",
+        "garden",
+        "store"
+      ],
+      "homes": {
+        "count": 7,
+        "capacity": 13,
+        "occupants": 5
+      },
+      "graph": "185 nodes \u00b7 273 edges \u00b7 1/2 bridges open",
+      "bridgeOpen": false,
+      "bridges": [
+        {
+          "id": "bridge:10,6",
+          "status": "open",
+          "open": true
+        },
+        {
+          "id": "bridge:10,15",
+          "status": "damaged",
+          "open": false
+        }
+      ],
+      "projects": 40,
+      "opportunities": 38,
+      "legibility": {
+        "maxTrailWearLevel": 3,
+        "decisionTraceResidents": 10,
+        "noticeEditReactions": 0,
+        "routeComparableTraces": 7
+      }
+    }
+  },
+  "screenshots": {
+    "cliffside-harbor-desktop": {
+      "url": "http://localhost:3000/village",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "captures": [
+        {
+          "view": "gameplay",
+          "file": "round-1/cliffside-harbor-gameplay.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-gameplay.png",
+          "bytes": 1538514,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        },
+        {
+          "view": "overview",
+          "file": "round-1/cliffside-harbor-overview.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-overview.png",
+          "bytes": 1540010,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        }
+      ]
+    },
+    "cliffside-harbor-phone": {
+      "url": "http://localhost:3000/village",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "captures": [
+        {
+          "view": "gameplay",
+          "file": "round-1/cliffside-harbor-phone-gameplay.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-phone-gameplay.png",
+          "bytes": 467422,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        },
+        {
+          "view": "overview",
+          "file": "round-1/cliffside-harbor-phone-overview.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-phone-overview.png",
+          "bytes": 461525,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        }
+      ]
+    },
+    "cliffside-harbor-90s-desktop": {
+      "url": "http://localhost:3000/village",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "captures": [
+        {
+          "view": "gameplay",
+          "file": "round-1/cliffside-harbor-90s-gameplay.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-90s-gameplay.png",
+          "bytes": 1602759,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 90,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        },
+        {
+          "view": "overview",
+          "file": "round-1/cliffside-harbor-90s-overview.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-90s-overview.png",
+          "bytes": 1604098,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 90.24,
+            "simSpeed": 1,
+            "cameraFocus": "overview"
+          }
+        }
+      ]
+    },
+    "cliffside-harbor-edited-desktop": {
+      "url": "http://localhost:3000/village",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "captures": [
+        {
+          "view": "gameplay",
+          "file": "round-1/cliffside-harbor-edited-gameplay.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-edited-gameplay.png",
+          "bytes": 1562799,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 8,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        },
+        {
+          "view": "overview",
+          "file": "round-1/cliffside-harbor-edited-overview.png",
+          "relativeFile": "docs/village/discovery/round-1/cliffside-harbor-edited-overview.png",
+          "bytes": 1552430,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "cliffside-harbor",
+            "preset": "cliffside-harbor",
+            "simTime": 8,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        }
+      ]
+    },
+    "harbor-bend-desktop": {
+      "url": "http://localhost:3000/village?layout=harbor-bend",
+      "viewport": {
+        "width": 1280,
+        "height": 800
+      },
+      "captures": [
+        {
+          "view": "gameplay",
+          "file": "round-1/harbor-bend-gameplay.png",
+          "relativeFile": "docs/village/discovery/round-1/harbor-bend-gameplay.png",
+          "bytes": 1533098,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "harbor-bend",
+            "preset": "harbor-bend",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        },
+        {
+          "view": "overview",
+          "file": "round-1/harbor-bend-overview.png",
+          "relativeFile": "docs/village/discovery/round-1/harbor-bend-overview.png",
+          "bytes": 1532970,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "harbor-bend",
+            "preset": "harbor-bend",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        }
+      ]
+    },
+    "harbor-bend-phone": {
+      "url": "http://localhost:3000/village?layout=harbor-bend",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "captures": [
+        {
+          "view": "gameplay",
+          "file": "round-1/harbor-bend-phone-gameplay.png",
+          "relativeFile": "docs/village/discovery/round-1/harbor-bend-phone-gameplay.png",
+          "bytes": 465721,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "harbor-bend",
+            "preset": "harbor-bend",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        },
+        {
+          "view": "overview",
+          "file": "round-1/harbor-bend-phone-overview.png",
+          "relativeFile": "docs/village/discovery/round-1/harbor-bend-phone-overview.png",
+          "bytes": 455937,
+          "hudHidden": true,
+          "hudHiddenVerified": true,
+          "inspect": {
+            "seed": 42,
+            "layout": "harbor-bend",
+            "preset": "harbor-bend",
+            "simTime": 0,
+            "simSpeed": 0,
+            "cameraFocus": "overview"
+          }
+        }
+      ]
+    }
+  },
+  "playtests": {
+    "baseline": {
+      "ok": true,
+      "seconds": 90,
+      "goals": [
+        "settlement-fed",
+        "homes-occupied",
+        "community-active",
+        "crossings-open",
+        "ecosystem-projects"
+      ],
+      "results": [
+        {
+          "goalId": "settlement-fed",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "deliveriesStart": 0,
+            "deliveriesEnd": 79,
+            "deliveryDelta": 79,
+            "storeAvailableTotal": 42,
+            "ledgerDeliveredStart": 0,
+            "ledgerDeliveredEnd": 79,
+            "ledgerDeliveredDelta": 79
+          },
+          "replay": "settlement-fed-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "homes-occupied",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "censusPopulationStart": 8,
+            "censusPopulationEnd": 30,
+            "homeOccupantsTotal": 8,
+            "homeCapacityTotal": 33,
+            "occupiedHomeCount": 7,
+            "homesWithCapacity": 13
+          },
+          "replay": "homes-occupied-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "community-active",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "peakActiveResidents": 12,
+            "activeSampleCount": 6,
+            "requiredActiveSamples": 4,
+            "sampleCount": 7,
+            "censusWorkingEnd": 5,
+            "censusWalkingEnd": 5,
+            "censusWaitingEnd": 0,
+            "endActiveResidents": 10,
+            "activeThresholdEnd": 3
+          },
+          "replay": "community-active-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "crossings-open",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "bridgeOpen": true,
+            "bridgeRepairSites": 0,
+            "bridgeSiteSummaries": [
+              {
+                "id": "bridge:10,13",
+                "ruleType": "repair_edge",
+                "passable": true,
+                "completed": 0,
+                "progress": 0,
+                "active": false
+              },
+              {
+                "id": "bridge:10,6",
+                "ruleType": "repair_edge",
+                "passable": true,
+                "completed": 0,
+                "progress": 0,
+                "active": false
+              }
+            ]
+          },
+          "replay": "crossings-open-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "ecosystem-projects",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "projectsCount": 22,
+            "opportunitiesCount": 20,
+            "selectedProjectCountStart": 2,
+            "selectedProjectCountEnd": 6,
+            "censusPopulationEnd": 30,
+            "censusPopulationStart": 8
+          },
+          "replay": "ecosystem-projects-seed42-cliffside-harbor-tick4500-pass.json"
+        }
+      ]
+    },
+    "legibility": {
+      "ok": true,
+      "seconds": 90,
+      "goals": [
+        "legibility-decision-trace",
+        "legibility-desire-path",
+        "legibility-notice-edit",
+        "legibility-bridge-route"
+      ],
+      "results": [
+        {
+          "goalId": "legibility-decision-trace",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "decisionTraceResidentsEnd": 12,
+            "decisionTraceResidentsPeak": 12
+          },
+          "replay": "legibility-decision-trace-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "legibility-desire-path",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "maxTrailWearLevelEnd": 3,
+            "maxTrailWearLevelPeak": 4
+          },
+          "replay": "legibility-desire-path-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "legibility-notice-edit",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "noticeEditReactionsEnd": 0,
+            "noticeEditReactionsPeak": 8
+          },
+          "replay": "legibility-notice-edit-seed42-cliffside-harbor-tick4500-pass.json"
+        },
+        {
+          "goalId": "legibility-bridge-route",
+          "ok": true,
+          "status": "pass",
+          "evidence": {
+            "bridgeOpenStart": false,
+            "bridgeOpenEnd": true,
+            "bridgeReopened": true,
+            "routeComparableTracesEnd": 9,
+            "routeComparableTracesPeak": 10
+          },
+          "replay": "legibility-bridge-route-seed42-cliffside-harbor-tick4500-pass.json"
+        }
+      ]
+    }
+  },
+  "editedScenarioActions": [
+    {
+      "type": "damage_bridge",
+      "x": 10,
+      "z": 15
+    },
+    {
+      "type": "place_structure",
+      "kind": "garden",
+      "x": 8,
+      "z": 15
+    },
+    {
+      "type": "step",
+      "seconds": 8
+    }
+  ],
+  "reproduce": [
+    "npm run village -- screenshot --seed 42 --layout cliffside-harbor --out docs/village/discovery/round-1 --prefix cliffside-harbor- --json",
+    "npm run village -- screenshot --seed 42 --layout harbor-bend --out docs/village/discovery/round-1 --prefix harbor-bend- --json",
+    "npm run village -- screenshot --seed 42 --layout cliffside-harbor --width 390 --height 844 --out docs/village/discovery/round-1 --prefix cliffside-harbor-phone- --json",
+    "npm run village -- playtest --goal all --json",
+    "npm run village -- playtest --goal legibility --json",
+    "npm run village -- apply --file docs/village/discovery/round-1/round-1-actions.json --seed 42 --layout cliffside-harbor --out save-edited.json --json",
+    "npm run village -- screenshot --file save-edited.json --out docs/village/discovery/round-1 --prefix cliffside-harbor-edited- --json"
+  ],
+  "fixVerification": {
+    "proposal": "R1-1",
+    "summary": "Damaged rope bridge now drops centre planks, breaks mid-span ropes and adds red-orange closure slats on both approaches.",
+    "files": [
+      "round-1/cliffside-harbor-bridge-open-crop.png",
+      "round-1/cliffside-harbor-bridge-damaged-crop.png",
+      "round-1/cliffside-harbor-bridge-damaged-fixed-crop.png",
+      "round-1/cliffside-harbor-edited-gameplay.png"
+    ],
+    "test": "apps/web/src/village-engine/__tests__/cliffsideFeatures.test.ts > rebuilds a rope bridge when its crossing is damaged so the closed span reads as broken"
+  }
+}

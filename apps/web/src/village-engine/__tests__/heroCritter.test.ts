@@ -7,7 +7,7 @@ import {
   type CritterAnimState,
   type CritterPropKind,
   type CritterSpecies,
-} from "../heroCritter";
+} from "../critters/heroCritter";
 
 const SPECIES: CritterSpecies[] = ["rabbit", "badger", "hedgehog", "otter"];
 
@@ -17,6 +17,7 @@ const ANIMS: CritterAnimState[] = [
   "carry",
   "chat",
   "celebrate",
+  "harvest",
 ];
 
 const PROPS: CritterPropKind[] = ["none", "basket", "lantern", "timber"];

@@ -1,12 +1,14 @@
 /**
- * Shared seasonal presentation constants driven by `WorldSimState.season`.
+ * Shared seasonal presentation constants.
  *
  * Pure data + tiny blend helpers so the mesh layer, atmosphere and building
  * wear dressing all read the same deterministic season weights without
  * allocating per frame.
  */
 
-export type VillageSeason = "bloom" | "high_water" | "winter";
+export const VILLAGE_SEASONS = ["bloom", "high_water", "winter"] as const;
+
+export type VillageSeason = (typeof VILLAGE_SEASONS)[number];
 
 export const DEFAULT_VILLAGE_SEASON: VillageSeason = "bloom";
 
@@ -63,52 +65,6 @@ export const SEASON_TERRAIN_TINT: Record<VillageSeason, string> = {
   high_water: "#d6e5cf",
   // Cool frost-sage keeps grass green under winter light instead of bleaching cream.
   winter: "#dfeae7",
-};
-
-/**
- * Territory wash opacity multiplier. Weather seasons thin the teal/ochre grid
- * washes so the meadow, grass marks and buildings keep reading first.
- */
-export const SEASON_TERRITORY_WASH_OPACITY: Record<VillageSeason, number> = {
-  bloom: 1,
-  high_water: 0.78,
-  winter: 0.64,
-};
-
-export interface SeasonWashTint {
-  /** Target pigment hue blended into the faction territory washes. */
-  color: string;
-  /** Blend amount at full season weight (0 keeps the base faction wash). */
-  mix: number;
-}
-
-/**
- * Seasonal hue pulled into territory washes: bloom keeps the pure teal/ochre
- * faction identity, high water pulls toward damp meadow sage, and winter pulls
- * toward cool frosted slate so the washes never read as ochre dirt.
- */
-export const SEASON_TERRITORY_WASH_TINT: Record<VillageSeason, SeasonWashTint> = {
-  bloom: { color: "#ffffff", mix: 0 },
-  high_water: { color: "#8fae94", mix: 0.24 },
-  winter: { color: "#a9bac2", mix: 0.32 },
-};
-
-/** Road-wear wash opacity multiplier; weather thins trodden earth. */
-export const SEASON_ROAD_WEAR_OPACITY: Record<VillageSeason, number> = {
-  bloom: 1,
-  high_water: 0.78,
-  winter: 0.56,
-};
-
-/**
- * Seasonal hue for road wear: bloom keeps warm earth, high water pulls the
- * ochre toward damp meadow soil, and winter pulls toward cool stone so worn
- * lanes never bleach the island cream.
- */
-export const SEASON_ROAD_WEAR_TINT: Record<VillageSeason, SeasonWashTint> = {
-  bloom: { color: "#ffffff", mix: 0 },
-  high_water: { color: "#8a9470", mix: 0.3 },
-  winter: { color: "#aeb8b4", mix: 0.34 },
 };
 
 /** Water wash color: deeper slate in high water, paler icy wash in winter. */

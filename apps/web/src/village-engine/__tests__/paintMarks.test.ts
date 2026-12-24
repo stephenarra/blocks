@@ -5,11 +5,11 @@ import {
   createPaintMarkLayer,
   createPaintMarkQuery,
 } from "../paintMarks";
-import { createVillageWorld } from "../world";
+import { createClassicIslandWorld } from "../world";
 
 describe("village paint marks", () => {
   it("scatters deterministic world-locked meadow, reed and willow strokes", () => {
-    const world = createVillageWorld(42).getState();
+    const world = createClassicIslandWorld(42).getState();
     const occupied = new Set<string>(["12,12"]);
     const willowSites = [{ x: 1.5, y: 0.1, z: -2.2, scale: 1 }];
     const query = createPaintMarkQuery(
@@ -75,7 +75,7 @@ describe("village paint marks", () => {
   });
 
   it("creates, retints and disposes an instanced mark layer", () => {
-    const world = createVillageWorld(7).getState();
+    const world = createClassicIslandWorld(7).getState();
     const marks = collectVillagePaintMarks(
       createPaintMarkQuery(world, new Set(), [], () => 0.02)
     );

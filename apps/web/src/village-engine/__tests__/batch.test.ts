@@ -171,4 +171,97 @@ describe("mergeStaticGroup", () => {
     expect(meshesIn(root)).toHaveLength(3);
     expect(linesIn(root)).toHaveLength(1);
   });
+
+  it("splits mixed castShadow batches so non-casters stay out of the shadow pass", () => {
+    const root = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    const caster = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    caster.castShadow = true;
+    caster.receiveShadow = true;
+    const nonCaster = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 1), material);
+    nonCaster.castShadow = false;
+    nonCaster.receiveShadow = true;
+    nonCaster.position.set(3, 0, 0);
+    root.add(caster, nonCaster);
+
+    const casterVertices = nonIndexedVertexCount(caster.geometry);
+    const nonCasterVertices = nonIndexedVertexCount(nonCaster.geometry);
+    const stats = mergeStaticGroup(root, { respectMeshShadowFlags: true });
+
+    expect(stats.originalMeshes).toBe(2);
+    expect(stats.mergedMeshes).toBe(2);
+    const meshes = meshesIn(root);
+    expect(meshes).toHaveLength(2);
+    const casting = meshes.find((mesh) => mesh.castShadow);
+    const nonCasting = meshes.find((mesh) => !mesh.castShadow);
+    expect(casting?.receiveShadow).toBe(true);
+    expect(nonCasting?.receiveShadow).toBe(true);
+    expect(positionCount(casting!.geometry)).toBe(casterVertices);
+    expect(positionCount(nonCasting!.geometry)).toBe(nonCasterVertices);
+  });
+
+  it("splits mixed receiveShadow batches only when flags differ", () => {
+    const root = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    const receiverA = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    receiverA.castShadow = true;
+    receiverA.receiveShadow = true;
+    const receiverB = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    receiverB.castShadow = true;
+    receiverB.receiveShadow = true;
+    receiverB.position.set(2, 0, 0);
+    const noReceive = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    noReceive.castShadow = true;
+    noReceive.receiveShadow = false;
+    noReceive.position.set(4, 0, 0);
+    root.add(receiverA, receiverB, noReceive);
+
+    const homogeneous = mergeStaticGroup(root, {
+      respectMeshShadowFlags: true,
+    });
+    expect(homogeneous.mergedMeshes).toBe(2);
+    const meshes = meshesIn(root);
+    expect(meshes.filter((mesh) => mesh.castShadow)).toHaveLength(2);
+    expect(meshes.find((mesh) => mesh.receiveShadow)).toBeDefined();
+    expect(meshes.find((mesh) => !mesh.receiveShadow)).toBeDefined();
+
+    // A homogeneous batch stays one draw call per material.
+    const homogeneousRoot = new THREE.Group();
+    homogeneousRoot.add(
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material),
+      new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material)
+    );
+    for (const mesh of meshesIn(homogeneousRoot)) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = false;
+    }
+    const homogeneousStats = mergeStaticGroup(homogeneousRoot, {
+      respectMeshShadowFlags: true,
+    });
+    expect(homogeneousStats.mergedMeshes).toBe(1);
+    expect(homogeneousRoot.children[0]).toMatchObject({
+      castShadow: true,
+      receiveShadow: false,
+    });
+  });
+
+  it("collapses flag splits when the material itself disables shadows", () => {
+    const root = new THREE.Group();
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff });
+    material.userData["castShadow"] = false;
+    material.userData["receiveShadow"] = false;
+    const a = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    a.castShadow = true;
+    a.receiveShadow = true;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
+    b.castShadow = false;
+    b.receiveShadow = false;
+    root.add(a, b);
+
+    const stats = mergeStaticGroup(root, { respectMeshShadowFlags: true });
+    expect(stats.mergedMeshes).toBe(1);
+    const mesh = meshesIn(root)[0]!;
+    expect(mesh.castShadow).toBe(false);
+    expect(mesh.receiveShadow).toBe(false);
+  });
 });

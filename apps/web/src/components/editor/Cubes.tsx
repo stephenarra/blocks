@@ -152,7 +152,7 @@ const PartMaterialInstancedGroup = memo(
           hex: sampleHex,
           instanced: true,
         }),
-      [finish, materialId, sampleHex]
+      [materialId, sampleHex]
     );
     const capacity = nextCapacity(cubes.length);
 

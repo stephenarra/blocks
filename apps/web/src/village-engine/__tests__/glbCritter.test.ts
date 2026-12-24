@@ -26,8 +26,8 @@ vi.mock("three/examples/jsm/loaders/GLTFLoader.js", () => {
   return { GLTFLoader: MockGLTFLoader };
 });
 
-import { CRITTER_GLB_URLS, loadGlbCritter } from "../glbCritter";
-import type { CritterAnimState } from "../heroCritter";
+import { CRITTER_GLB_URLS, loadGlbCritter } from "../critters/glbCritter";
+import type { CritterAnimState } from "../critters/heroCritter";
 
 function makeSyntheticCritterScene(withSockets: boolean): THREE.Group {
   const scene = new THREE.Group();
@@ -201,6 +201,7 @@ describe("glbCritter", () => {
       "carry",
       "chat",
       "celebrate",
+      "harvest",
     ];
     for (const anim of animations) {
       for (const prop of ["none", "basket", "lantern", "timber"] as const) {

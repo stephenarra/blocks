@@ -14,11 +14,12 @@ export default function VillagePage() {
   return (
     <>
       <Head>
-        <title>Village — A Living Storybook</title>
+        <title>Village — A Living Watercolor Island</title>
         <meta
           name="description"
-          content="Paint a small watercolor village by hand, watch a neighbor carry the bread home, and share a link so friends can build the same island."
+          content="Paint a small watercolor village by hand and watch a neighbor carry the bread home as the island settles and grows."
         />
+        <style>{`html, body { background: #f4ead8; }`}</style>
       </Head>
       <VillageSandbox />
     </>

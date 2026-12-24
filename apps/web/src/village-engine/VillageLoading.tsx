@@ -2,8 +2,10 @@ export function VillageLoading() {
   return (
     <div
       role="status"
+      aria-live="polite"
+      aria-busy="true"
       aria-label="Loading Village"
-      className="fixed inset-0 flex items-center justify-center bg-[#f4ead8] text-[#5e5142]"
+      className="fixed inset-0 z-[10000] flex items-center justify-center bg-[#f4ead8] text-[#5e5142]"
     >
       <div className="flex flex-col items-center gap-3">
         <svg

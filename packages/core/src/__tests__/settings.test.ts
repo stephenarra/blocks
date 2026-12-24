@@ -31,10 +31,11 @@ const createMemoryStorage = (): SettingsStorage & {
 describe("experience settings definitions", () => {
   it("validates Village settings defaults", () => {
     expect(VILLAGE_SETTINGS_STORAGE_KEY).toBe("blocks:settings:village");
-    expect(VILLAGE_SETTINGS_VERSION).toBe(2);
+    expect(VILLAGE_SETTINGS_VERSION).toBe(3);
     expect(VILLAGE_SETTINGS_DEFAULTS).toEqual({
       soundEnabled: true,
       cameraPace: "gentle",
+      simWorker: true,
     });
     expect(
       VillageSettingsSchema.safeParse(VILLAGE_SETTINGS_DEFAULTS).success
@@ -63,7 +64,7 @@ describe("experience settings definitions", () => {
       }).success
     ).toBe(false);
     const parsed = villageSettingsDefinition.parse({
-      schemaVersion: 2,
+      schemaVersion: 3,
       values: { ...VILLAGE_SETTINGS_DEFAULTS, cameraPace: "fast" },
     });
     expect(parsed.ok).toBe(false);
@@ -82,6 +83,7 @@ describe("experience settings definitions", () => {
       value: {
         soundEnabled: false,
         cameraPace: "brisk",
+        simWorker: true,
       },
     });
   });
@@ -101,6 +103,26 @@ describe("experience settings definitions", () => {
       value: {
         soundEnabled: false,
         cameraPace: "brisk",
+        simWorker: true,
+      },
+    });
+  });
+
+  it("migrates v2 envelopes by enabling the sim worker by default", () => {
+    const village = villageSettingsDefinition.parse({
+      schemaVersion: 2,
+      values: {
+        soundEnabled: true,
+        cameraPace: "gentle",
+      },
+    });
+    expect(village).toEqual({
+      ok: true,
+      migratedFrom: 2,
+      value: {
+        soundEnabled: true,
+        cameraPace: "gentle",
+        simWorker: true,
       },
     });
   });
@@ -157,12 +179,14 @@ describe("settings persistence stores", () => {
     villageStore.set({
       soundEnabled: false,
       cameraPace: "brisk",
+      simWorker: false,
     });
     expect(JSON.parse(storage.data.get(VILLAGE_SETTINGS_STORAGE_KEY)!)).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       values: {
         soundEnabled: false,
         cameraPace: "brisk",
+        simWorker: false,
       },
     });
 
@@ -186,12 +210,14 @@ describe("settings persistence stores", () => {
     expect(store.get()).toEqual({
       soundEnabled: false,
       cameraPace: "gentle",
+      simWorker: true,
     });
     expect(JSON.parse(storage.data.get(VILLAGE_SETTINGS_STORAGE_KEY)!)).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       values: {
         soundEnabled: false,
         cameraPace: "gentle",
+        simWorker: true,
       },
     });
 
@@ -210,12 +236,14 @@ describe("settings persistence stores", () => {
     expect(migrated.get()).toEqual({
       soundEnabled: false,
       cameraPace: "brisk",
+      simWorker: true,
     });
     expect(JSON.parse(storage.data.get(VILLAGE_SETTINGS_STORAGE_KEY)!)).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       values: {
         soundEnabled: false,
         cameraPace: "brisk",
+        simWorker: true,
       },
     });
   });

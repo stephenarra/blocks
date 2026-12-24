@@ -7,17 +7,11 @@ import {
   createStarterSandboxScene,
   DETAIL_SCALES,
   DRAW_MODE,
-  applyVillageCommandToYDoc,
-  describeVillageForLLM,
   encodeSceneForLLM,
   encodeSceneState,
-  ensureVillageInYDoc,
   getOrderedLayers,
   inspectSceneDiagnostics,
-  inspectVillageDiagnostics,
   isPartySandboxRoomId,
-  parseVillageCommandBatch,
-  readVillageWorldFromYDoc,
   PositionSchema,
   QuarterTurnSchema,
   querySceneBounds,
@@ -443,29 +437,6 @@ export class ModelRoom {
       return this.handleMcpAction(request, roomId);
     }
 
-    // Room-relative internal routes: GET /_mcp/village, POST /_mcp/village/commands.
-    // The public worker rejects /<roomId>/_mcp/*; MCP tools call this stub directly.
-    if (segments[1] === "_mcp") {
-      const section = segments[2];
-      const action = segments[3];
-      const isInspect = section === "village" && segments.length === 3;
-      const isCommands =
-        section === "village" && action === "commands" && segments.length === 4;
-      if (isInspect) {
-        if (request.method !== "GET") {
-          return this.jsonResponse({ error: "Method not allowed" }, 405);
-        }
-        return this.handleInspectVillage(request, roomId);
-      }
-      if (isCommands) {
-        if (request.method !== "POST") {
-          return this.jsonResponse({ error: "Method not allowed" }, 405);
-        }
-        return this.handleApplyVillageCommands(request, roomId);
-      }
-      return this.jsonResponse({ error: "Not found" }, 404);
-    }
-
     if (request.method === "GET" && segments[1] === "status") {
       await this.ensureLoaded(roomId);
       const stateBytes = Y.encodeStateAsUpdate(this.doc);
@@ -623,57 +594,6 @@ export class ModelRoom {
       return sx as DetailScale;
     }
     return 1;
-  }
-
-  private async handleInspectVillage(
-    request: Request,
-    roomId: string
-  ): Promise<Response> {
-    const authError = verifyInternalSyncAuth(request, this.env);
-    if (authError) return authError;
-
-    await this.ensureLoaded(roomId);
-    const world = ensureVillageInYDoc(this.doc);
-    return this.jsonResponse({
-      world,
-      description: describeVillageForLLM(world),
-      diagnostics: inspectVillageDiagnostics(world),
-    });
-  }
-
-  private async handleApplyVillageCommands(
-    request: Request,
-    roomId: string
-  ): Promise<Response> {
-    const authError = verifyInternalSyncAuth(request, this.env);
-    if (authError) return authError;
-
-    let body: unknown;
-    try {
-      body = await request.json();
-    } catch {
-      return this.jsonResponse({ error: "Invalid JSON body" }, 400);
-    }
-
-    const parsed = parseVillageCommandBatch(body);
-    if (!parsed.ok) {
-      return this.jsonResponse({ error: parsed.error }, 400);
-    }
-
-    await this.ensureLoaded(roomId);
-    // Same starter meadow as GET /_mcp/village, so commands land on the island
-    // players already see instead of a blank water grid.
-    ensureVillageInYDoc(this.doc);
-    let world = readVillageWorldFromYDoc(this.doc);
-    for (const command of parsed.commands) {
-      world = applyVillageCommandToYDoc(this.doc, command, "mcp");
-    }
-    const diagnosticsWorld = world ?? ensureVillageInYDoc(this.doc);
-
-    return this.jsonResponse({
-      applied: parsed.commands.length,
-      diagnostics: inspectVillageDiagnostics(diagnosticsWorld),
-    });
   }
 
   private async handleMcpAction(

@@ -9,9 +9,21 @@
 
 import * as THREE from "three";
 
-import { createHeroCottage } from "./heroCottage";
-import type { HeroCottageInstance } from "./heroCottage";
+import { mulberry32 } from "./rng";
+import { mergeStaticGroup, mergeStaticRoots } from "./batch";
+import {
+  BUILDING_DEFINITIONS,
+  composeBuilding,
+  compositionHasAttachment,
+  type BuildingComposition,
+  type BuildingLiveBuilderId,
+} from "./buildingRegistry";
+import {
+  resolvePlaceBackdrop,
+  villageBackdropSignature,
+} from "./villageEnvironment";
 import { createVillageMaterialKit } from "./kit";
+import { createHalfTimberHouse } from "./halfTimberHouse";
 import {
   collectVillagePaintMarks,
   createPaintMarkLayer,
@@ -20,6 +32,7 @@ import {
   type WillowMarkSite,
 } from "./paintMarks";
 import { PAINTED_PALETTE, mixPaintedHex } from "./palette";
+import { villageSeaBob, VILLAGE_WATER_PLANE_Y } from "./sea";
 import {
   createWashMaterial,
   SEPIA_INK_COLOR,
@@ -27,6 +40,7 @@ import {
 } from "./paint";
 import type { WashMaterialOptions } from "./paint";
 import type {
+  BuildingKind,
   PathCell,
   ResolvedBuilding,
   ResolvedGarden,
@@ -55,6 +69,112 @@ import {
   wobbleGeometry,
 } from "./sketchGeometry";
 import {
+  blendWearWithCharm,
+  defaultCharmBounds,
+  resolveBuildingCharm,
+} from "./buildings/procedural/proceduralCharm";
+import { appendBakeryTradeSilhouette } from "./buildings/procedural/proceduralBakeryDressing";
+import {
+  appendBakeryShopfront,
+  appendBakeryStand,
+} from "./buildings/procedural/proceduralBakeryTiers";
+import {
+  appendBoathouseShed,
+  appendBoathouseShipyard,
+  appendBoathouseSlip,
+} from "./buildings/procedural/proceduralBoathouseTiers";
+import {
+  appendChapelHall,
+  appendChapelShrine,
+  appendChapelSteeple,
+} from "./buildings/procedural/proceduralChapelTiers";
+import {
+  appendKilnBottle,
+  appendKilnBrick,
+  appendKilnPit,
+} from "./buildings/procedural/proceduralKilnTiers";
+import {
+  appendMarketCart,
+  appendMarketHall,
+  appendMarketStall,
+} from "./buildings/procedural/proceduralMarketTiers";
+import {
+  appendMillGranary,
+  appendMillGreat,
+  appendMillWatermill,
+} from "./buildings/procedural/proceduralMillTiers";
+import {
+  appendSmokehouseRack,
+  appendSmokehouseShed,
+  appendSmokehouseTower,
+} from "./buildings/procedural/proceduralSmokehouseTiers";
+import {
+  appendTowerLighthouseCap,
+  appendTowerWatchPost,
+  appendTowerWatchtower,
+} from "./buildings/procedural/proceduralTowerTiers";
+import {
+  appendWindmillGrand,
+  appendWindmillPost,
+  appendWindmillTower,
+} from "./buildings/procedural/proceduralWindmillTiers";
+import {
+  appendWorkshopBay,
+  appendWorkshopForge,
+  appendWorkshopStand,
+  WORKSHOP_FORGE_SMOKE_ORIGIN,
+} from "./buildings/procedural/proceduralWorkshopTiers";
+import {
+  appendGatehouseArch,
+  appendGatehouseBarrier,
+  appendGatehouseKeep,
+} from "./buildings/procedural/proceduralGatehouseTiers";
+import {
+  appendGreenhouseBed,
+  appendGreenhouseConservatory,
+  appendGreenhouseGlass,
+} from "./buildings/procedural/proceduralGreenhouseTiers";
+import {
+  appendObservatoryDome,
+  appendObservatorySundial,
+  appendObservatoryTower,
+} from "./buildings/procedural/proceduralObservatoryTiers";
+import {
+  appendTownHallClocktower,
+  appendTownHallGuildhall,
+  appendTownHallPost,
+} from "./buildings/procedural/proceduralTownHallTiers";
+import {
+  appendWeaverDyeShed,
+  appendWeaverGuild,
+  appendWeaverLoom,
+} from "./buildings/procedural/proceduralWeaverTiers";
+import {
+  appendWellBathhouse,
+  appendWellHouse,
+  appendWellStone,
+} from "./buildings/procedural/proceduralWellTiers";
+import { appendProceduralCharmDressing } from "./buildings/procedural/proceduralCharmDressing";
+import {
+  buildCivicFromRecipe,
+  type ProceduralCivicDeps,
+} from "./buildings/procedural/proceduralCivicCompose";
+import { tickProceduralSway, type ProceduralSwayPiece } from "./buildings/procedural/proceduralSway";
+import {
+  mountGableRoof,
+  type GableRoofCraftOptions,
+} from "./gableRoofAssembly";
+import { dispatchRecipeSockets } from "./buildings/procedural/proceduralSocketDispatch";
+import {
+  HARBOR_BAKERY_RECIPE,
+  HARBOR_BOATHOUSE_RECIPE,
+  HARBOR_KILN_RECIPE,
+  HARBOR_MILL_RECIPE,
+  HARBOR_SMOKEHOUSE_RECIPE,
+  HARBOR_TOWER_RECIPE,
+  HARBOR_WORKSHOP_RECIPE,
+} from "./buildings/procedural/proceduralRecipe";
+import {
   addRubbleAndOvergrowth,
   addScaffolding,
   addWearDressing,
@@ -66,31 +186,59 @@ import type {
   FireOverlayInstance,
   StateBounds,
 } from "./stateParts";
+import { markVillageShadowProxy } from "./shadowProxy";
 import { createVillageTextures } from "./textures";
+import {
+  NEUTRAL_LIVING_PAINT_EFFECTS,
+  applyLivingPaintUniforms,
+  createLiveVisualState,
+  resolveLiveVisualState,
+  type LiveVisualState,
+  type LiveVisualStateInput,
+} from "./visualContract";
 import type {
   TerrainCell,
   TerrainKind,
   VillageWorldState,
 } from "./world";
 
-export const TILE_SIZE = 1.0;
+import {
+  MEADOW_CELL_HEIGHT,
+  SHORE_SAMPLE_RADIUS_SQ,
+  SHORE_SAMPLE_SIGMA,
+  TERRAIN_MESH_SEGMENTS_PER_TILE,
+  TERRAIN_SAMPLE_RADIUS,
+  TERRAIN_SAMPLE_SIGMA,
+  TILE_SIZE,
+  createTerrainHeightSampler,
+  evaluateTerrainVertexHeight,
+  getTerrainHeightField,
+  gridToWorld,
+  sampleTerrainHeight,
+  sampleTerrainHeightFromField,
+  sampleTerrainMeshVertexHeight,
+  terrainCellHeight,
+  terrainPhase,
+  terrainProfileFor,
+  warpHorizontal,
+  type TerrainHeightSampler,
+} from "./terrainHeight";
 
-/** Height step between terrain elevation levels (0 = flat, 1 = hill). */
-const ELEVATION_STEP = 0.45;
-/** Terrain heightfield mesh vertices per tile along each axis. */
-export const TERRAIN_MESH_SEGMENTS_PER_TILE = 6;
+export {
+  TILE_SIZE,
+  TERRAIN_MESH_SEGMENTS_PER_TILE,
+  sampleTerrainMeshVertexHeight,
+  createTerrainHeightSampler,
+  sampleTerrainHeight,
+  gridToWorld,
+  type TerrainHeightSampler,
+};
 
 type VillageWorldStateWithTrees = VillageWorldState & {
   trees?: Set<string>;
 };
 
-const WATER_CELL_HEIGHT = -0.28;
-/** Deterministic ±bed variation so the sunken brook floor undulates (-0.30..-0.26). */
-const WATER_BED_VARIATION = 0.02;
-const BANK_CELL_HEIGHT = 0.03;
-const MEADOW_CELL_HEIGHT = 0.14;
-const HILL_CELL_HEIGHT = 1.05;
-const WATER_PLANE_Y = -0.05;
+const WATER_PLANE_Y = VILLAGE_WATER_PLANE_Y;
 const WATER_PLANE_OPACITY = 0.86;
 /** Mixed painted-water wash used as the brook surface base pigment. */
 const WATER_WASH_COLOR = mixPaintedHex(
@@ -98,313 +246,8 @@ const WATER_WASH_COLOR = mixPaintedHex(
   PAINTED_PALETTE.water.shade,
   0.5
 );
-/** Height of the continuous damp sand lip where land eases into the water. */
-const SHORE_LIP_HEIGHT = 0.018;
 /** Water-coverage iso-value matching the rendered water plane's land crossing. */
 const SHORE_FOAM_COVERAGE = 0.45;
-
-const TERRAIN_SAMPLE_RADIUS = 2;
-const TERRAIN_SAMPLE_SIGMA = 0.85;
-/** Compact kernel that isolates the crisp water-vs-land shoreline transition. */
-const SHORE_SAMPLE_RADIUS = 1.6;
-const SHORE_SAMPLE_RADIUS_SQ = SHORE_SAMPLE_RADIUS * SHORE_SAMPLE_RADIUS;
-const SHORE_SAMPLE_SIGMA = 0.46;
-const SHORE_WATER_MASK_MIN = 0.34;
-const SHORE_WATER_MASK_MAX = 0.66;
-
-function terrainPhase(seed: number): number {
-  const rand = mulberry32((seed ^ 0x3c6ef372) >>> 0);
-  return rand() * Math.PI * 2;
-}
-
-/**
- * Gentle deterministic horizontal warp so grid-aligned shorelines read as
- * hand-drawn organic curves instead of square voxel steps.
- */
-function warpHorizontal(
-  gx: number,
-  gz: number,
-  phase: number
-): [number, number] {
-  const warpedX =
-    gx +
-    Math.sin(gz * 1.85 + phase * 1.3) * 0.075 +
-    Math.sin(gz * 0.7 - phase) * 0.035;
-  const warpedZ =
-    gz +
-    Math.sin(gx * 1.65 + phase * 1.7) * 0.075 +
-    Math.sin(gx * 0.65 + phase * 0.6) * 0.035;
-  return [warpedX, warpedZ];
-}
-
-function terrainCellHeight(
-  kind: TerrainKind,
-  x: number,
-  z: number,
-  phase: number
-): number {
-  switch (kind) {
-    case "water":
-      return (
-        WATER_CELL_HEIGHT +
-        Math.sin(x * 1.45 + z * 1.15 + phase) * WATER_BED_VARIATION
-      );
-    case "bank":
-      return BANK_CELL_HEIGHT;
-    case "hill":
-      return (
-        HILL_CELL_HEIGHT +
-        Math.sin(x * 1.05 + z * 0.74 + phase) * 0.065 +
-        Math.sin(x * 0.48 - z * 1.32 + phase * 1.3) * 0.04 +
-        Math.sin((x + z) * 1.9 + phase * 0.7) * 0.015
-      );
-    case "meadow":
-    default:
-      return (
-        MEADOW_CELL_HEIGHT +
-        Math.sin(x * 1.9 + z * 1.1 + phase) * 0.018 +
-        Math.sin(x * 0.8 - z * 2.1 + phase * 1.7) * 0.012
-      );
-  }
-}
-
-interface TerrainHeightAccumulators {
-  weightSum: number;
-  landWeightSum: number;
-  hillWeight: number;
-  hillHeightSum: number;
-  waterWeight: number;
-  waterHeightSum: number;
-  landNonHillWeight: number;
-  landNonHillHeightSum: number;
-  shoreWeightTotal: number;
-  shoreWaterWeight: number;
-}
-
-interface TerrainVertexHeightSample {
-  height: number;
-  hillFraction: number;
-  cliffCurve: number;
-  waterMask: number;
-  waterCoverage: number;
-}
-
-function emptyTerrainHeightAccumulators(): TerrainHeightAccumulators {
-  return {
-    weightSum: 0,
-    landWeightSum: 0,
-    hillWeight: 0,
-    hillHeightSum: 0,
-    waterWeight: 0,
-    waterHeightSum: 0,
-    landNonHillWeight: 0,
-    landNonHillHeightSum: 0,
-    shoreWeightTotal: 0,
-    shoreWaterWeight: 0,
-  };
-}
-
-/**
- * Shared heightfield evaluator used by both the rendered terrain mesh vertices
- * and `sampleTerrainHeight`, so everything that sits on the ground samples the
- * exact same hill curve, cliff-crag facets, and carved brook bed.
- */
-function evaluateTerrainVertexHeight(
-  accum: TerrainHeightAccumulators,
-  vx: number,
-  vz: number,
-  phase: number
-): TerrainVertexHeightSample {
-  if (accum.weightSum <= 0) {
-    return {
-      height: MEADOW_CELL_HEIGHT,
-      hillFraction: 0,
-      cliffCurve: 0,
-      waterMask: 0,
-      waterCoverage: 0,
-    };
-  }
-
-  // Remap the hill-to-lowland transition through an S-curve so hilltops
-  // become broad, walkable plateaus and their flanks steepen into cliffs.
-  const rawHillFraction =
-    accum.landWeightSum > 1e-6 ? accum.hillWeight / accum.landWeightSum : 0;
-  // Low-frequency shoulder warp breaks the circular knoll contour so hills
-  // never read as a clean dome from any orbit.
-  const shoulder =
-    Math.sin(vx * 1.18 + vz * 0.72 + phase * 1.6) * 0.07 +
-    Math.sin(vx * 0.57 - vz * 1.41 + phase * 2.3) * 0.05;
-  const hillFraction = THREE.MathUtils.clamp(
-    rawHillFraction +
-      shoulder * rawHillFraction * (1 - rawHillFraction) * 1.7,
-    0,
-    1
-  );
-  const cliffCurve = THREE.MathUtils.smoothstep(hillFraction, 0.25, 0.76);
-  const hillAvg =
-    accum.hillWeight > 1e-6
-      ? accum.hillHeightSum / accum.hillWeight
-      : HILL_CELL_HEIGHT;
-  const nonHillAvg =
-    accum.landNonHillWeight > 1e-6
-      ? accum.landNonHillHeightSum / accum.landNonHillWeight
-      : hillAvg;
-  let landHeight = THREE.MathUtils.lerp(nonHillAvg, hillAvg, cliffCurve);
-
-  if (accum.hillWeight > 1e-6 && accum.weightSum > 1e-6) {
-    // Rolling asymmetric plateau under the crest.
-    const hillShare = THREE.MathUtils.clamp(
-      accum.hillWeight / accum.weightSum,
-      0,
-      1
-    );
-    const plateau =
-      Math.sin(vx * 1.75 + vz * 0.95 + phase * 1.1) * 0.026 +
-      Math.sin(vx * 0.85 - vz * 2.15 - phase * 0.9) * 0.02 +
-      Math.sin((vx + vz) * 2.9 + phase * 0.6) * 0.009;
-    landHeight += cliffCurve * hillShare * plateau;
-  }
-
-  // Deterministic rock-crag facets and long shoulder ridges down the flanks.
-  const sideFactor = Math.sin(Math.PI * cliffCurve);
-  if (sideFactor > 0.001) {
-    const crag =
-      Math.sin(vx * 6.7 + vz * 5.3 + phase * 1.9) * 0.55 +
-      Math.sin(vx * 12.9 - vz * 9.7 + phase * 2.7) * 0.3 +
-      Math.sin((vx + vz) * 19.1 + phase * 0.7) * 0.15;
-    const facet = Math.abs(Math.sin(vx * 9.3 - vz * 8.1 + phase * 1.3));
-    const ridge =
-      Math.sin(vx * 2.15 + vz * 1.35 + phase * 1.3) * 0.55 +
-      Math.sin(vx * 0.92 - vz * 2.45 + phase * 2.1) * 0.45;
-    landHeight +=
-      sideFactor * (crag * 0.07 + (facet - 0.5) * 0.03 + ridge * 0.05);
-  }
-
-  const waterCoverage =
-    accum.shoreWeightTotal > 0
-      ? accum.shoreWaterWeight / accum.shoreWeightTotal
-      : 0;
-  const waterMask = THREE.MathUtils.smoothstep(
-    waterCoverage,
-    SHORE_WATER_MASK_MIN,
-    SHORE_WATER_MASK_MAX
-  );
-  const waterBed =
-    accum.waterWeight > 1e-6
-      ? accum.waterHeightSum / accum.waterWeight
-      : WATER_CELL_HEIGHT;
-  // Ease low land down into a continuous damp-sand lip as it approaches the
-  // water so banks slope organically into the brook instead of stepping along
-  // the terrain grid.
-  if (waterMask < 0.999) {
-    const shorePull =
-      THREE.MathUtils.smoothstep(waterCoverage, 0.02, 0.3) * (1 - waterMask);
-    if (shorePull > 0.001) {
-      landHeight = THREE.MathUtils.lerp(
-        landHeight,
-        Math.min(landHeight, SHORE_LIP_HEIGHT),
-        shorePull
-      );
-    }
-  }
-  // Carve the crisp sunken brook bed while keeping land banks smooth.
-  const height = THREE.MathUtils.lerp(landHeight, waterBed, waterMask);
-  return { height, hillFraction, cliffCurve, waterMask, waterCoverage };
-}
-
-/** Exact rendered-mesh height of a vertex at grid coordinates `(gx, gz)`. */
-export function sampleTerrainMeshVertexHeight(
-  state: VillageWorldState,
-  gx: number,
-  gz: number
-): number {
-  const size = state.size;
-  const phase = terrainPhase(state.seed);
-  const [sgx, sgz] = warpHorizontal(gx, gz, phase);
-  const minX = Math.max(0, Math.floor(sgx - TERRAIN_SAMPLE_RADIUS));
-  const maxX = Math.min(size - 1, Math.ceil(sgx + TERRAIN_SAMPLE_RADIUS));
-  const minZ = Math.max(0, Math.floor(sgz - TERRAIN_SAMPLE_RADIUS));
-  const maxZ = Math.min(size - 1, Math.ceil(sgz + TERRAIN_SAMPLE_RADIUS));
-  const sigmaDenom = 2 * TERRAIN_SAMPLE_SIGMA * TERRAIN_SAMPLE_SIGMA;
-  const shoreSigmaDenom = 2 * SHORE_SAMPLE_SIGMA * SHORE_SAMPLE_SIGMA;
-  const accum = emptyTerrainHeightAccumulators();
-
-  for (let z = minZ; z <= maxZ; z += 1) {
-    for (let x = minX; x <= maxX; x += 1) {
-      const cell = state.terrain[z]?.[x];
-      if (!cell) continue;
-      const dx = x - sgx;
-      const dz = z - sgz;
-      const distSq = dx * dx + dz * dz;
-      if (distSq > TERRAIN_SAMPLE_RADIUS * TERRAIN_SAMPLE_RADIUS) continue;
-      const weight = Math.exp(-distSq / sigmaDenom);
-      const cellHeight = terrainCellHeight(cell.kind, x, z, phase);
-      accum.weightSum += weight;
-      if (cell.kind === "hill") {
-        accum.hillWeight += weight;
-        accum.hillHeightSum += weight * cellHeight;
-        accum.landWeightSum += weight;
-      } else if (cell.kind === "water") {
-        accum.waterWeight += weight;
-        accum.waterHeightSum += weight * cellHeight;
-      } else {
-        accum.landWeightSum += weight;
-        accum.landNonHillWeight += weight;
-        accum.landNonHillHeightSum += weight * cellHeight;
-      }
-      if (distSq <= SHORE_SAMPLE_RADIUS_SQ) {
-        const shoreWeight = Math.exp(-distSq / shoreSigmaDenom);
-        accum.shoreWeightTotal += shoreWeight;
-        if (cell.kind === "water") accum.shoreWaterWeight += shoreWeight;
-      }
-    }
-  }
-
-  const offset = ((size - 1) * TILE_SIZE) / 2;
-  const vx = gx * TILE_SIZE - offset * TILE_SIZE;
-  const vz = gz * TILE_SIZE - offset * TILE_SIZE;
-  return evaluateTerrainVertexHeight(accum, vx, vz, phase).height;
-}
-
-/**
- * Continuous sculpted terrain height at grid coordinates `(gx, gz)`. The
- * rendered terrain mesh is a PlaneGeometry triangulated on a regular
- * `TERRAIN_MESH_SEGMENTS_PER_TILE` lattice, so we sample the exact same linear
- * triangles (barycentric interpolation of the shared vertex heights). Critters
- * and footprints therefore sit flush on the visible surface, including hill
- * slopes, cliff crags, and banks.
- */
-export function sampleTerrainHeight(
-  state: VillageWorldState,
-  gx: number,
-  gz: number
-): number {
-  const size = state.size;
-  const phase = terrainPhase(state.seed);
-  const subdivisions = TERRAIN_MESH_SEGMENTS_PER_TILE;
-  const maxIndex = size * subdivisions;
-  const u = THREE.MathUtils.clamp((gx + 0.5) * subdivisions, 0, maxIndex);
-  const v = THREE.MathUtils.clamp((gz + 0.5) * subdivisions, 0, maxIndex);
-  const ix = Math.min(Math.floor(u), maxIndex - 1);
-  const iz = Math.min(Math.floor(v), maxIndex - 1);
-  const tx = u - ix;
-  const tz = v - iz;
-  const g0x = ix / subdivisions - 0.5;
-  const g1x = (ix + 1) / subdivisions - 0.5;
-  const g0z = iz / subdivisions - 0.5;
-  const g1z = (iz + 1) / subdivisions - 0.5;
-
-  // Match Three.js PlaneGeometry's two triangles per quad: (a, b, d) for the
-  // lower-left half (tx + tz <= 1) and (b, c, d) for the upper-right half.
-  const hA = sampleTerrainMeshVertexHeight(state, g0x, g0z);
-  const hB = sampleTerrainMeshVertexHeight(state, g0x, g1z);
-  const hD = sampleTerrainMeshVertexHeight(state, g1x, g0z);
-  if (tx + tz <= 1) {
-    return hA + (hD - hA) * tx + (hB - hA) * tz;
-  }
-  const hC = sampleTerrainMeshVertexHeight(state, g1x, g1z);
-  return hC * (tx + tz - 1) + hB * (1 - tx) + hD * (1 - tz);
-}
 
 interface ShoreContourPoint {
   x: number;
@@ -567,22 +410,24 @@ function extractShoreContours(
 function structureHeightAt(
   state: VillageWorldState,
   x: number,
-  z: number
+  z: number,
+  sampleHeight: TerrainHeightSampler = (gx, gz) =>
+    sampleTerrainHeight(state, gx, gz)
 ): number {
   const cell = state.terrain[z]?.[x];
   if (!cell) return 0;
   if (cell.kind === "water") return 0;
-  return sampleTerrainHeight(state, x, z);
+  return sampleHeight(x, z);
 }
 
 function terrainSignature(state: VillageWorldState): string {
   const size = state.size;
-  let signature = `${state.seed}:${size}:`;
+  let signature = `${villageBackdropSignature(resolvePlaceBackdrop(state))}:${state.seed}:${size}:`;
   for (let z = 0; z < size; z += 1) {
     const row = state.terrain[z];
     for (let x = 0; x < size; x += 1) {
       const cell = row?.[x];
-      signature += cell ? `${cell.kind[0]}${cell.elevation}` : "-";
+      signature += cell ? `${cell.kind}${cell.elevation}` : "-";
     }
   }
   const trees = (state as VillageWorldStateWithTrees).trees;
@@ -596,21 +441,6 @@ interface GridWorldPoint {
   x: number;
   y: number;
   z: number;
-}
-
-/** Convert grid coordinates to centered world coordinates. */
-export function gridToWorld(
-  x: number,
-  z: number,
-  size: number,
-  elevation = 0
-): [number, number, number] {
-  const offset = ((size - 1) * TILE_SIZE) / 2;
-  return [
-    x * TILE_SIZE - offset,
-    elevation * ELEVATION_STEP,
-    z * TILE_SIZE - offset,
-  ];
 }
 
 function gridPoint(
@@ -627,18 +457,30 @@ export interface SimBuildingVisual {
   lifecycle: BuildingLifecycleState;
   wear?: BuildingWear;
   season?: VillageSeason;
+  /** Optional continuous living-paint inputs (normalized 0..1). */
+  prosperity?: number;
+  tension?: number;
+  moisture?: number;
+  cold?: number;
 }
 
 export interface VillageMeshLayer {
   group: THREE.Group;
   sync(world: VillageWorldState, plan: VillagePlan): void;
-  /** Applies live WorldSim lifecycle/wear overrides keyed by `"x,z"` cell. */
+  /** Applies live village lifecycle/wear overrides keyed by `"x,z"` cell. */
   setSimBuildingVisuals(
     visuals: ReadonlyMap<string, SimBuildingVisual> | null
   ): void;
   /** Eases the terrain/foliage/water season treatment toward sim season. */
   setSeason(season: VillageSeason): void;
-  update(dt: number, elapsed: number, dusk: boolean): void;
+  /** On-demand snapshot of the resolved living-paint visual state. */
+  getLiveVisualState(): LiveVisualState;
+  update(
+    dt: number,
+    elapsed: number,
+    dusk: boolean,
+    cameraDistance?: number
+  ): void;
   dispose(): void;
 }
 
@@ -648,17 +490,6 @@ const normalizedWear = (value: number | undefined): number =>
   Number.isFinite(value)
     ? Math.min(1, Math.max(0, value as number))
     : 0;
-
-function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /**
  * Deterministic 32-bit spatial hash for a grid cell + world seed + salt.
@@ -764,11 +595,216 @@ interface LaundryPiece {
   baseRotZ: number;
 }
 
-interface SeasonalEntry {
-  object: THREE.Object3D;
+interface SeasonalInstanceRecord {
+  cx: number;
+  cy: number;
+  cz: number;
+  lx: number;
+  ly: number;
+  lz: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  qw: number;
   sx: number;
   sy: number;
   sz: number;
+}
+
+interface SeasonalBatchBuilder {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  renderOrder: number;
+  castShadow: boolean;
+  receiveShadow: boolean;
+  instances: SeasonalInstanceRecord[];
+}
+
+interface SeasonalMeshBatch {
+  mesh: THREE.InstancedMesh;
+  instances: SeasonalInstanceRecord[];
+  lastWeight: number;
+}
+
+function addSeasonalInstance(
+  builders: Map<string, SeasonalBatchBuilder>,
+  geometry: THREE.BufferGeometry,
+  material: THREE.Material,
+  center: THREE.Vector3,
+  localPosition: THREE.Vector3,
+  quaternion: THREE.Quaternion,
+  scale: THREE.Vector3,
+  renderOrder: number,
+  castShadow: boolean,
+  receiveShadow: boolean
+): void {
+  const key = `${geometry.uuid}|${material.uuid}|${renderOrder}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}`;
+  let builder = builders.get(key);
+  if (!builder) {
+    builder = {
+      geometry,
+      material,
+      renderOrder,
+      castShadow,
+      receiveShadow,
+      instances: [],
+    };
+    builders.set(key, builder);
+  }
+  builder.instances.push({
+    cx: center.x,
+    cy: center.y,
+    cz: center.z,
+    lx: localPosition.x,
+    ly: localPosition.y,
+    lz: localPosition.z,
+    qx: quaternion.x,
+    qy: quaternion.y,
+    qz: quaternion.z,
+    qw: quaternion.w,
+    sx: scale.x,
+    sy: scale.y,
+    sz: scale.z,
+  });
+}
+
+/** Collapse a decor cluster into instanced records centered on its origin. */
+function recordSeasonalCluster(
+  builders: Map<string, SeasonalBatchBuilder>,
+  cluster: THREE.Group
+): void {
+  cluster.updateMatrixWorld(true);
+  const center = cluster.position.clone();
+  const invCluster = cluster.matrixWorld.clone().invert();
+  const localMatrix = new THREE.Matrix4();
+  const localPosition = new THREE.Vector3();
+  const quaternion = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  cluster.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (mesh.isMesh !== true) return;
+    localMatrix.multiplyMatrices(invCluster, mesh.matrixWorld);
+    localMatrix.decompose(localPosition, quaternion, scale);
+    addSeasonalInstance(
+      builders,
+      mesh.geometry,
+      mesh.material as THREE.Material,
+      center,
+      localPosition,
+      quaternion,
+      scale,
+      mesh.renderOrder,
+      mesh.castShadow,
+      mesh.receiveShadow
+    );
+  });
+}
+
+function recordSeasonalMesh(
+  builders: Map<string, SeasonalBatchBuilder>,
+  mesh: THREE.Mesh
+): void {
+  addSeasonalInstance(
+    builders,
+    mesh.geometry,
+    mesh.material as THREE.Material,
+    mesh.position.clone(),
+    new THREE.Vector3(),
+    mesh.quaternion.clone(),
+    mesh.scale.clone(),
+    mesh.renderOrder,
+    mesh.castShadow,
+    mesh.receiveShadow
+  );
+}
+
+function finalizeSeasonalBatches(
+  builders: Map<string, SeasonalBatchBuilder>,
+  root: THREE.Group,
+  dummy: THREE.Object3D
+): SeasonalMeshBatch[] {
+  const batches: SeasonalMeshBatch[] = [];
+  for (const builder of builders.values()) {
+    if (builder.instances.length === 0) continue;
+    const mesh = new THREE.InstancedMesh(
+      builder.geometry,
+      builder.material,
+      builder.instances.length
+    );
+    mesh.name = `${root.name}-batch`;
+    mesh.frustumCulled = false;
+    mesh.castShadow = builder.castShadow;
+    mesh.receiveShadow = builder.receiveShadow;
+    mesh.renderOrder = builder.renderOrder;
+    mesh.visible = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    for (let i = 0; i < builder.instances.length; i += 1) {
+      const instance = builder.instances[i]!;
+      dummy.position.set(
+        instance.cx + instance.lx,
+        instance.cy + instance.ly,
+        instance.cz + instance.lz
+      );
+      dummy.quaternion.set(
+        instance.qx,
+        instance.qy,
+        instance.qz,
+        instance.qw
+      );
+      dummy.scale.set(instance.sx, instance.sy, instance.sz);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    root.add(mesh);
+    batches.push({
+      mesh,
+      instances: builder.instances,
+      lastWeight: -1,
+    });
+  }
+  return batches;
+}
+
+function updateSeasonalBatches(
+  batches: SeasonalMeshBatch[],
+  weight: number,
+  dummy: THREE.Object3D
+): void {
+  const visible = weight > 0.01;
+  for (let b = 0; b < batches.length; b += 1) {
+    const batch = batches[b]!;
+    batch.mesh.visible = visible;
+    if (!visible) {
+      batch.lastWeight = weight;
+      continue;
+    }
+    if (Math.abs(batch.lastWeight - weight) < 0.0005) continue;
+    batch.lastWeight = weight;
+    const instances = batch.instances;
+    for (let i = 0; i < instances.length; i += 1) {
+      const instance = instances[i]!;
+      dummy.position.set(
+        instance.cx + instance.lx * weight,
+        instance.cy + instance.ly * weight,
+        instance.cz + instance.lz * weight
+      );
+      dummy.quaternion.set(
+        instance.qx,
+        instance.qy,
+        instance.qz,
+        instance.qw
+      );
+      dummy.scale.set(
+        instance.sx * weight,
+        instance.sy * weight,
+        instance.sz * weight
+      );
+      dummy.updateMatrix();
+      batch.mesh.setMatrixAt(i, dummy.matrix);
+    }
+    batch.mesh.instanceMatrix.needsUpdate = true;
+  }
 }
 
 interface BuiltBuilding {
@@ -778,13 +814,19 @@ interface BuiltBuilding {
   smoke?: SmokePuff[];
   smokeOrigin?: readonly [number, number, number];
   laundry?: LaundryPiece[];
+  sway?: ProceduralSwayPiece[];
   beam?: THREE.Object3D;
-  heroCottage?: HeroCottageInstance;
+  /** Per-building dynamic animation (smoke, window glow, laundry). */
+  dynamicUpdate?: (elapsed: number, duskFactor: number) => void;
 }
 
 interface BuildingEntry {
   group: THREE.Group;
+  /** Stable base wrapper; `baseModel` is swapped only on discrete lifecycle changes. */
   base: THREE.Group;
+  baseModel: THREE.Group;
+  resolvedBuilding: ResolvedBuilding;
+  kind: BuildingKind;
   bounds: StateBounds;
   seed: number;
   cellX: number;
@@ -795,9 +837,12 @@ interface BuildingEntry {
   smoke?: SmokePuff[];
   smokeOrigin?: readonly [number, number, number];
   laundry?: LaundryPiece[];
+  sway?: ProceduralSwayPiece[];
   beam?: THREE.Object3D;
-  heroCottage?: HeroCottageInstance;
+  dynamicUpdate?: (elapsed: number, duskFactor: number) => void;
   lifecycle: BuildingLifecycleState;
+  batchBucket: number;
+  constructionHidden: THREE.Mesh[];
   lifecycleRoot: THREE.Group | null;
   fireOverlay: FireOverlayInstance | null;
   wearRoot: THREE.Group | null;
@@ -829,9 +874,10 @@ interface SwayEntry {
 }
 
 interface BrookCurrentEntry {
-  object: THREE.Object3D;
   originX: number;
+  originY: number;
   originZ: number;
+  rotationY: number;
   flowX: number;
   flowZ: number;
   phase: number;
@@ -846,9 +892,10 @@ interface TerrainBuild {
   waterMesh: THREE.Mesh | null;
   swayers: SwayEntry[];
   currents: BrookCurrentEntry[];
-  bloomDecor: SeasonalEntry[];
-  highWaterDecor: SeasonalEntry[];
-  winterDecor: SeasonalEntry[];
+  currentMesh: THREE.InstancedMesh | null;
+  bloomDecor: SeasonalMeshBatch[];
+  highWaterDecor: SeasonalMeshBatch[];
+  winterDecor: SeasonalMeshBatch[];
   willowSites: WillowMarkSite[];
   treeCells: string[];
 }
@@ -859,7 +906,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
   // Hand-painted watercolor surface pigments (created once, disposed with the layer).
   const textures = createVillageTextures();
-  // Shared material kit for the hero cottage inn (disposed with the layer).
+  // Shared material kit for the live inn builder (disposed with the layer).
   const heroKit = createVillageMaterialKit();
 
   const terrainRoot = new THREE.Group();
@@ -870,6 +917,10 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   gardensRoot.name = "village-gardens";
   const buildingsRoot = new THREE.Group();
   buildingsRoot.name = "village-buildings";
+  // Cross-building static batches: settled buildings contribute their merged
+  // per-material geometry to a small number of balanced buckets so shared scene
+  // materials collapse across buildings while a single building change only
+  // re-bakes one bucket instead of the whole settlement.
   const marksRoot = new THREE.Group();
   marksRoot.name = "village-paint-marks-root";
   group.add(terrainRoot, marksRoot, pathsRoot, gardensRoot, buildingsRoot);
@@ -1014,7 +1065,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       metalness: 0.0,
       flatShading: false,
       surfaceStyle: "cliff",
-      hatchStrength: 0.26,
+      hatchStrength: 0.12,
+      wetEdgeStrength: 0.42,
       pencilMask: 0,
     }),
     soil: makeMaterial(
@@ -1038,9 +1090,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         shadeColor: PAINTED_PALETTE.timber.shade,
       }
     ),
-    // Painted foliage clumps share one palette; the red channel of each
-    // material color encodes clump role (0 deep inner, 0.5 shade, 1 lit).
-    foliageDeep: makeMaterial("foliageDeep", new THREE.Color(0, 0, 0), {
+    // Painted foliage clumps share one palette; per-vertex color's red channel
+    // encodes clump role (0 deep inner, 0.5 shade, 1 lit) so each tree merges
+    // all canopy lobes into a single draw call.
+    foliage: makeMaterial("foliage", "#ffffff", {
+      vertexColors: true,
       surfaceStyle: "foliage",
       hatchStrength: 0,
       wetEdgeStrength: 0,
@@ -1049,30 +1103,6 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       roughness: 0.97,
       metalness: 0,
       pencilMask: 0,
-    }),
-    foliageShade: makeMaterial(
-      "foliageShade",
-      new THREE.Color(0.5, 0.5, 0.5),
-      {
-        surfaceStyle: "foliage",
-        hatchStrength: 0,
-        wetEdgeStrength: 0,
-        grainStrength: 0,
-        washStrength: 0,
-        roughness: 0.97,
-        metalness: 0,
-        pencilMask: 0,
-      }
-    ),
-    foliageLit: makeMaterial("foliageLit", new THREE.Color(1, 1, 1), {
-      surfaceStyle: "foliage",
-      hatchStrength: 0,
-      wetEdgeStrength: 0,
-      grainStrength: 0,
-      washStrength: 0,
-      pencilMask: 0,
-      roughness: 0.97,
-      metalness: 0,
     }),
     // Plain painterly green for garden tufts & cabbages.
     brushGreen: makeMaterial(
@@ -1105,7 +1135,39 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     fruitGreen: makeMaterial("fruitGreen", PAINTED_PALETTE.foliage.shade),
     mossRock: makeMaterial(
       "mossRock",
-      mixPaintedHex(PAINTED_PALETTE.stone.shade, PAINTED_PALETTE.foliage.shade, 0.35)
+      mixPaintedHex(PAINTED_PALETTE.stone.shade, PAINTED_PALETTE.foliage.shade, 0.35),
+      {
+        surfaceStyle: "rock",
+        hatchStrength: 0.04,
+        wetEdgeStrength: 0.72,
+        strokeScale: 12,
+        pencilMask: 0.3,
+        shadeColor: PAINTED_PALETTE.stone.shade,
+      }
+    ),
+    riverStone: makeMaterial(
+      "riverStone",
+      mixPaintedHex(PAINTED_PALETTE.stone.lit, PAINTED_PALETTE.stone.shade, 0.58),
+      {
+        surfaceStyle: "rock",
+        hatchStrength: 0.03,
+        wetEdgeStrength: 0.74,
+        strokeScale: 12,
+        pencilMask: 0.3,
+        shadeColor: PAINTED_PALETTE.stone.shade,
+      }
+    ),
+    riverStoneDark: makeMaterial(
+      "riverStoneDark",
+      mixPaintedHex(PAINTED_PALETTE.stone.lit, PAINTED_PALETTE.stone.shade, 0.68),
+      {
+        surfaceStyle: "rock",
+        hatchStrength: 0.04,
+        wetEdgeStrength: 0.70,
+        strokeScale: 12,
+        pencilMask: 0.3,
+        shadeColor: PAINTED_PALETTE.stone.shade,
+      }
     ),
     foam: makeMaterial("foam", "#fbf6e9", {
       transparent: true,
@@ -1221,6 +1283,25 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   const seasonBlend: SeasonBlend = createSeasonBlend();
   let seasonTarget: VillageSeason = DEFAULT_VILLAGE_SEASON;
 
+  // Live visual state resolution (M3): continuous wear/season/dusk inputs feed
+  // the Living Paint shader uniforms and window/ink factors without rebuilding
+  // geometry or allocating per frame.
+  const liveVisualState = createLiveVisualState();
+  const liveWear = { age: 0, scorch: 0, overgrowth: 0 };
+  const liveVisualInput: LiveVisualStateInput = {
+    season: DEFAULT_VILLAGE_SEASON,
+    seasonWeights: seasonBlend,
+    dusk: 0,
+    wear: liveWear,
+    lifecycle: "complete",
+  };
+  const aggregateSignals = {
+    prosperity: Number.NaN,
+    tension: Number.NaN,
+    moisture: Number.NaN,
+    cold: Number.NaN,
+  };
+
   const roofMaterials = [
     mats.thatch,
     mats.roofTerracotta,
@@ -1230,9 +1311,10 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     mats.rose,
   ];
 
+  const INK_LINE_BASE_OPACITY = 0.64;
   const inkLineMat = createInkStrokeMaterial({
     color: SEPIA_INK_COLOR,
-    opacity: 0.64,
+    opacity: INK_LINE_BASE_OPACITY,
   });
 
   // --- Shared geometries (disposed once with the layer) --------------------
@@ -1259,8 +1341,13 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       seed: 4119,
     }),
   );
-  const stemGeo = share(new THREE.CylinderGeometry(0.012, 0.018, 0.16, 4));
-  const flowerGeo = share(new THREE.SphereGeometry(0.05, 6, 5));
+  // Open-ended 4-sided stem (bottom sits in soil, top is capped by the bloom)
+  // and a compact 5x3 blossom sphere keep flower clusters light enough for the
+  // instanced seasonal dressing and garden beds.
+  const stemGeo = share(
+    new THREE.CylinderGeometry(0.012, 0.018, 0.16, 4, 1, true)
+  );
+  const flowerGeo = share(new THREE.SphereGeometry(0.05, 5, 3));
   const cobbleGeo = share(new THREE.SphereGeometry(0.5, 7, 4));
   const rockGeo = share(new THREE.SphereGeometry(1, 7, 5));
   const carrotGeo = share(new THREE.ConeGeometry(0.018, 0.075, 6));
@@ -1355,7 +1442,10 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
   const disposeOwnedGeometries = (root: THREE.Object3D): void => {
     root.traverse((obj) => {
-      const holder = obj as THREE.Mesh;
+      const holder = obj as THREE.Mesh & { isInstancedMesh?: boolean };
+      if (holder.isInstancedMesh === true) {
+        (obj as THREE.InstancedMesh).dispose();
+      }
       const geometry = (holder as { geometry?: THREE.BufferGeometry })
         .geometry;
       if (!geometry) return;
@@ -1363,6 +1453,82 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       if (sharedGeos.has(geometry)) return;
       geometry.dispose();
     });
+  };
+
+  const mergedVertexColor = (
+    mesh: THREE.Mesh
+  ): readonly [number, number, number] | null => {
+    const role = mesh.userData["foliageRole"];
+    return typeof role === "number" ? [role, role, role] : null;
+  };
+
+  /** Merge static meshes/ink per material without disposing shared geometry. */
+  const mergeOwned = (root: THREE.Group): void => {
+    mergeStaticGroup(root, {
+      shouldDisposeGeometry: (geometry) =>
+        geometryOwner.get(geometry) !== "shared" && !sharedGeos.has(geometry),
+      respectMeshShadowFlags: true,
+      meshVertexColor: mergedVertexColor,
+    });
+  };
+
+  /** Mark a building's static template meshes (dynamic subtrees excluded). */
+  const markBuildingStaticTemplate = (root: THREE.Group): void => {
+    const visit = (node: THREE.Object3D, inheritedDynamic: boolean): void => {
+      const dynamic = inheritedDynamic || node.userData["dynamic"] === true;
+      if (dynamic) return;
+      if (node !== root && (node as THREE.Mesh).isMesh === true) {
+        node.userData["buildingTemplate"] = true;
+      }
+      for (const child of node.children) visit(child, false);
+    };
+    visit(root, false);
+  };
+
+  const setBuildingStaticTemplateVisible = (
+    root: THREE.Group,
+    visible: boolean
+  ): void => {
+    const visit = (node: THREE.Object3D, inheritedDynamic: boolean): void => {
+      const dynamic = inheritedDynamic || node.userData["dynamic"] === true;
+      if (dynamic) return;
+      if (
+        node.userData["buildingTemplate"] === true &&
+        (node as THREE.Mesh).isMesh === true
+      ) {
+        (node as THREE.Mesh).visible = visible;
+      }
+      for (const child of node.children) visit(child, false);
+    };
+    visit(root, false);
+  };
+  const seasonalDummy = new THREE.Object3D();
+  const currentDummy = new THREE.Object3D();
+  const writeBrookCurrentMatrices = (
+    mesh: THREE.InstancedMesh,
+    currents: readonly BrookCurrentEntry[],
+    time: number
+  ): void => {
+    for (let i = 0; i < currents.length; i += 1) {
+      const current = currents[i]!;
+      const cycle = (time * current.speed + current.phase) % 1;
+      const drift = (cycle - 0.5) * current.span;
+      const fade = Math.sin(Math.PI * cycle);
+      currentDummy.position.set(
+        current.originX + current.flowX * drift,
+        current.originY,
+        current.originZ + current.flowZ * drift
+      );
+      currentDummy.rotation.set(0, current.rotationY, 0);
+      currentDummy.scale.set(
+        Math.max(0.001, current.baseScaleX * fade),
+        1,
+        Math.max(0.001, current.baseScaleZ * (0.45 + 0.55 * fade))
+      );
+      currentDummy.updateMatrix();
+      mesh.setMatrixAt(i, currentDummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
   };
 
   // --- Mesh helpers --------------------------------------------------------
@@ -1618,24 +1784,33 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     material: THREE.Material,
     x: number,
     y: number,
-    z: number
-  ): THREE.Mesh => {
-    // createSketchRoof runs its ridge along X; rotate so the gable ends face
-    // ±Z to match the village's front-facing cottages and chapels.
-    const geometry = createSketchRoof(depth, height, width, {
-      sag: 0.045,
-      eavesFlare: 0.045,
-      amplitude: 0.018,
-      frequency: 4,
-      seed: nextSketchSeed(),
+    z: number,
+    craft?: GableRoofCraftOptions
+  ): THREE.Group => {
+    const roofSeed = craft?.roofSeed ?? craft?.seed ?? nextSketchSeed();
+    const assembly = mountGableRoof({
+      parent,
+      width,
+      height,
+      depth,
+      material,
+      eaveY: y,
+      x,
+      z,
+      kit: heroKit,
+      craft: {
+        ...craft,
+        roofSeed,
+        seed: craft?.seed ?? roofSeed,
+      },
     });
-    geometryOwner.set(geometry, "owned");
-    return addMesh(parent, geometry, material, {
-      position: [x, y + height / 2, z],
-      rotation: [0, Math.PI / 2, 0],
-      outline: true,
-      edgeThreshold: 24,
-    });
+    const roofMesh = assembly.children.find(
+      (child): child is THREE.Mesh => child instanceof THREE.Mesh
+    );
+    if (roofMesh) {
+      geometryOwner.set(roofMesh.geometry, "owned");
+    }
+    return assembly;
   };
 
   const makeArchPanel = (
@@ -1868,6 +2043,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   ): void => {
     const { attachX, roofY, roofMaterial, seed } = options;
     const root = new THREE.Group();
+    root.name = "side-lean-to";
     root.position.set(side * attachX, 0, variant === "shed" ? -0.02 : 0.03);
     parent.add(root);
 
@@ -2013,6 +2189,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     const { eaveY, roofHeight, roofHalfWidth, z, roofMaterial, seed } =
       options;
     const dormer = new THREE.Group();
+    dormer.name = "roof-dormer";
     const slopeX = roofHalfWidth * 0.46;
     const slopeY = eaveY + roofHeight * (1 - slopeX / roofHalfWidth);
     dormer.position.set(side * slopeX, slopeY - 0.035, z);
@@ -2176,226 +2353,74 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   };
 
   // --- Building builders ---------------------------------------------------
-  const buildCottage = (building: ResolvedBuilding): BuiltBuilding => {
-    const buildingGroup = new THREE.Group();
-    const roof = roofFor(building.paletteIndex);
-    const wall =
-      building.paletteIndex % 4 === 3 ? mats.warmStone : mats.cream;
-
-    // Battered stone plinth + bowed plaster body.
-    makeBox(buildingGroup, 0.74, 0.12, 0.68, mats.stone, 0, 0.06, 0, {
-      outline: true,
-      batter: 0.08,
-      belly: 0.025,
+  const buildCottage = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const porchSide =
+      stringHash(`${building.id}:porch`) % 2 === 0 ? "right" : "left";
+    const house = createHalfTimberHouse({
+      seed: stringHash(building.id),
+      kit: heroKit,
+      composition,
+      housingTier: composition.housingTier ?? "cottage",
+      roofMaterial: mats.thatch,
+      porchSide,
+      includeBase: false,
+      lifecycleDressing: false,
+      liveScale: true,
+      rootName: "live-cottage",
+      mergeStatic: false,
     });
-    makeBox(buildingGroup, 0.66, 0.54, 0.6, wall, 0, 0.39, 0, {
-      outline: true,
-      batter: 0.055,
-      belly: 0.025,
-    });
-    // Crooked timber corner posts + half-timber wall beams.
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        makeBox(
-          buildingGroup,
-          0.055,
-          0.54,
-          0.055,
-          mats.wood,
-          sx * 0.31,
-          0.39,
-          sz * 0.275,
-          {
-            outline: true,
-            batter: 0.05,
-            belly: 0.025,
-            rotation: [sz * 0.018, 0, sx * sz * 0.035],
-          }
-        );
-      }
-    }
-    makePlank(
-      buildingGroup,
-      0.66,
-      0.04,
-      0.045,
-      mats.wood,
-      0,
-      0.645,
-      0.305,
-      { outline: true, rotation: [0, 0, 0.024] }
-    );
-    makePlank(
-      buildingGroup,
-      0.66,
-      0.04,
-      0.045,
-      mats.wood,
-      0,
-      0.642,
-      -0.305,
-      { outline: true, rotation: [0, 0, -0.02] }
-    );
-    makePlank(
-      buildingGroup,
-      0.62,
-      0.04,
-      0.045,
-      mats.wood,
-      0.33,
-      0.642,
-      0,
-      { outline: true, rotation: [0, Math.PI / 2, -0.02] }
-    );
-    makePlank(
-      buildingGroup,
-      0.62,
-      0.04,
-      0.045,
-      mats.wood,
-      -0.33,
-      0.644,
-      0,
-      { outline: true, rotation: [0, Math.PI / 2, 0.022] }
-    );
-    // Sagging thatch / tile gable roof + crooked chimney with mortar cap.
-    makeGableRoof(buildingGroup, 0.84, 0.42, 0.74, roof, 0, 0.66, 0);
-    const cottageChimney = new THREE.Group();
-    cottageChimney.position.set(0.18, 0.76, -0.1);
-    cottageChimney.rotation.set(-0.025, 0, 0.055);
-    buildingGroup.add(cottageChimney);
+    // Welcoming stone stoop / threshold step projecting toward the road (+Z)
+    // so every cottage door reads clearly as an accessible entry.
     makeBox(
-      cottageChimney,
-      0.1,
-      0.3,
-      0.1,
-      mats.stoneDark,
+      house.group,
+      0.24,
+      0.036,
+      0.16,
+      mats.warmStone,
       0,
-      0.15,
+      0.018,
+      0.44,
+      { outline: true, edgeThreshold: 42 }
+    );
+    makeBox(
+      house.group,
+      0.16,
+      0.022,
+      0.09,
+      mats.stone,
       0,
-      { outline: true, batter: 0.07, belly: 0.03 }
+      0.011,
+      0.54,
+      { outline: false }
     );
-    addChimneyCrown(cottageChimney, 0.29, 0.95, mats.stoneDark, mats.stone);
-
-    // Storybook asymmetry: a little side lean-to wood-shed or porch awning
-    // plus a dormer window peeking out of the roof slope.
-    const cottageDetailRand = mulberry32(
-      (stringHash(building.id) ^ 0x51a7c0de) >>> 0
-    );
-    const cottageLeanToSide: 1 | -1 = cottageDetailRand() < 0.5 ? 1 : -1;
-    const cottageLeanToVariant: LeanToVariant =
-      cottageDetailRand() < 0.55 ? "shed" : "awning";
-    const cottageDormerSide: 1 | -1 = cottageDetailRand() < 0.5 ? 1 : -1;
-    addSideLeanTo(buildingGroup, cottageLeanToSide, cottageLeanToVariant, {
-      attachX: 0.31,
-      roofY: 0.45,
-      roofMaterial:
-        building.paletteIndex % 2 === 0 ? mats.slate : mats.roofTerracotta,
-      seed: nextSketchSeed(),
-    });
-    addDormer(buildingGroup, cottageDormerSide, {
-      eaveY: 0.66,
-      roofHeight: 0.42,
-      roofHalfWidth: 0.42,
-      z: 0.13,
-      roofMaterial: roof,
-      seed: nextSketchSeed(),
-    });
-
-    // Front door (+Z) with knob.
-    makeBox(buildingGroup, 0.15, 0.27, 0.035, mats.wood, 0, 0.255, 0.3, {
-      outline: true,
-    });
-    addMesh(buildingGroup, unitSphere, mats.ochre, {
-      position: [0.045, 0.25, 0.325],
-      scale: 0.016,
-      outline: false,
-    });
-
-    // Warm glowing windows on the front and sides.
-    makeBox(buildingGroup, 0.14, 0.14, 0.03, mats.window, -0.2, 0.42, 0.295, {
-      outline: true,
-    });
-    makeBox(buildingGroup, 0.14, 0.14, 0.03, mats.window, 0.2, 0.42, 0.295, {
-      outline: true,
-    });
-    makeBox(buildingGroup, 0.03, 0.14, 0.14, mats.window, 0.335, 0.42, -0.02, {
-      outline: true,
-    });
-    makeBox(buildingGroup, 0.03, 0.14, 0.14, mats.window, -0.335, 0.42, 0.04, {
-      outline: true,
-    });
-
-    // Little flower boxes under the front windows.
-    for (const sx of [-0.2, 0.2]) {
-      makeBox(
-        buildingGroup,
-        0.16,
-        0.045,
-        0.055,
-        mats.woodLight,
-        sx,
-        0.324,
-        0.315,
-        { outline: false }
-      );
-      addMesh(buildingGroup, flowerGeo, mats.flowerPink, {
-        position: [sx - 0.04, 0.362, 0.325],
-        scale: 0.55,
-        outline: false,
-        castShadow: false,
-      });
-      addMesh(buildingGroup, flowerGeo, mats.flowerButter, {
-        position: [sx + 0.04, 0.362, 0.325],
-        scale: 0.55,
-        outline: false,
-        castShadow: false,
-      });
-    }
-
-    // A tiny barrel or crate waits by the doorstep.
-    if ((building.paletteIndex + building.x + building.z) % 2 === 0) {
-      addBarrel(buildingGroup, 0.27, 0.015, 0.385, 0.92);
-    } else {
-      addCrate(buildingGroup, 0.27, 0.015, 0.385, 0.9);
-    }
-
-    // Soft watercolor chimney smoke wisps (dynamic, never batched).
-    const smokeOrigin = [0.18, 1.16, -0.1] as const;
-    const smokeRoot = new THREE.Group();
-    smokeRoot.name = "cottage-smoke";
-    smokeRoot.userData.dynamic = true;
-    buildingGroup.add(smokeRoot);
-    const smoke: SmokePuff[] = [];
-    for (let i = 0; i < 3; i += 1) {
-      const puff = addMesh(smokeRoot, bushSphere, mats.smoke, {
-        position: [smokeOrigin[0], smokeOrigin[1], smokeOrigin[2]],
-        scale: 0.001,
-        outline: false,
-        castShadow: false,
-        receiveShadow: false,
-      });
-      puff.userData.dynamic = true;
-      smoke.push({
-        mesh: puff,
-        phase: i / 3 + (building.paletteIndex % 5) * 0.06,
-      });
-    }
-    const laundry = addLaundryLine(buildingGroup, building);
-
     return {
-      group: buildingGroup,
+      group: house.group,
       spin: null,
       spinSpeed: 0,
-      smoke,
-      smokeOrigin,
-      laundry,
+      dynamicUpdate: (elapsed, duskFactor) =>
+        house.update(elapsed, duskFactor),
     };
   };
 
-  const buildTower = (building: ResolvedBuilding): BuiltBuilding => {
+  const buildTower = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
     const towerGroup = new THREE.Group();
-    const roof = roofFor(building.paletteIndex);
+    if (compositionHasAttachment(composition, "tower-watch-post")) {
+      towerGroup.name = "live-tower-tier1";
+      appendTowerWatchPost(
+        towerGroup,
+        { makeBox, makeCylinder, addMesh, unitSphere },
+        mats
+      );
+      return { group: towerGroup, spin: null, spinSpeed: 0 };
+    }
+    const roof = mats.roofTerracotta;
+    const showRoof = composition.tiers.roof;
     const wall =
       building.paletteIndex % 3 === 0 ? mats.warmStone : mats.cream;
 
@@ -2424,50 +2449,90 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       outline: true,
       edgeThreshold: 40,
     });
-    makeCone(towerGroup, 0.22, 0.42, 10, roof, 0, 2.37, 0, {
-      outline: true,
-      edgeThreshold: 40,
-    });
-    addMesh(towerGroup, unitSphere, mats.ochre, {
-      position: [0, 2.6, 0],
-      scale: 0.045,
-      outline: false,
-    });
+    if (compositionHasAttachment(composition, "tower-lighthouse-cap")) {
+      appendTowerLighthouseCap(
+        towerGroup,
+        { makeBox, makeCylinder, addMesh, unitSphere },
+        mats,
+        showRoof
+      );
+    } else if (showRoof) {
+      // Tall conical wizard-tower hat crowning the stone parapet.
+      const hat = new THREE.Group();
+      hat.name = "tower-hat";
+      towerGroup.add(hat);
+      makeCylinder(
+        hat,
+        0.27,
+        0.255,
+        0.055,
+        10,
+        mats.woodDark,
+        0,
+        2.185,
+        0,
+        { outline: true, edgeThreshold: 40 }
+      );
+      makeCone(hat, 0.245, 0.66, 10, roof, 0, 2.51, 0, {
+        outline: true,
+        edgeThreshold: 40,
+      });
+      addMesh(hat, unitSphere, mats.ochre, {
+        position: [0, 2.865, 0],
+        scale: 0.045,
+        outline: false,
+      });
+    }
 
-    // Door + slit windows.
-    makeBox(towerGroup, 0.14, 0.36, 0.05, mats.wood, 0, 0.42, 0.255, {
-      outline: true,
-    });
-    makeBox(towerGroup, 0.09, 0.16, 0.04, mats.window, 0, 1.08, 0.226, {
-      outline: true,
-    });
-    makeBox(towerGroup, 0.04, 0.16, 0.09, mats.window, 0.226, 0.86, 0, {
-      outline: true,
-    });
-    makeBox(towerGroup, 0.04, 0.16, 0.09, mats.window, -0.226, 1.42, 0, {
-      outline: true,
-    });
+    const towerCharm = resolveBuildingCharm(
+      building.id,
+      building.kind,
+      building.paletteIndex
+    );
+    dispatchRecipeSockets(
+      towerGroup,
+      heroKit,
+      HARBOR_TOWER_RECIPE,
+      {
+        bodyWidth: 0.52,
+        bodyDepth: 0.52,
+        frontZ: 0.255,
+        eaveY: 2.12,
+        roofWidth: 0.44,
+        roofHeight: 0.42,
+        roofDepth: 0.44,
+        chimneyX: 0,
+      },
+      {
+        seed: stringHash(`${building.id}:tower-sockets`),
+        hasLeadedWindows: true,
+        showRoof,
+        showUpperTimber: showRoof,
+      }
+    );
 
     // Crenellated parapet around the top, hand-set in stone.
-    const merlonCount = 8;
-    for (let i = 0; i < merlonCount; i += 1) {
-      const angle = (i / merlonCount) * Math.PI * 2;
-      makeBox(
-        towerGroup,
-        0.075,
-        0.115,
-        0.058,
-        i % 2 === 0 ? mats.stone : mats.warmStone,
-        Math.cos(angle) * 0.262,
-        2.26,
-        Math.sin(angle) * 0.262,
-        {
-          outline: true,
-          batter: 0.06,
-          belly: 0.02,
-          rotation: [0, Math.PI / 2 - angle, 0],
-        }
-      );
+    if (showRoof && compositionHasAttachment(composition, "tower-identity")) {
+      const merlonCount = 8;
+      for (let i = 0; i < merlonCount; i += 1) {
+        const angle = (i / merlonCount) * Math.PI * 2;
+        makeBox(
+          towerGroup,
+          0.075,
+          0.115,
+          0.058,
+          i % 2 === 0 ? mats.stone : mats.warmStone,
+          Math.cos(angle) * 0.262,
+          2.26,
+          Math.sin(angle) * 0.262,
+          {
+            outline: true,
+            batter: 0.06,
+            belly: 0.02,
+            rotation: [0, Math.PI / 2 - angle, 0],
+          }
+        );
+      }
     }
 
     // Wooden scaffolding poles & planks leaning against the +X side.
@@ -2604,197 +2669,82 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     return { group: towerOuter, spin: null, spinSpeed: 0 };
   };
 
-  const buildWindmill = (building: ResolvedBuilding): BuiltBuilding => {
-    const millGroup = new THREE.Group();
-    const roof =
-      building.paletteIndex % 2 === 0 ? mats.slate : mats.roofTerracotta;
-    const wall =
-      building.paletteIndex % 4 === 1 ? mats.warmStone : mats.cream;
-
-    makeCylinder(millGroup, 0.3, 0.34, 0.16, 10, mats.stone, 0, 0.08, 0, {
-      outline: true,
-      edgeThreshold: 40,
-    });
-    makeCylinder(millGroup, 0.145, 0.24, 1.52, 8, wall, 0, 0.92, 0, {
-      outline: true,
-      edgeThreshold: 40,
-    });
-    makeCone(millGroup, 0.215, 0.4, 8, roof, 0, 1.88, 0, {
-      outline: true,
-      edgeThreshold: 40,
-    });
-    // Weathered timber trim collars at the foot and eaves.
-    makeCylinder(
-      millGroup,
-      0.255,
-      0.26,
-      0.045,
-      10,
-      mats.woodDark,
-      0,
-      0.18,
-      0,
-      { outline: true, edgeThreshold: 42 }
-    );
-    makeCylinder(
-      millGroup,
-      0.185,
-      0.195,
-      0.045,
-      8,
-      mats.woodDark,
-      0,
-      1.665,
-      0,
-      { outline: true, edgeThreshold: 42 }
-    );
-    makeBox(millGroup, 0.14, 0.36, 0.05, mats.wood, 0, 0.37, 0.232, {
-      outline: true,
-    });
-    makeBox(millGroup, 0.09, 0.13, 0.04, mats.window, 0, 0.84, 0.196, {
-      outline: true,
-    });
-    makeBox(millGroup, 0.08, 0.12, 0.04, mats.window, 0, 1.25, 0.17, {
-      outline: true,
-    });
-
-    // Windmill hub + rotating sails.
-    makeCylinder(millGroup, 0.055, 0.065, 0.1, 8, mats.woodDark, 0, 1.56, 0.203, {
-      rotation: [Math.PI / 2, 0, 0],
-      outline: true,
-      edgeThreshold: 40,
-    });
-    const sails = new THREE.Group();
-    sails.position.set(0, 1.56, 0.253);
-    sails.name = "windmill-sails";
-    millGroup.add(sails);
-    for (let bladeIndex = 0; bladeIndex < 4; bladeIndex += 1) {
-      const blade = new THREE.Group();
-      blade.rotation.z = (bladeIndex * Math.PI) / 2;
-      makePlank(blade, 0.42, 0.03, 0.035, mats.woodDark, 0, 0.21, 0, {
-        outline: true,
-        rotation: [0, 0, Math.PI / 2],
-      });
-      makeBox(blade, 0.14, 0.26, 0.02, mats.cream, 0.09, 0.28, 0.006, {
-        outline: true,
-        batter: 0.055,
-        belly: 0.03,
-      });
-      makePlank(blade, 0.18, 0.026, 0.035, mats.wood, 0.075, 0.42, 0, {
-        outline: true,
-      });
-      sails.add(blade);
+  const buildWindmill = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const spinSpeed = 0.62 + (building.paletteIndex % 3) * 0.12;
+    if (tradeTier === 1) {
+      const group = new THREE.Group();
+      group.name = "live-windmill-tier1";
+      appendWindmillPost(group, tools, mats);
+      const sails = group.getObjectByName("windmill-sails") ?? null;
+      if (sails) sails.userData.dynamic = true;
+      return {
+        group,
+        spin: sails,
+        spinSpeed: sails ? spinSpeed : 0,
+      };
     }
-
+    const group = new THREE.Group();
+    const isGrand = tradeTier === 3;
+    group.name = isGrand ? "live-windmill-tier3" : "live-windmill-tier2";
+    appendWindmillTower(group, tools, mats, composition.tiers.roof);
+    if (isGrand) {
+      appendWindmillGrand(group, tools, mats, composition.tiers.roof);
+    }
+    const sails = group.getObjectByName("windmill-sails") ?? null;
+    if (sails) sails.userData.dynamic = true;
     return {
-      group: millGroup,
+      group,
       spin: sails,
-      spinSpeed: 0.62 + (building.paletteIndex % 3) * 0.12,
+      spinSpeed: sails ? spinSpeed : 0,
     };
   };
 
-  const buildMarket = (building: ResolvedBuilding): BuiltBuilding => {
-    const marketGroup = new THREE.Group();
-    const stripeA = roofFor(building.paletteIndex);
-    const stripeB = mats.cream;
-
-    makeBox(marketGroup, 0.82, 0.06, 0.74, mats.woodLight, 0, 0.03, 0, {
-      outline: true,
-    });
-
-    // Four stall posts (front pair slightly shorter under the sloping awning).
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const postHeight = sz > 0 ? 0.97 : 1.035;
-        makeBox(
-          marketGroup,
-          0.055,
-          postHeight,
-          0.055,
-          mats.wood,
-          sx * 0.31,
-          0.06 + postHeight / 2,
-          sz * 0.25,
-          { outline: true }
-        );
-      }
+  const buildMarket = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    if (tradeTier === 1) {
+      const group = new THREE.Group();
+      group.name = "live-market-tier1";
+      appendMarketCart(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
     }
-
-    // Counter + goods.
-    makeBox(marketGroup, 0.72, 0.24, 0.2, mats.woodLight, 0, 0.18, 0.2, {
-      outline: true,
-    });
-    makeBox(marketGroup, 0.78, 0.045, 0.25, mats.wood, 0, 0.3225, 0.2, {
-      outline: true,
-    });
-    addMesh(marketGroup, unitSphere, mats.bread, {
-      position: [-0.2, 0.375, 0.2],
-      scale: [0.11, 0.055, 0.07],
-      outline: false,
-    });
-    addMesh(marketGroup, unitSphere, mats.bread, {
-      position: [0.02, 0.37, 0.18],
-      scale: [0.09, 0.05, 0.065],
-      outline: false,
-    });
-    addMesh(marketGroup, unitSphere, mats.fruitRed, {
-      position: [0.19, 0.38, 0.21],
-      scale: 0.045,
-      outline: false,
-    });
-    addMesh(marketGroup, unitSphere, mats.fruitGreen, {
-      position: [0.27, 0.375, 0.17],
-      scale: 0.04,
-      outline: false,
-    });
-    addMesh(marketGroup, unitSphere, mats.fruitRed, {
-      position: [0.24, 0.375, 0.26],
-      scale: 0.038,
-      outline: false,
-    });
-
-    // Striped angled awning + hanging valance.
-    const stripeCount = 6;
-    const awningWidth = 0.88;
-    const stripeWidth = awningWidth / stripeCount;
-    const awningTilt = 0.13;
-    for (let i = 0; i < stripeCount; i += 1) {
-      const x = -awningWidth / 2 + (i + 0.5) * stripeWidth;
-      const stripeMat = i % 2 === 0 ? stripeA : stripeB;
-      makeBox(
-        marketGroup,
-        stripeWidth * 0.98,
-        0.03,
-        0.74,
-        stripeMat,
-        x,
-        1.07,
-        0.04,
-        { rotation: [awningTilt, 0, 0], outline: false }
-      );
-      makeBox(
-        marketGroup,
-        stripeWidth * 0.98,
-        0.07,
-        0.025,
-        stripeMat,
-        x,
-        0.973,
-        0.4,
-        { outline: false }
-      );
+    const group = new THREE.Group();
+    const isHall = tradeTier === 3;
+    group.name = isHall ? "live-market-tier3" : "live-market-tier2";
+    const stallGroup = new THREE.Group();
+    stallGroup.name = "market-canopy";
+    appendMarketStall(stallGroup, tools, mats, composition.tiers.roof);
+    group.add(stallGroup);
+    if (isHall) {
+      appendMarketHall(group, tools, mats, composition.tiers.roof);
     }
-
-    return { group: marketGroup, spin: null, spinSpeed: 0 };
+    return { group, spin: null, spinSpeed: 0 };
   };
 
-  const buildBridge = (building: ResolvedBuilding): BuiltBuilding => {
+  const buildBridge = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
     const bridgeGroup = new THREE.Group();
     const rand = mulberry32(
       (stringHash(building.id) ^ 0xb41d6e) >>> 0
     );
+    const hasIdentity = compositionHasAttachment(
+      composition,
+      "bridge-identity"
+    );
+    const placement = building.bridge;
+    const ropeStyle = placement ? placement.variant === "rope" : hasIdentity;
 
-    // Stone abutments carry both ends of the sagging rope-and-plank span.
+    // Stone abutments carry both ends of the plank span.
     for (const sz of [-1, 1]) {
       makeBox(
         bridgeGroup,
@@ -2855,54 +2805,85 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       );
     }
 
-    // Four crooked timber corner posts.
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        makeCylinder(
-          bridgeGroup,
-          0.027,
-          0.037,
-          0.48,
-          6,
-          sz > 0 ? mats.wood : mats.woodDark,
-          sx * 0.41,
-          0.16,
-          sz * 0.43,
-          {
-            outline: true,
-            edgeThreshold: 44,
-            rotation: [
-              (rand() - 0.5) * 0.08,
-              rand() * Math.PI,
-              (rand() - 0.5) * 0.08,
-            ],
-          }
-        );
+    if (ropeStyle) {
+      // Four crooked timber corner posts.
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          makeCylinder(
+            bridgeGroup,
+            0.027,
+            0.037,
+            0.48,
+            6,
+            sz > 0 ? mats.wood : mats.woodDark,
+            sx * 0.41,
+            0.16,
+            sz * 0.43,
+            {
+              outline: true,
+              edgeThreshold: 44,
+              rotation: [
+                (rand() - 0.5) * 0.08,
+                rand() * Math.PI,
+                (rand() - 0.5) * 0.08,
+              ],
+            }
+          );
+        }
+      }
+
+      // Sagging dark-walnut rope handrails and lower guard ropes.
+      for (const sx of [-1, 1]) {
+        addRopeRail(bridgeGroup, sx * 0.41, 0.355, 0.43, 0.14, 0.017);
+        addRopeRail(bridgeGroup, sx * 0.41, 0.225, 0.43, 0.065, 0.012);
+      }
+    } else if (placement) {
+      // Stone parapets distinguish the stone definition from rope spans.
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          makeBox(
+            bridgeGroup,
+            0.09,
+            0.16,
+            0.3,
+            mats.stone,
+            sx * 0.4,
+            0.25,
+            sz * 0.28,
+            { outline: true, batter: 0.05, belly: 0.02 }
+          );
+        }
       }
     }
 
-    // Sagging dark-walnut rope handrails and lower guard ropes.
-    for (const sx of [-1, 1]) {
-      addRopeRail(bridgeGroup, sx * 0.41, 0.355, 0.43, 0.14, 0.017);
-      addRopeRail(bridgeGroup, sx * 0.41, 0.225, 0.43, 0.065, 0.012);
+    if (placement) {
+      bridgeGroup.scale.z = placement.span / 0.86;
+      bridgeGroup.userData.placementId = placement.placementId;
+      bridgeGroup.userData.visualAssetId = placement.visualAssetId;
     }
-
     return { group: bridgeGroup, spin: null, spinSpeed: 0 };
   };
 
-  const buildDock = (building: ResolvedBuilding): BuiltBuilding => {
+  const buildDock = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
     const dockGroup = new THREE.Group();
+    if (!compositionHasAttachment(composition, "dock-identity")) {
+      return { group: dockGroup, spin: null, spinSpeed: 0 };
+    }
     const rand = mulberry32(
       (stringHash(building.id) ^ 0xd0c4) >>> 0
     );
 
-    // Individually jittered timber deck boards extending toward +Z (water).
-    const plankCount = 7;
+    // Individually jittered timber deck boards extending from the bank edge
+    // (z ≈ 0.20) out over the adjacent water cell (past z = 0.50 to z ≈ 1.15).
+    const plankCount = 9;
     for (let i = 0; i < plankCount; i += 1) {
-      const z = -0.17 + i * 0.118;
+      const z = 0.2 + i * 0.118;
       makePlank(
         dockGroup,
-        0.44 + (rand() - 0.5) * 0.018,
+        0.46 + (rand() - 0.5) * 0.018,
         0.056,
         0.108 + rand() * 0.012,
         i % 2 === 0 ? mats.woodLight : mats.wood,
@@ -2920,17 +2901,17 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         }
       );
     }
-    // Gnarled stringers underneath.
+    // Gnarled stringers underneath spanning bank edge to pier head.
     for (const sx of [-1, 1]) {
       makeBox(
         dockGroup,
         0.065,
         0.07,
-        0.84,
+        1.06,
         mats.woodDark,
         sx * 0.16,
         0.035,
-        0.19,
+        0.67,
         {
           outline: true,
           batter: 0.05,
@@ -2939,18 +2920,18 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         }
       );
     }
-    // Gnarled mooring posts reaching into the brook.
+    // Gnarled mooring posts reaching into the water (shore, mid-pier, pier head).
     for (const sx of [-1, 1]) {
-      for (const z of [-0.06, 0.5]) {
+      for (const z of [0.34, 0.74, 1.12]) {
         makeCylinder(
           dockGroup,
           0.032,
           0.041,
-          0.58,
+          z > 0.6 ? 0.68 : 0.58,
           6,
-          z > 0.2 ? mats.wood : mats.woodDark,
+          z > 0.6 ? mats.wood : mats.woodDark,
           sx * 0.19,
-          -0.08,
+          z > 0.6 ? -0.14 : -0.08,
           z,
           {
             outline: true,
@@ -2974,20 +2955,82 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       mats.woodDark,
       0.19,
       0.19,
-      -0.06,
+      0.34,
       { outline: false, rotation: [0.2, 0, 0.16], seed: 8531 }
     );
     // A weathered barrel and crate wait at the shore end.
-    addCrate(dockGroup, -0.115, 0.13, -0.13, 0.86, 8510);
-    addBarrel(dockGroup, 0.115, 0.13, -0.11, 0.86, 8520);
+    addCrate(dockGroup, -0.115, 0.13, 0.25, 0.86, 8510);
+    addBarrel(dockGroup, 0.115, 0.13, 0.27, 0.86, 8520);
+
+    // Subtle waterline foam/ripple rings around the outer water pilings so the
+    // pier reads as anchored into the water rather than floating above it.
+    const rippleMat = new THREE.MeshBasicMaterial({
+      color: 0xf4f7f8,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    for (const sx of [-1, 1]) {
+      for (const z of [0.74, 1.12]) {
+        const outerRadius = z > 1.0 ? 0.135 : 0.115;
+        const innerRadius = z > 1.0 ? 0.08 : 0.068;
+        const ringGeo = new THREE.RingGeometry(innerRadius, outerRadius, 12);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ring = new THREE.Mesh(ringGeo, rippleMat);
+        ring.position.set(sx * 0.19, -0.02, z);
+        ring.userData.dynamic = true;
+        dockGroup.add(ring);
+      }
+    }
 
     return { group: dockGroup, spin: null, spinSpeed: 0 };
   };
 
-  const buildBakery = (building: ResolvedBuilding): BuiltBuilding => {
+  const buildBakery = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
     const bakeryGroup = new THREE.Group();
+    const tradeTier = composition.tradeTier ?? 2;
+    const bakeryCharm = resolveBuildingCharm(
+      building.id,
+      building.kind,
+      building.paletteIndex
+    );
+    // Tier 1: open-air bread stand — low, light and cheap before masonry.
+    if (tradeTier === 1) {
+      appendBakeryStand(
+        bakeryGroup,
+        { makeBox, addMesh, addCrate, addChimneyCrown, unitSphere },
+        mats,
+        bakeryCharm
+      );
+      return { group: bakeryGroup, spin: null, spinSpeed: 0 };
+    }
     const roof =
       building.paletteIndex % 2 === 0 ? mats.roofTerracotta : mats.thatch;
+    const hasIdentity = compositionHasAttachment(
+      composition,
+      "bakery-identity"
+    );
+    const hasShopfront = compositionHasAttachment(
+      composition,
+      "bakery-shopfront"
+    );
+    const hasChimneySmoke = compositionHasAttachment(
+      composition,
+      "bakery-chimney-smoke"
+    );
+    const hasLaundryLine = compositionHasAttachment(
+      composition,
+      "bakery-laundry-line"
+    );
+    const hasDoorstepProp = compositionHasAttachment(
+      composition,
+      "bakery-doorstep-prop"
+    );
+    const showRoof = composition.tiers.roof;
 
     // Battered stone plinth + bowed warm cream plaster body.
     makeBox(bakeryGroup, 0.78, 0.1, 0.7, mats.stone, 0, 0.05, 0, {
@@ -3000,91 +3043,43 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       batter: 0.055,
       belly: 0.025,
     });
-    // Crooked timber corner posts + half-timber beams.
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        makeBox(
-          bakeryGroup,
-          0.055,
-          0.48,
-          0.055,
-          mats.wood,
-          sx * 0.33,
-          0.34,
-          sz * 0.285,
-          {
-            outline: true,
-            batter: 0.05,
-            belly: 0.025,
-            rotation: [sz * 0.016, 0, -sx * sz * 0.032],
-          }
-        );
-      }
-    }
-    makePlank(
-      bakeryGroup,
-      0.7,
-      0.042,
-      0.045,
-      mats.wood,
-      0,
-      0.575,
-      0.31,
-      { outline: true, rotation: [0, 0, -0.022] }
-    );
-    makePlank(
-      bakeryGroup,
-      0.7,
-      0.042,
-      0.045,
-      mats.wood,
-      0,
-      0.572,
-      -0.31,
-      { outline: true, rotation: [0, 0, 0.02] }
-    );
     // Sagging shingled / thatched gable roof.
-    makeGableRoof(bakeryGroup, 0.86, 0.42, 0.76, roof, 0, 0.58, 0);
-
-    // Taller crooked terracotta brick chimney with pale mortar bands and cap.
-    const bakeryChimney = new THREE.Group();
-    bakeryChimney.position.set(0.2, 0.64, -0.12);
-    bakeryChimney.rotation.set(-0.02, 0, 0.045);
-    bakeryGroup.add(bakeryChimney);
-    makeBox(
-      bakeryChimney,
-      0.14,
-      0.46,
-      0.14,
-      mats.terracotta,
-      0,
-      0.23,
-      0,
-      { outline: true, batter: 0.07, belly: 0.03 }
+    if (showRoof) {
+      makeGableRoof(bakeryGroup, 0.86, 0.42, 0.76, roof, 0, 0.58, 0, {
+        harborTrim: true,
+        seed: stringHash(`${building.id}:bakery-roof`),
+        charm: bakeryCharm,
+      });
+    }
+    const bakeryLayout = {
+      bodyWidth: 0.7,
+      bodyDepth: 0.62,
+      frontZ: 0.31,
+      eaveY: 0.58,
+      roofWidth: 0.86,
+      roofHeight: 0.42,
+      roofDepth: 0.76,
+      chimneyX: 0.2,
+    };
+    dispatchRecipeSockets(
+      bakeryGroup,
+      heroKit,
+      HARBOR_BAKERY_RECIPE,
+      bakeryLayout,
+      {
+        seed: stringHash(`${building.id}:bakery-sockets`),
+        hasLeadedWindows: hasIdentity,
+        showRoof,
+        showUpperTimber: showRoof,
+      }
     );
-    makeBox(
-      bakeryChimney,
-      0.155,
-      0.026,
-      0.155,
-      mats.stone,
-      0,
-      0.12,
-      0,
-      { outline: false, batter: 0.04, belly: 0.015 }
+    appendBakeryTradeSilhouette(
+      bakeryGroup,
+      { makeBox, addChimneyCrown },
+      mats,
+      showRoof,
+      { detailedChimney: hasIdentity }
     );
-    makeBox(
-      bakeryChimney,
-      0.155,
-      0.026,
-      0.155,
-      mats.stone,
-      0,
-      0.3,
-      0,
-      { outline: false, batter: 0.04, belly: 0.015 }
-    );
-    addChimneyCrown(bakeryChimney, 0.45, 1.15, mats.stoneDark, mats.stone);
 
     // Storybook asymmetry: side lean-to shed / porch awning + roof dormer.
     const bakeryDetailRand = mulberry32(
@@ -3094,103 +3089,91 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     const bakeryLeanToVariant: LeanToVariant =
       bakeryDetailRand() < 0.55 ? "shed" : "awning";
     const bakeryDormerSide: 1 | -1 = bakeryDetailRand() < 0.5 ? 1 : -1;
-    addSideLeanTo(bakeryGroup, bakeryLeanToSide, bakeryLeanToVariant, {
-      attachX: 0.33,
-      roofY: 0.43,
-      roofMaterial:
-        building.paletteIndex % 2 === 0 ? mats.slate : mats.roofTerracotta,
-      seed: nextSketchSeed(),
-    });
-    addDormer(bakeryGroup, bakeryDormerSide, {
-      eaveY: 0.58,
-      roofHeight: 0.42,
-      roofHalfWidth: 0.43,
-      z: 0.12,
-      roofMaterial: roof,
-      seed: nextSketchSeed(),
-    });
-
-    // Front door with brass knob.
-    makeBox(bakeryGroup, 0.16, 0.3, 0.035, mats.wood, -0.15, 0.25, 0.31, {
-      outline: true,
-    });
-    addMesh(bakeryGroup, unitSphere, mats.ochre, {
-      position: [-0.105, 0.25, 0.335],
-      scale: 0.015,
-      outline: false,
-    });
-
-    // Wide shop window with a little golden-striped awning.
-    makeBox(bakeryGroup, 0.24, 0.2, 0.03, mats.window, 0.16, 0.36, 0.305, {
-      outline: true,
-    });
-    const stripeCount = 4;
-    const stripeWidth = 0.3 / stripeCount;
-    for (let i = 0; i < stripeCount; i += 1) {
-      const sx = 0.16 - 0.15 + (i + 0.5) * stripeWidth;
-      makeBox(
-        bakeryGroup,
-        stripeWidth * 0.98,
-        0.025,
-        0.17,
-        i % 2 === 0 ? mats.ochre : mats.cream,
-        sx + (i % 2 === 0 ? 0.004 : -0.004),
-        0.505 - i * 0.004,
-        0.365,
-        {
-          rotation: [0.42 + (i % 2 === 0 ? 0.035 : -0.03), 0, 0],
-          outline: false,
-        }
-      );
+    if (showRoof) {
+      addSideLeanTo(bakeryGroup, bakeryLeanToSide, bakeryLeanToVariant, {
+        attachX: 0.33,
+        roofY: 0.43,
+        roofMaterial:
+          building.paletteIndex % 2 === 0 ? mats.slate : mats.roofTerracotta,
+        seed: nextSketchSeed(),
+      });
+      addDormer(bakeryGroup, bakeryDormerSide, {
+        eaveY: 0.58,
+        roofHeight: 0.42,
+        roofHalfWidth: 0.43,
+        z: 0.12,
+        roofMaterial: roof,
+        seed: nextSketchSeed(),
+      });
     }
-    // Side window.
-    makeBox(bakeryGroup, 0.03, 0.16, 0.15, mats.window, 0.355, 0.38, -0.02, {
-      outline: true,
-    });
-    makeBox(bakeryGroup, 0.03, 0.16, 0.15, mats.window, -0.355, 0.38, 0.06, {
-      outline: true,
-    });
 
     // Hanging golden loaf sign on an iron-wood bracket beside the door.
-    makeBox(bakeryGroup, 0.2, 0.026, 0.026, mats.woodDark, -0.4, 0.53, 0.33, {
-      outline: true,
-    });
-    makeBox(bakeryGroup, 0.012, 0.06, 0.012, mats.woodDark, -0.48, 0.5, 0.33, {
-      outline: false,
-    });
-    makeBox(bakeryGroup, 0.14, 0.1, 0.025, mats.woodLight, -0.48, 0.42, 0.33, {
-      outline: true,
-    });
-    addMesh(bakeryGroup, unitSphere, mats.bread, {
-      position: [-0.48, 0.425, 0.352],
-      scale: [0.05, 0.032, 0.018],
-      outline: false,
-    });
-
-    // Rising chimney smoke puffs (animated in update()).
-    const smokeOrigin = [0.17, 1.205, -0.132] as const;
-    const smoke: SmokePuff[] = [];
-    for (let i = 0; i < 4; i += 1) {
-      const puff = addMesh(bakeryGroup, bushSphere, mats.smoke, {
-        position: [smokeOrigin[0], smokeOrigin[1], smokeOrigin[2]],
-        scale: 0.001,
-        outline: false,
-        castShadow: false,
-        receiveShadow: false,
+    if (hasIdentity) {
+      makeBox(bakeryGroup, 0.2, 0.026, 0.026, mats.woodDark, -0.4, 0.53, 0.33, {
+        outline: true,
       });
-      puff.userData.dynamic = true;
-      smoke.push({
-        mesh: puff,
-        phase: i / 4 + (building.paletteIndex % 5) * 0.06,
+      makeBox(bakeryGroup, 0.012, 0.06, 0.012, mats.woodDark, -0.48, 0.5, 0.33, {
+        outline: false,
+      });
+      makeBox(bakeryGroup, 0.14, 0.1, 0.025, mats.woodLight, -0.48, 0.42, 0.33, {
+        outline: true,
+      });
+      addMesh(bakeryGroup, unitSphere, mats.bread, {
+        position: [-0.48, 0.425, 0.352],
+        scale: [0.05, 0.032, 0.018],
+        outline: false,
       });
     }
-    const laundry = addLaundryLine(bakeryGroup, building);
+
+    // Tier 3: food shop frontage + taller oven chimney.
+    if (hasShopfront) {
+      appendBakeryShopfront(
+        bakeryGroup,
+        { makeBox, addMesh, addChimneyCrown, unitSphere },
+        mats,
+        showRoof
+      );
+    }
+
+    // Rising chimney smoke puffs (animated in update()).
+    const smokeOrigin = [
+      0.22,
+      hasShopfront ? 1.7 : 1.24,
+      -0.132,
+    ] as const;
+    let smoke: SmokePuff[] | undefined;
+    if (hasChimneySmoke) {
+      const smokeRoot = new THREE.Group();
+      smokeRoot.name = "bakery-smoke";
+      smokeRoot.userData.dynamic = true;
+      bakeryGroup.add(smokeRoot);
+      smoke = [];
+      for (let i = 0; i < 4; i += 1) {
+        const puff = addMesh(smokeRoot, bushSphere, mats.smoke, {
+          position: [smokeOrigin[0], smokeOrigin[1], smokeOrigin[2]],
+          scale: 0.001,
+          outline: false,
+          castShadow: false,
+          receiveShadow: false,
+        });
+        puff.userData.dynamic = true;
+        smoke.push({
+          mesh: puff,
+          phase: i / 4 + (building.paletteIndex % 5) * 0.06,
+        });
+      }
+    }
+    const laundry = hasLaundryLine
+      ? addLaundryLine(bakeryGroup, building)
+      : undefined;
 
     // A tiny barrel or crate beside the bakery doorstep.
-    if ((building.paletteIndex + building.x + building.z) % 2 === 0) {
-      addCrate(bakeryGroup, -0.32, 0.015, 0.385, 0.88);
-    } else {
-      addBarrel(bakeryGroup, -0.32, 0.015, 0.385, 0.9);
+    if (hasDoorstepProp) {
+      const doorstepProp =
+        (building.paletteIndex + building.x + building.z) % 2 === 0
+          ? addCrate(bakeryGroup, -0.32, 0.015, 0.385, 0.88)
+          : addBarrel(bakeryGroup, -0.32, 0.015, 0.385, 0.9);
+      doorstepProp.name = "bakery-doorstep-prop";
     }
 
     return {
@@ -3198,24 +3181,221 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       spin: null,
       spinSpeed: 0,
       smoke,
-      smokeOrigin,
+      smokeOrigin: hasChimneySmoke ? smokeOrigin : undefined,
       laundry,
     };
   };
 
-  const buildInn = (building: ResolvedBuilding): BuiltBuilding => {
-    const innGroup = new THREE.Group();
-    const heroCottage = createHeroCottage(stringHash(building.id), {
-      includeBase: false,
-      kit: heroKit,
-    });
-    heroCottage.group.scale.setScalar(0.86);
-    innGroup.add(heroCottage.group);
-    return { group: innGroup, spin: null, spinSpeed: 0, heroCottage };
+  const proceduralCivicDeps = (): ProceduralCivicDeps => ({
+    kit: heroKit,
+    tools: {
+      makeBox,
+      makePlank,
+      makeGableRoof,
+      makeCylinder,
+      makeCone,
+    },
+    mats,
+    roofFor,
+    addMesh,
+    addCrate,
+    nextSketchSeed,
+    wobbleGeometry,
+    geometryOwner,
+    unitSphere,
+    bushSphere,
+  });
+
+  const buildWorkshop = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const showStand = compositionHasAttachment(composition, "workshop-stand");
+    if (showStand) {
+      const group = new THREE.Group();
+      group.name = "live-workshop-tier1";
+      appendWorkshopStand(group, { makeBox }, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const group = new THREE.Group();
+    const isForge = compositionHasAttachment(composition, "workshop-forge");
+    group.name = isForge ? "live-workshop-tier3" : "live-workshop-tier2";
+    appendWorkshopBay(group, { makeBox }, mats, composition.tiers.roof);
+    if (isForge) {
+      appendWorkshopForge(
+        group,
+        { makeBox, addMesh, addChimneyCrown, unitSphere },
+        mats,
+        composition.tiers.roof
+      );
+      return {
+        group,
+        spin: null,
+        spinSpeed: 0,
+        smokeOrigin: WORKSHOP_FORGE_SMOKE_ORIGIN,
+      };
+    }
+    return { group, spin: null, spinSpeed: 0 };
   };
 
-  const buildLighthouse = (_building: ResolvedBuilding): BuiltBuilding => {
+  const buildBoathouse = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const showSlip = compositionHasAttachment(
+      composition,
+      "boathouse-slip-tier1"
+    );
+    if (showSlip) {
+      const group = new THREE.Group();
+      group.name = "live-boathouse-tier1";
+      appendBoathouseSlip(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const group = new THREE.Group();
+    const isShipyard = compositionHasAttachment(
+      composition,
+      "boathouse-shipyard"
+    );
+    group.name = isShipyard ? "live-boathouse-tier3" : "live-boathouse-tier2";
+    appendBoathouseShed(group, tools, mats, composition.tiers.roof);
+    if (isShipyard) {
+      appendBoathouseShipyard(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildMill = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const showGranary = compositionHasAttachment(composition, "mill-granary");
+    if (showGranary) {
+      const group = new THREE.Group();
+      group.name = "live-mill-tier1";
+      appendMillGranary(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const group = new THREE.Group();
+    const isGreat = compositionHasAttachment(composition, "mill-great");
+    group.name = isGreat ? "live-mill-tier3" : "live-mill-tier2";
+    appendMillWatermill(group, tools, mats, composition.tiers.roof);
+    const wheel = group.getObjectByName("mill-waterwheel") ?? null;
+    if (isGreat) {
+      appendMillGreat(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: wheel, spinSpeed: wheel ? 1.15 : 0 };
+  };
+
+  const buildSmokehouse = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, addMesh, addChimneyCrown, unitSphere };
+    const showRack = compositionHasAttachment(composition, "smokehouse-rack");
+    if (showRack) {
+      const group = new THREE.Group();
+      group.name = "live-smokehouse-tier1";
+      appendSmokehouseRack(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const group = new THREE.Group();
+    const isTower = compositionHasAttachment(composition, "smokehouse-tower");
+    group.name = isTower ? "live-smokehouse-tier3" : "live-smokehouse-tier2";
+    appendSmokehouseShed(group, tools, mats, composition.tiers.roof);
+    if (isTower) {
+      appendSmokehouseTower(group, tools, mats, composition.tiers.roof);
+    }
+    if (compositionHasAttachment(composition, "smokehouse-vent-smoke")) {
+      const smokeRoot = new THREE.Group();
+      smokeRoot.name = "smokehouse-smoke";
+      smokeRoot.userData.dynamic = true;
+      group.add(smokeRoot);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildKiln = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, addChimneyCrown, unitSphere };
+    const showPit = compositionHasAttachment(composition, "kiln-pit");
+    if (showPit) {
+      const group = new THREE.Group();
+      group.name = "live-kiln-tier1";
+      appendKilnPit(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const group = new THREE.Group();
+    const isBottle = compositionHasAttachment(composition, "kiln-bottle");
+    group.name = isBottle ? "live-kiln-tier3" : "live-kiln-tier2";
+    appendKilnBrick(group, tools, mats, composition.tiers.roof);
+    if (isBottle) {
+      appendKilnBottle(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildInn = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    // The live inn uses the same shared half-timber house as the cottage;
+    // the `inn` composition adds the always-on clock/bell landmark.
+    const house = createHalfTimberHouse({
+      seed: stringHash(building.id),
+      kit: heroKit,
+      composition,
+      housingTier: composition.housingTier ?? "cottage",
+      roofMaterial: heroKit.terracottaRoof,
+      porchSide: "right",
+      includeBase: false,
+      lifecycleDressing: false,
+      liveScale: true,
+      rootName: "live-inn",
+      mergeStatic: false,
+    });
+    // Welcoming stone stoop / threshold step projecting toward the road (+Z)
+    // so every cottage door reads clearly as an accessible entry.
+    makeBox(
+      house.group,
+      0.24,
+      0.036,
+      0.16,
+      mats.warmStone,
+      0,
+      0.018,
+      0.44,
+      { outline: true, edgeThreshold: 42 }
+    );
+    makeBox(
+      house.group,
+      0.16,
+      0.022,
+      0.09,
+      mats.stone,
+      0,
+      0.011,
+      0.54,
+      { outline: false }
+    );
+    return {
+      group: house.group,
+      spin: null,
+      spinSpeed: 0,
+      dynamicUpdate: (elapsed, duskFactor) =>
+        house.update(elapsed, duskFactor),
+    };
+  };
+  const buildLighthouse = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
     const lighthouseGroup = new THREE.Group();
+    const showRoof = composition.tiers.roof;
 
     // Rocky stone footing.
     makeCylinder(
@@ -3283,57 +3463,61 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         { outline: true }
       );
     }
-    // Glass lantern room + mullions.
+    const lantern = new THREE.Group();
+    lantern.name = "lighthouse-lantern";
+    lantern.position.set(0, 2.57, 0);
+    lighthouseGroup.add(lantern);
     makeCylinder(
-      lighthouseGroup,
+      lantern,
       0.135,
       0.155,
       0.26,
       10,
       mats.lanternGlass,
       0,
-      2.57,
+      0,
       0,
       { outline: true, edgeThreshold: 40 }
     );
     for (let i = 0; i < 4; i += 1) {
       const angle = (i / 4) * Math.PI * 2;
       makeBox(
-        lighthouseGroup,
+        lantern,
         0.024,
         0.26,
         0.024,
         mats.woodDark,
         Math.cos(angle) * 0.152,
-        2.57,
+        0,
         Math.sin(angle) * 0.152,
         { outline: true }
       );
     }
-    // Warm lamp core.
-    addMesh(lighthouseGroup, unitSphere, mats.window, {
-      position: [0, 2.57, 0],
+    addMesh(lantern, unitSphere, mats.window, {
+      position: [0, 0, 0],
       scale: 0.085,
       outline: false,
       castShadow: false,
     });
     // Lantern roof dome + finial.
-    makeCone(
-      lighthouseGroup,
-      0.24,
-      0.28,
-      10,
-      mats.roofTerracotta,
-      0,
-      2.83,
-      0,
-      { outline: true, edgeThreshold: 40 }
-    );
-    addMesh(lighthouseGroup, unitSphere, mats.ochre, {
-      position: [0, 2.985, 0],
-      scale: 0.035,
-      outline: false,
-    });
+    if (showRoof) {
+      makeCone(
+        lantern,
+        0.26,
+        0.32,
+        10,
+        mats.roofTerracotta,
+        0,
+        0.29,
+        0,
+        { outline: true, edgeThreshold: 40 }
+      );
+      addMesh(lantern, unitSphere, mats.ochre, {
+        position: [0, 0.475, 0],
+        scale: 0.035,
+        outline: false,
+      });
+    }
     // Round-arched door + slit windows following the taper.
     makeBox(lighthouseGroup, 0.14, 0.32, 0.045, mats.wood, 0, 0.35, 0.262, {
       outline: true,
@@ -3349,185 +3533,232 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     });
 
     // Gently rotating amber beams (opacity eases up at dusk in update()).
-    const beam = new THREE.Group();
-    beam.position.set(0, 2.57, 0);
-    beam.name = "lighthouse-beam";
-    lighthouseGroup.add(beam);
-    makeCone(beam, 0.15, 1.1, 8, mats.beam, 0.55, 0, 0, {
-      rotation: [0, 0, -Math.PI / 2],
-      outline: false,
-      castShadow: false,
-      receiveShadow: false,
-    });
-    makeCone(beam, 0.15, 1.1, 8, mats.beam, -0.55, 0, 0, {
-      rotation: [0, 0, Math.PI / 2],
-      outline: false,
-      castShadow: false,
-      receiveShadow: false,
-    });
+    let beam: THREE.Object3D | undefined;
+    if (compositionHasAttachment(composition, "lighthouse-beam")) {
+      const beamGroup = new THREE.Group();
+      beamGroup.position.set(0, 2.57, 0);
+      beamGroup.name = "lighthouse-beam";
+      beamGroup.userData.dynamic = true;
+      lighthouseGroup.add(beamGroup);
+      makeCone(beamGroup, 0.15, 1.1, 8, mats.beam, 0.55, 0, 0, {
+        rotation: [0, 0, -Math.PI / 2],
+        outline: false,
+        castShadow: false,
+        receiveShadow: false,
+      });
+      makeCone(beamGroup, 0.15, 1.1, 8, mats.beam, -0.55, 0, 0, {
+        rotation: [0, 0, Math.PI / 2],
+        outline: false,
+        castShadow: false,
+        receiveShadow: false,
+      });
+      beam = beamGroup;
+    }
 
     return { group: lighthouseGroup, spin: null, spinSpeed: 0, beam };
   };
 
-  const buildChapel = (building: ResolvedBuilding): BuiltBuilding => {
-    const chapelGroup = new THREE.Group();
-    const wall =
-      building.paletteIndex % 3 === 1 ? mats.warmStone : mats.cream;
-
-    // Battered stone plinth + long bowed plaster nave.
-    makeBox(chapelGroup, 0.74, 0.1, 0.86, mats.stone, 0, 0.05, 0, {
-      outline: true,
-      batter: 0.08,
-      belly: 0.025,
-    });
-    makeBox(chapelGroup, 0.66, 0.88, 0.78, wall, 0, 0.54, 0, {
-      outline: true,
-      batter: 0.055,
-      belly: 0.025,
-    });
-    // Stone corner buttresses.
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        makeBox(
-          chapelGroup,
-          0.075,
-          0.88,
-          0.075,
-          mats.stoneDark,
-          sx * 0.325,
-          0.54,
-          sz * 0.385,
-          {
-            outline: true,
-            batter: 0.08,
-            belly: 0.025,
-            rotation: [sz * 0.014, 0, sx * sz * 0.022],
-          }
-        );
-      }
+  const buildChapel = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 3;
+    if (tradeTier === 1) {
+      const group = new THREE.Group();
+      group.name = "live-chapel-tier1";
+      appendChapelShrine(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
     }
-    // Steep slate-blue pitched roof.
-    makeGableRoof(chapelGroup, 0.9, 0.72, 0.92, mats.slate, 0, 0.98, 0);
-
-    // Tall front bell tower with dark niche, bronze bell and crowning spire.
-    makeBox(chapelGroup, 0.26, 1.635, 0.2, mats.stone, 0, 0.9025, 0.39, {
-      outline: true,
-    });
-    makeBox(chapelGroup, 0.13, 0.18, 0.03, mats.woodDark, 0, 1.5, 0.495, {
-      outline: true,
-    });
-    addMesh(chapelGroup, unitSphere, mats.ochre, {
-      position: [0, 1.49, 0.512],
-      scale: [0.05, 0.056, 0.035],
-      outline: false,
-    });
-    makeCone(chapelGroup, 0.19, 0.32, 8, mats.slate, 0, 1.87, 0.39, {
-      outline: true,
-      edgeThreshold: 40,
-    });
-    addMesh(chapelGroup, unitSphere, mats.ochre, {
-      position: [0, 2.05, 0.39],
-      scale: 0.027,
-      outline: false,
-    });
-
-    // Warm arched front door.
-    makeArchPanel(
-      chapelGroup,
-      0.2,
-      0.4,
-      0.035,
-      mats.wood,
-      -0.225,
-      0.1,
-      0.405
-    );
-    addMesh(chapelGroup, unitSphere, mats.ochre, {
-      position: [-0.175, 0.25, 0.432],
-      scale: 0.014,
-      outline: false,
-    });
-    // Warm arched windows beside the door + in two tiers along both sides.
-    makeArchPanel(
-      chapelGroup,
-      0.13,
-      0.28,
-      0.03,
-      mats.window,
-      0.22,
-      0.3,
-      0.4
-    );
-    for (const windowY of [0.3, 0.64]) {
-      for (const sx of [-0.335, 0.335]) {
-        for (const sz of [-0.17, 0.17]) {
-          makeArchPanel(
-            chapelGroup,
-            0.12,
-            0.24,
-            0.03,
-            mats.window,
-            sx,
-            windowY,
-            sz,
-            Math.PI / 2
-          );
-        }
-      }
-    }
-    // Small round vestry window on the back gable.
-    makeArchPanel(
-      chapelGroup,
-      0.1,
-      0.18,
-      0.03,
-      mats.window,
-      0,
-      0.46,
-      -0.4,
-      Math.PI
-    );
-
-    return { group: chapelGroup, spin: null, spinSpeed: 0 };
+    const group = new THREE.Group();
+    const isSteeple = tradeTier === 3;
+    group.name = isSteeple ? "live-chapel-tier3" : "live-chapel-tier2";
+    appendChapelHall(group, tools, mats, composition.tiers.roof);
+    const steepleGroup = new THREE.Group();
+    steepleGroup.name = "chapel-steeple";
+    // Keep the steeple subtree intact across static merging so landmark bounds
+    // remain measurable on the mounted chapel.
+    steepleGroup.userData.dynamic = true;
+    appendChapelSteeple(steepleGroup, tools, mats, composition.tiers.roof);
+    group.add(steepleGroup);
+    return { group, spin: null, spinSpeed: 0 };
   };
 
-  const buildBuilding = (building: ResolvedBuilding): BuiltBuilding => {
-    let built: BuiltBuilding;
-    switch (building.kind) {
-      case "cottage":
-        built = buildCottage(building);
-        break;
-      case "tower":
-        built = buildTower(building);
-        break;
-      case "windmill":
-        built = buildWindmill(building);
-        break;
-      case "market":
-        built = buildMarket(building);
-        break;
-      case "bridge":
-        built = buildBridge(building);
-        break;
-      case "dock":
-        built = buildDock(building);
-        break;
-      case "bakery":
-        built = buildBakery(building);
-        break;
-      case "inn":
-        built = buildInn(building);
-        break;
-      case "lighthouse":
-        built = buildLighthouse(building);
-        break;
-      case "chapel":
-        built = buildChapel(building);
-        break;
-      default:
-        built = buildCottage(building);
-        break;
+  const buildGatehouse = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const group = new THREE.Group();
+    if (tradeTier === 1) {
+      group.name = "live-gatehouse-tier1";
+      appendGatehouseBarrier(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
     }
+    const isKeep = tradeTier === 3;
+    group.name = isKeep ? "live-gatehouse-tier3" : "live-gatehouse-tier2";
+    appendGatehouseArch(group, tools, mats, composition.tiers.roof);
+    if (isKeep) {
+      appendGatehouseKeep(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildGreenhouse = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const group = new THREE.Group();
+    if (tradeTier === 1) {
+      group.name = "live-greenhouse-tier1";
+      appendGreenhouseBed(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const isConservatory = tradeTier === 3;
+    group.name = isConservatory
+      ? "live-greenhouse-tier3"
+      : "live-greenhouse-tier2";
+    appendGreenhouseGlass(group, tools, mats, composition.tiers.roof);
+    if (isConservatory) {
+      appendGreenhouseConservatory(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildObservatory = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const group = new THREE.Group();
+    if (tradeTier === 1) {
+      group.name = "live-observatory-tier1";
+      appendObservatorySundial(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const isDome = tradeTier === 3;
+    group.name = isDome ? "live-observatory-tier3" : "live-observatory-tier2";
+    appendObservatoryTower(group, tools, mats, composition.tiers.roof);
+    if (isDome) {
+      appendObservatoryDome(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildTownHall = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const group = new THREE.Group();
+    if (tradeTier === 1) {
+      group.name = "live-townHall-tier1";
+      appendTownHallPost(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const isClocktower = tradeTier === 3;
+    group.name = isClocktower ? "live-townHall-tier3" : "live-townHall-tier2";
+    appendTownHallGuildhall(group, tools, mats, composition.tiers.roof);
+    if (isClocktower) {
+      appendTownHallClocktower(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildWeaver = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const group = new THREE.Group();
+    if (tradeTier === 1) {
+      group.name = "live-weaver-tier1";
+      appendWeaverLoom(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const isGuild = tradeTier === 3;
+    group.name = isGuild ? "live-weaver-tier3" : "live-weaver-tier2";
+    appendWeaverDyeShed(group, tools, mats, composition.tiers.roof);
+    if (isGuild) {
+      appendWeaverGuild(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  const buildWell = (
+    _building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const tools = { makeBox, makeCylinder, addMesh, unitSphere };
+    const tradeTier = composition.tradeTier ?? 2;
+    const group = new THREE.Group();
+    if (tradeTier === 1) {
+      group.name = "live-well-tier1";
+      appendWellStone(group, tools, mats);
+      return { group, spin: null, spinSpeed: 0 };
+    }
+    const isBathhouse = tradeTier === 3;
+    group.name = isBathhouse ? "live-well-tier3" : "live-well-tier2";
+    appendWellHouse(group, tools, mats, composition.tiers.roof);
+    if (isBathhouse) {
+      appendWellBathhouse(group, tools, mats, composition.tiers.roof);
+    }
+    return { group, spin: null, spinSpeed: 0 };
+  };
+
+  type LiveBuildingBuilder = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ) => BuiltBuilding;
+
+  // Exhaustive registry-owned builder table: adding a BuildingKind with a new
+  // liveBuilder id fails typecheck here until its live builder is supplied.
+  const liveBuildingBuilders: Record<
+    BuildingLiveBuilderId,
+    LiveBuildingBuilder
+  > = {
+    liveCottage: buildCottage,
+    liveTower: buildTower,
+    liveWindmill: buildWindmill,
+    liveMarket: buildMarket,
+    liveBridge: buildBridge,
+    liveDock: buildDock,
+    liveBakery: buildBakery,
+    liveInn: buildInn,
+    liveLighthouse: buildLighthouse,
+    liveChapel: buildChapel,
+    liveWorkshop: buildWorkshop,
+    liveBoathouse: buildBoathouse,
+    liveMill: buildMill,
+    liveSmokehouse: buildSmokehouse,
+    liveKiln: buildKiln,
+    liveGatehouse: buildGatehouse,
+    liveGreenhouse: buildGreenhouse,
+    liveObservatory: buildObservatory,
+    liveTownHall: buildTownHall,
+    liveWeaver: buildWeaver,
+    liveWell: buildWell,
+  };
+
+  const buildBuilding = (
+    building: ResolvedBuilding,
+    composition: BuildingComposition
+  ): BuiltBuilding => {
+    const definition = BUILDING_DEFINITIONS[building.kind];
+    // Builders receive the actual live lifecycle/season composition (wear
+    // stays on overlays/living paint) and gate identity/dressing sockets from
+    // it. Discrete lifecycle changes rebuild the base; wear deltas only update
+    // the overlays in applyBuildingVisual().
+    const built = liveBuildingBuilders[definition.liveBuilder](
+      building,
+      composition
+    );
     // Subtle deterministic settle/tilt so no two houses stand at attention.
     const tiltRand = mulberry32(
       (stringHash(building.id) ^ Math.imul(building.paletteIndex + 1, 2654435761)) >>>
@@ -3535,6 +3766,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     );
     built.group.rotation.x = (tiltRand() - 0.5) * 0.044;
     built.group.rotation.z = (tiltRand() - 0.5) * 0.044;
+    // Collapse static meshes/ink per shared material and mark the result as a
+    // reusable template for the shared cross-building batch. Dynamic subtrees
+    // (smoke, clock cage, laundry) are left intact and marked dynamic.
+    mergeOwned(built.group);
+    markBuildingStaticTemplate(built.group);
     return built;
   };
 
@@ -3605,13 +3841,6 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
   type FoliageRole = 0 | 1 | 2;
 
-  const foliageMaterial = (role: FoliageRole): THREE.Material =>
-    role === 0
-      ? mats.foliageDeep
-      : role === 1
-        ? mats.foliageShade
-        : mats.foliageLit;
-
   const addFoliageClump = (
     tree: THREE.Group,
     rand: () => number,
@@ -3627,7 +3856,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         ? canopyGeosLow
         : canopyGeos;
     const geometry = pool[Math.floor(rand() * pool.length) % pool.length]!;
-    return addMesh(tree, geometry, foliageMaterial(role), {
+    const mesh = addMesh(tree, geometry, mats.foliage, {
       position,
       rotation: [
         (rand() - 0.5) * 0.46,
@@ -3636,7 +3865,71 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       ],
       scale,
       outline: false,
+      // Only close, full-detail foliage casts into the shadow map; coarse
+      // outer-ring clumps and feathery sprays are tiny at camera distance.
+      castShadow: !lowDetail && !useSpray,
     });
+    mesh.userData["foliageRole"] = role / 2;
+    return mesh;
+  };
+
+  const disableCastShadow = (root: THREE.Object3D): void => {
+    root.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.isMesh === true) mesh.castShadow = false;
+    });
+  };
+
+  /**
+   * Full-detail tree canopies keep their visible hand-drawn lobes but cast
+   * shadows from coarse low-poly proxies on the shadow-only layer. Each tree
+   * still draws one proxy batch, inheriting its sway transform.
+   */
+  const installFoliageShadowProxy = (tree: THREE.Group): void => {
+    const proxyGroup = new THREE.Group();
+    proxyGroup.name = "tree-shadow-proxy";
+    tree.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (
+        mesh.isMesh !== true ||
+        mesh.parent !== tree ||
+        mesh.material !== mats.foliage
+      ) {
+        return;
+      }
+      const geometry: THREE.BufferGeometry = mesh.geometry;
+      const canopyIndex = (
+        canopyGeos as readonly THREE.BufferGeometry[]
+      ).indexOf(geometry);
+      let proxyGeometry: THREE.BufferGeometry | null = null;
+      if (canopyIndex >= 0) {
+        proxyGeometry =
+          (canopyGeosLow[canopyIndex % canopyGeosLow.length] as
+            | THREE.BufferGeometry
+            | undefined) ?? null;
+      } else if (
+        (canopySprayGeos as readonly THREE.BufferGeometry[]).includes(geometry)
+      ) {
+        proxyGeometry =
+          (canopyGeosLow[0] as THREE.BufferGeometry | undefined) ?? null;
+      } else if ((geometry as THREE.BufferGeometry) === unitCone) {
+        proxyGeometry = geometry;
+      }
+      if (!proxyGeometry) return;
+      const proxy = new THREE.Mesh(proxyGeometry, mats.trunk);
+      proxy.position.copy(mesh.position);
+      proxy.quaternion.copy(mesh.quaternion);
+      proxy.scale.copy(mesh.scale);
+      proxy.castShadow = true;
+      proxy.receiveShadow = false;
+      proxyGroup.add(proxy);
+      mesh.castShadow = false;
+    });
+    if (proxyGroup.children.length === 0) return;
+    mergeOwned(proxyGroup);
+    markVillageShadowProxy(proxyGroup);
+    proxyGroup.userData.dynamic = true;
+    tree.add(proxyGroup);
   };
 
   const buildShrub = (rand: () => number, lowDetail = false): THREE.Group => {
@@ -3690,6 +3983,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         });
       }
     }
+    disableCastShadow(shrub);
     return shrub;
   };
 
@@ -3728,6 +4022,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       addFoliageClump(tree, rand, 2, [0.03, 0.88, 0.02], [0.16, 0.11, 0.15], true);
       addFoliageClump(tree, rand, 1, [0.26, 0.55, 0.08], [0.1, 0.19, 0.1], true);
       addFoliageClump(tree, rand, 1, [-0.23, 0.54, -0.08], [0.09, 0.17, 0.09], true);
+      disableCastShadow(tree);
       return tree;
     }
 
@@ -3800,6 +4095,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         true
       );
     }
+    installFoliageShadowProxy(tree);
     return tree;
   };
 
@@ -3838,7 +4134,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       offsetX: number,
       offsetZ: number
     ): void => {
-      addMesh(tree, unitCone, foliageMaterial(role), {
+      const tier = addMesh(tree, unitCone, mats.foliage, {
         position: [offsetX, y, offsetZ],
         rotation: [
           (rand() - 0.5) * 0.14,
@@ -3848,11 +4144,13 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         scale: [radius, height, radius],
         outline: false,
       });
+      tier.userData["foliageRole"] = role / 2;
     };
     if (lowDetail) {
       addTier(0, 0.55, 0.23, 0.32, -0.015, 0.01);
       addTier(1, 0.8, 0.17, 0.28, 0.02, -0.015);
       addTier(2, 1.02, 0.1, 0.24, 0, 0.015);
+      disableCastShadow(tree);
       return tree;
     }
     addTier(0, 0.48, 0.25, 0.32, -0.02, 0.015);
@@ -3863,6 +4161,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     // Asymmetric branch pads breaking the cone outline.
     addFoliageClump(tree, rand, 1, [0.17, 0.56, 0.08], [0.11, 0.07, 0.1]);
     addFoliageClump(tree, rand, 2, [-0.13, 0.74, -0.06], [0.1, 0.07, 0.09]);
+    installFoliageShadowProxy(tree);
     return tree;
   };
 
@@ -3902,6 +4201,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       addFoliageClump(tree, rand, 2, [crownX + 0.07, 0.93, crownZ - 0.02], [0.17, 0.13, 0.16], true);
       addFoliageClump(tree, rand, 2, [crownX - 0.09, 0.95, crownZ + 0.06], [0.13, 0.1, 0.13], true);
       addFoliageClump(tree, rand, 1, [crownX + 0.25, 0.64, crownZ + 0.1], [0.12, 0.13, 0.12], true);
+      disableCastShadow(tree);
       return tree;
     }
     // Deep inner crown mass, offset to break the lollipop symmetry.
@@ -3972,6 +4272,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         true
       );
     }
+    installFoliageShadowProxy(tree);
     return tree;
   };
 
@@ -3982,7 +4283,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     const size = state.size;
     const phase = terrainPhase(state.seed);
     const seed = state.seed;
+    const terrainProfile = terrainProfileFor(state);
     const offset = ((size - 1) * TILE_SIZE) / 2;
+    const heightField = getTerrainHeightField(state);
+    const heightAt = (gx: number, gz: number): number =>
+      sampleTerrainHeightFromField(heightField, state, gx, gz);
 
     // Per-cell target heights and colors for the smooth heightfield.
     const cellCount = size * size;
@@ -4026,7 +4331,13 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         const cell: TerrainCell | undefined = state.terrain[z]?.[x];
         const kind: TerrainKind = cell?.kind ?? "meadow";
         cellKinds[index] = kind;
-        cellHeights[index] = terrainCellHeight(kind, x, z, phase);
+        cellHeights[index] = terrainCellHeight(
+          kind,
+          x,
+          z,
+          phase,
+          terrainProfile.hillHeight
+        );
         if (kind === "water") {
           colorScratch
             .copy(waterLit)
@@ -4040,7 +4351,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             .copy(bankLit)
             .lerp(bankShade, bankWash)
             .lerp(wetSandColor, 0.18 + bankWash * 0.12);
-        } else if (kind === "hill") {
+        } else if (kind === "hill" || kind === "cliff") {
           const hillWash = terrainWashFbm(
             x * 0.24 + 2.1,
             z * 0.24 - 1.4,
@@ -4129,7 +4440,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           colorR += weight * cellColors[index * 3]!;
           colorG += weight * cellColors[index * 3 + 1]!;
           colorB += weight * cellColors[index * 3 + 2]!;
-          if (kind === "hill") {
+          if (kind === "hill" || kind === "cliff") {
             hillWeight += weight;
             hillHeightSum += weight * cellHeight;
             landWeightSum += weight;
@@ -4150,6 +4461,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         }
       }
 
+      let evaluatedHeight = MEADOW_CELL_HEIGHT;
       if (weightSum > 0) {
         const sample = evaluateTerrainVertexHeight(
           {
@@ -4166,8 +4478,10 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           },
           vx,
           vz,
-          phase
+          phase,
+          terrainProfile
         );
+        evaluatedHeight = sample.height;
         position.setY(i, sample.height);
         vertexColors[i * 3] = colorR / weightSum;
         vertexColors[i * 3 + 1] = colorG / weightSum;
@@ -4198,7 +4512,26 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         hillBlends[i] = 0;
         dampMasks[i] = 0;
       }
+      // Seed the shared heightfield cache from the vertices we just evaluated
+      // so ground placement / overlays never re-run the Gaussian kernel loop.
+      if (!heightField.complete) {
+        const ix = Math.round(
+          (vx / TILE_SIZE + offset + 0.5) * TERRAIN_MESH_SEGMENTS_PER_TILE
+        );
+        const iz = Math.round(
+          (vz / TILE_SIZE + offset + 0.5) * TERRAIN_MESH_SEGMENTS_PER_TILE
+        );
+        if (
+          ix >= 0 &&
+          iz >= 0 &&
+          ix < heightField.cols &&
+          iz < heightField.cols
+        ) {
+          heightField.heights[iz * heightField.cols + ix] = evaluatedHeight;
+        }
+      }
     }
+    heightField.complete = true;
     position.needsUpdate = true;
     terrainGeo.computeVertexNormals();
 
@@ -4348,16 +4681,21 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
     const terrainMesh = new THREE.Mesh(terrainGeo, mats.terrain);
     terrainMesh.name = "village-island-surface";
-    terrainMesh.castShadow = true;
+    // The sculpted island receives shadows from buildings/trees but does not
+    // need to be drawn a second time into the shadow map: its slope shading is
+    // already baked into vertex colors, and skipping the shadow pass saves the
+    // single largest shadow-mesh triangle block in the scene.
+    terrainMesh.castShadow = false;
     terrainMesh.receiveShadow = true;
     terrainGroup.add(terrainMesh);
 
-    // Continuous shimmering water plane.
+    // Continuous shimmering water plane. The water look is entirely in the
+    // fragment shader (no vertex displacement), so a single quad is enough.
     const waterGeo = new THREE.PlaneGeometry(
       size * TILE_SIZE * 1.02,
       size * TILE_SIZE * 1.02,
-      size * 2,
-      size * 2
+      1,
+      1
     );
     waterGeo.rotateX(-Math.PI / 2);
     geometryOwner.set(waterGeo, "owned");
@@ -4369,6 +4707,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     });
     waterMesh.name = "village-water-plane";
     waterMesh.renderOrder = 1;
+    waterMesh.userData.dynamic = true;
 
     // --- Organic shoreline dressing: foam, boulders, reeds ----
     const cardinals: ReadonlyArray<readonly [number, number]> = [
@@ -4731,24 +5070,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
               waterPoint.z + flowZ * advance + crossZ * lateral;
             const halfLength = 0.14 + rand() * 0.22;
             const halfWidth = 0.014 + rand() * 0.012;
-            const streak = addMesh(
-              terrainGroup,
-              foamStreakGeo,
-              mats.current,
-              {
-                position: [streakX, WATER_PLANE_Y + 0.016 + i * 0.002, streakZ],
-                rotation: [0, -streakAngle, 0],
-                scale: [halfLength, 1, halfWidth],
-                outline: false,
-                castShadow: false,
-                receiveShadow: false,
-              }
-            );
-            streak.renderOrder = 2;
             brookCurrents.push({
-              object: streak,
               originX: streakX,
+              originY: WATER_PLANE_Y + 0.016 + i * 0.002,
               originZ: streakZ,
+              rotationY: -streakAngle,
               flowX,
               flowZ,
               phase: hashCell(x, z, state.seed, 0x111 + i * 17),
@@ -4786,8 +5112,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             stoneRoll < 0.35
               ? mats.mossRock
               : stoneRoll < 0.7
-                ? mats.stoneDark
-                : mats.stone;
+                ? mats.riverStoneDark
+                : mats.riverStone;
           addMesh(terrainGroup, rockGeo, stoneMat, {
             position: [stoneX, WATER_PLANE_Y - sy * 0.35, stoneZ],
             rotation: [0, rand() * Math.PI * 2, 0],
@@ -4832,7 +5158,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         for (let dirIndex = 0; dirIndex < cardinals.length; dirIndex += 1) {
           const dir = cardinals[dirIndex]!;
           const neighborKind = kindAt(x + dir[0], z + dir[1]);
-          if (neighborKind !== "hill") continue;
+          if (neighborKind !== "cliff") continue;
           const rand = cellRand(x, z, state.seed, 0x202 + dirIndex * 17);
           const tangentX = -dir[1];
           const tangentZ = dir[0];
@@ -4849,7 +5175,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             addMesh(
               terrainGroup,
               rockGeo,
-              rand() < 0.55 ? mats.mossRock : mats.stoneDark,
+              rand() < 0.55 ? mats.mossRock : mats.riverStoneDark,
               {
                 position: [rockX, WATER_PLANE_Y + sy * 0.35, rockZ],
                 rotation: [0, rand() * Math.PI * 2, 0],
@@ -4897,15 +5223,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             roll < 0.38
               ? mats.mossRock
               : roll < 0.72
-                ? mats.stoneDark
-                : mats.stone;
+                ? mats.riverStoneDark
+                : mats.riverStone;
           const bx0 = bx;
           const bz0 = bz;
-          const boulderY = sampleTerrainHeight(
-            state,
-            bx0 + offset,
-            bz0 + offset
-          );
+          const boulderY = heightAt(bx0 + offset, bz0 + offset);
           addMesh(terrainGroup, rockGeo, rockMat, {
             position: [bx0, boulderY + sy * 0.45, bz0],
             rotation: [0, rand() * Math.PI * 2, 0],
@@ -5029,7 +5351,11 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             ? 0.85
             : -0.1;
       }
-      if (species === "pine") return candidate.kind === "hill" ? 1.25 : -0.35;
+      if (species === "pine") {
+        return candidate.kind === "hill" || candidate.kind === "cliff"
+          ? 1.25
+          : -0.35;
+      }
       return candidate.kind === "meadow" ? 0.55 : 0.35;
     };
 
@@ -5041,11 +5367,15 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       for (let x = 0; x < size; x += 1) {
         const cell = state.terrain[z]?.[x];
         if (!cell) continue;
-        if (cell.kind !== "hill" && cell.kind !== "meadow") continue;
+        if (
+          cell.kind !== "hill" &&
+          cell.kind !== "cliff" &&
+          cell.kind !== "meadow"
+        ) {
+          continue;
+        }
         const centerDist = Math.hypot(x - center, z - center);
         if (centerDist <= gladeRadius) continue;
-        if (occupiedNear(x, z, 2)) continue;
-        if (hasPlantedNear(x, z, 1)) continue;
         const nearWater = hasBrookWaterNear(x, z, 2);
         // Coherent copse noise clusters trees on hill crowns and brook bends.
         const cluster =
@@ -5054,7 +5384,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         const outerFrame = Math.max(0, centerDist - 5.2) * 0.2;
         const jitter = hashCell(x, z, state.seed, 0x401);
         const baseScore =
-          (cell.kind === "hill" ? 0.55 : 0) +
+          ((cell.kind === "hill" || cell.kind === "cliff") ? 0.55 : 0) +
           (nearWater ? 0.35 : 0) +
           cluster * 0.85 +
           outerFrame +
@@ -5122,6 +5452,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         }
       }
       if (blocked) continue;
+      if (occupiedNear(candidate.x, candidate.z, 2)) continue;
+      if (hasPlantedNear(candidate.x, candidate.z, 1)) continue;
       placedWild.push({
         species: candidate.species,
         x: candidate.x,
@@ -5132,7 +5464,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
     for (const item of placedWild) {
       const [px, , pz] = gridToWorld(item.x, item.z, size, 0);
-      const py = sampleTerrainHeight(state, item.x, item.z);
+      const py = heightAt(item.x, item.z);
       const propRand = cellRand(item.x, item.z, state.seed, 0x501);
       const swayRand = cellRand(item.x, item.z, state.seed, 0x502);
       // Outer-ring woodland uses fewer, coarser painted clumps.
@@ -5141,6 +5473,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         // Flowering wild shrub tucked along outer bends.
         const shrub = buildShrub(propRand, lowDetail);
         shrub.position.set(px, py, pz);
+        mergeOwned(shrub);
+        shrub.userData.dynamic = true;
         terrainGroup.add(shrub);
         addSway(
           shrub,
@@ -5186,6 +5520,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         );
       }
       tree.position.set(px, py, pz);
+      mergeOwned(tree);
+      tree.userData.dynamic = true;
       terrainGroup.add(tree);
       treeCells.push(`${item.x},${item.z}`);
     }
@@ -5203,15 +5539,15 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         if (!cell) continue;
         const [px, , pz] = gridToWorld(treeX, treeZ, size, 0);
         const py =
-          cell.kind === "water"
-            ? 0
-            : sampleTerrainHeight(state, treeX, treeZ);
+          cell.kind === "water" ? 0 : heightAt(treeX, treeZ);
         const propRand = cellRand(treeX, treeZ, state.seed, 0x601);
         const swayRand = cellRand(treeX, treeZ, state.seed, 0x602);
         const plantSpeciesRoll = hashCell(treeX, treeZ, state.seed, 0x603);
         const tree =
           plantSpeciesRoll < 0.5 ? buildOak(propRand) : buildPine(propRand);
         tree.position.set(px, py, pz);
+        mergeOwned(tree);
+        tree.userData.dynamic = true;
         terrainGroup.add(tree);
         treeCells.push(`${treeX},${treeZ}`);
         addSway(
@@ -5224,6 +5560,15 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     }
 
     // --- Seasonal dressing (bloom flowers, high-water reeds/wet sheen, winter frost & bare twigs) ---
+    const gardenPlacementCells = new Set<string>();
+    for (const placement of state.placements ?? []) {
+      if (placement.kind !== "garden") continue;
+      for (const cell of placement.cells) {
+        gardenPlacementCells.add(`${cell.x},${cell.z}`);
+      }
+    }
+    const reservedCropBeds =
+      gardenPlacementCells.size > 0 ? gardenPlacementCells : null;
     const bloomRoot = new THREE.Group();
     bloomRoot.name = "season-bloom-dressing";
     bloomRoot.userData.dynamic = true;
@@ -5235,20 +5580,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     winterRoot.userData.dynamic = true;
     terrainGroup.add(bloomRoot, highWaterRoot, winterRoot);
 
-    const bloomDecor: SeasonalEntry[] = [];
-    const highWaterDecor: SeasonalEntry[] = [];
-    const winterDecor: SeasonalEntry[] = [];
-    const recordDecor = (
-      list: SeasonalEntry[],
-      object: THREE.Object3D
-    ): void => {
-      list.push({
-        object,
-        sx: object.scale.x,
-        sy: object.scale.y,
-        sz: object.scale.z,
-      });
-    };
+    const bloomBuilders = new Map<string, SeasonalBatchBuilder>();
+    const highWaterBuilders = new Map<string, SeasonalBatchBuilder>();
+    const winterBuilders = new Map<string, SeasonalBatchBuilder>();
 
     const cardinalDirs: ReadonlyArray<readonly [number, number]> = [
       [1, 0],
@@ -5272,12 +5606,14 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         const occupied = occupiedNear(x, z, 0);
         const worldPos = gridPoint(x, z, size, 0);
         const surfaceY =
-          cell.kind === "water"
-            ? WATER_PLANE_Y
-            : sampleTerrainHeight(state, x, z);
+          cell.kind === "water" ? WATER_PLANE_Y : heightAt(x, z);
 
+        // Animated beds are omitted from the static garden mesh list.
+        // Reserve their footprint so seasonal flowers cannot cover the crops.
+        const cropBed = reservedCropBeds?.has(cellKey) ?? false;
         // Bloom wildflower clusters on open meadow and bank cells.
         if (
+          !cropBed &&
           !occupied &&
           !planted &&
           (cell.kind === "meadow" || cell.kind === "bank")
@@ -5293,42 +5629,90 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           if (bloomRoll < bloomChance) {
             const cluster = new THREE.Group();
             cluster.name = "season-bloom-cluster";
-            cluster.position.set(worldPos.x, surfaceY + 0.012, worldPos.z);
+            cluster.position.set(worldPos.x, surfaceY + 0.004, worldPos.z);
             const rand = cellRand(x, z, state.seed, 0x711);
-            const count = 3 + Math.floor(rand() * 4);
-            for (let i = 0; i < count; i += 1) {
-              const angle = rand() * Math.PI * 2;
-              const radius = 0.05 + rand() * 0.22;
-              const fx = Math.cos(angle) * radius;
-              const fz = Math.sin(angle) * radius;
-              const h = 0.1 + rand() * 0.13;
+            // Organic watercolor wildflower drift: no round cushion disc —
+            // blossoms and slender angled grass blades root straight into the
+            // painted meadow wash so the patch dissolves softly from afar.
+            const driftAngle = rand() * Math.PI * 2;
+            const driftCos = Math.cos(driftAngle);
+            const driftSin = Math.sin(driftAngle);
+            const bladeCount = 3 + Math.floor(rand() * 3);
+            for (let i = 0; i < bladeCount; i += 1) {
+              const along = (rand() - 0.5) * 0.58;
+              const across = (rand() - 0.5) * 0.32;
+              const bx = along * driftCos - across * driftSin;
+              const bz = along * driftSin + across * driftCos;
+              const bh = 0.04 + rand() * 0.035;
               addMesh(cluster, stemGeo, mats.stem, {
-                position: [fx, h * 0.5, fz],
-                scale: [1, h / 0.16, 1],
+                position: [bx, bh * 0.42, bz],
+                scale: [1.0, bh / 0.16, 1.0],
                 rotation: [
-                  (rand() - 0.5) * 0.2,
-                  0,
-                  (rand() - 0.5) * 0.2,
+                  (rand() - 0.5) * 0.48,
+                  rand() * Math.PI * 2,
+                  (rand() - 0.5) * 0.48,
                 ],
                 outline: false,
                 castShadow: false,
                 receiveShadow: false,
               });
-              addMesh(
-                cluster,
-                flowerGeo,
-                bloomFlowerMats[(i + x + z) % bloomFlowerMats.length]!,
-                {
-                  position: [fx, h + 0.012, fz],
-                  scale: 0.42 + rand() * 0.28,
-                  outline: false,
-                  castShadow: false,
-                  receiveShadow: false,
-                }
-              );
             }
-            bloomRoot.add(cluster);
-            recordDecor(bloomDecor, cluster);
+            // Pick one dominant and one accent hue per patch so each drift
+            // reads like a cohesive watercolor wash from the overview camera.
+            const primaryMat =
+              bloomFlowerMats[(x * 3 + z * 5) % bloomFlowerMats.length]!;
+            const accentMat =
+              bloomFlowerMats[(x * 3 + z * 5 + 1) % bloomFlowerMats.length]!;
+            const count = 8 + Math.floor(rand() * 6);
+            for (let i = 0; i < count; i += 1) {
+              // Elongated oval scatter with trailing outer blooms so there is
+              // no circular boundary.
+              const t = rand();
+              const along = (t - 0.5) * 0.72 + (rand() - 0.5) * 0.12;
+              const spread = (1 - Math.abs(t - 0.5) * 1.4) * 0.28 + 0.08;
+              const across = (rand() - 0.5) * 2 * spread;
+              const fx = along * driftCos - across * driftSin;
+              const fz = along * driftSin + across * driftCos;
+              const h = 0.045 + rand() * 0.075;
+              const isFocal = i < 3;
+              const flowerMat =
+                i % 3 === 0 ? accentMat : primaryMat;
+              addMesh(cluster, stemGeo, mats.stem, {
+                position: [fx, h * 0.5, fz],
+                scale: [0.9, h / 0.16, 0.9],
+                rotation: [
+                  (rand() - 0.5) * 0.34,
+                  0,
+                  (rand() - 0.5) * 0.34,
+                ],
+                outline: false,
+                castShadow: false,
+                receiveShadow: false,
+              });
+              addMesh(cluster, flowerGeo, flowerMat, {
+                position: [fx, h + 0.014, fz],
+                scale: isFocal
+                  ? [
+                      0.95 + rand() * 0.45,
+                      0.5 + rand() * 0.22,
+                      0.95 + rand() * 0.45,
+                    ]
+                  : [
+                      0.55 + rand() * 0.35,
+                      0.38 + rand() * 0.18,
+                      0.55 + rand() * 0.35,
+                    ],
+                rotation: [
+                  (rand() - 0.5) * 0.25,
+                  rand() * Math.PI * 2,
+                  (rand() - 0.5) * 0.25,
+                ],
+                outline: false,
+                castShadow: false,
+                receiveShadow: false,
+              });
+            }
+            recordSeasonalCluster(bloomBuilders, cluster);
           }
         }
 
@@ -5386,7 +5770,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
               sheen.name = "season-wet-sheen";
               sheen.renderOrder = 2;
               sheen.visible = false;
-              recordDecor(highWaterDecor, sheen);
+              highWaterRoot.remove(sheen);
+              recordSeasonalMesh(highWaterBuilders, sheen);
             }
           }
         }
@@ -5397,11 +5782,16 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           !planted &&
           (cell.kind === "meadow" ||
             cell.kind === "bank" ||
-            cell.kind === "hill")
+            cell.kind === "hill" ||
+            cell.kind === "cliff")
         ) {
           const frostRoll = hashCell(x, z, state.seed, 0x740);
           const frostChance =
-            cell.kind === "hill" ? 0.28 : cell.kind === "meadow" ? 0.17 : 0.12;
+            cell.kind === "hill" || cell.kind === "cliff"
+              ? 0.28
+              : cell.kind === "meadow"
+                ? 0.17
+                : 0.12;
           if (frostRoll < frostChance) {
             const rand = cellRand(x, z, state.seed, 0x741);
             const drift = new THREE.Group();
@@ -5432,9 +5822,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
                 }
               );
             }
-            winterRoot.add(drift);
-            drift.visible = false;
-            recordDecor(winterDecor, drift);
+            recordSeasonalCluster(winterBuilders, drift);
           }
 
           const twigRoll = hashCell(x, z, state.seed, 0x750);
@@ -5464,19 +5852,51 @@ export function createVillageMeshLayer(): VillageMeshLayer {
                 receiveShadow: false,
               });
             }
-            winterRoot.add(twigs);
-            twigs.visible = false;
-            recordDecor(winterDecor, twigs);
+            recordSeasonalCluster(winterBuilders, twigs);
           }
         }
       }
     }
 
+    const bloomDecor = finalizeSeasonalBatches(
+      bloomBuilders,
+      bloomRoot,
+      seasonalDummy
+    );
+    const highWaterDecor = finalizeSeasonalBatches(
+      highWaterBuilders,
+      highWaterRoot,
+      seasonalDummy
+    );
+    const winterDecor = finalizeSeasonalBatches(
+      winterBuilders,
+      winterRoot,
+      seasonalDummy
+    );
+    let currentMesh: THREE.InstancedMesh | null = null;
+    if (brookCurrents.length > 0) {
+      currentMesh = new THREE.InstancedMesh(
+        foamStreakGeo,
+        mats.current,
+        brookCurrents.length
+      );
+      currentMesh.name = "brook-currents";
+      currentMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      currentMesh.renderOrder = 2;
+      currentMesh.castShadow = false;
+      currentMesh.receiveShadow = false;
+      currentMesh.frustumCulled = false;
+      currentMesh.userData.dynamic = true;
+      writeBrookCurrentMatrices(currentMesh, brookCurrents, 0);
+      terrainGroup.add(currentMesh);
+    }
+    mergeOwned(terrainGroup);
     return {
       group: terrainGroup,
       waterMesh,
       swayers: terrainSwayers,
       currents: brookCurrents,
+      currentMesh,
       bloomDecor,
       highWaterDecor,
       winterDecor,
@@ -5486,6 +5906,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   };
 
   // --- Path / garden builders ---------------------------------------------
+  // Roads are rendered as continuous watercolor cobblestone lanes with earth
+  // shoulders in `fabricRenderer.ts`; `buildPathCell` only keeps subtle
+  // bridge-edge accents so loose stepping-stone pebbles never clutter roads.
   const buildPathCell = (
     path: PathCell,
     size: number,
@@ -5493,27 +5916,20 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     surfaceY: number
   ): THREE.Group => {
     const pathGroup = new THREE.Group();
+    if (!path.isBridge) return pathGroup;
     const [wx, , wz] = gridToWorld(path.x, path.z, size, 0);
     pathGroup.position.set(wx, surfaceY, wz);
     const rand = mulberry32(
       ((seed * 73856093) ^ (path.x * 19349663) ^ (path.z * 83492791)) >>> 0
     );
     const cobbleMats = [mats.cobbleA, mats.cobbleB, mats.cobbleC];
-    const isBridge = path.isBridge;
-    const count = isBridge ? 2 : 4;
-    for (let i = 0; i < count; i += 1) {
+    for (let i = 0; i < 2; i += 1) {
       const angle = rand() * Math.PI * 2;
-      const radius = isBridge ? 0.28 * rand() : 0.14 + rand() * 0.25;
-      const sx = isBridge ? 0.09 : 0.24 + rand() * 0.16;
-      const sz = isBridge ? 0.09 : 0.2 + rand() * 0.14;
+      const radius = 0.24 * rand();
       addMesh(pathGroup, cobbleGeo, cobbleMats[i % cobbleMats.length]!, {
-        position: [
-          Math.cos(angle) * radius,
-          isBridge ? 0.055 : 0.012,
-          Math.sin(angle) * radius,
-        ],
+        position: [Math.cos(angle) * radius, 0.055, Math.sin(angle) * radius],
         rotation: [0, rand() * Math.PI, 0],
-        scale: [sx, isBridge ? 0.05 : 0.055, sz],
+        scale: [0.08, 0.04, 0.08],
         outline: false,
         castShadow: false,
       });
@@ -5537,8 +5953,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       mats.flowerCream,
     ];
 
-    // Soft organic green base tuft.
-    addMesh(gardenGroup, canopyGeos[1]!, mats.brushGreen, {
+    // Soft organic green base tuft (coarse lobe: these garden blobs are tiny
+    // ground-scale accents, not hero tree canopies).
+    addMesh(gardenGroup, canopyGeosLow[1]!, mats.brushGreen, {
       position: [0, 0.03, 0],
       rotation: [0, rand() * Math.PI * 2, 0],
       scale: [0.3, 0.075, 0.3],
@@ -5560,6 +5977,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         0,
         {
           outline: true,
+          castShadow: false,
           batter: 0.18,
           belly: 0.07,
           amplitude: 0.018,
@@ -5580,6 +5998,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         0,
         {
           outline: false,
+          castShadow: false,
           batter: 0.15,
           belly: 0.05,
           amplitude: 0.01,
@@ -5676,7 +6095,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         castShadow: false,
       });
       // Leafy blob.
-      addMesh(gardenGroup, canopyGeos[2]!, mats.brushGreen, {
+      addMesh(gardenGroup, canopyGeosLow[0]!, mats.brushGreen, {
         position: [x * 0.86, 0.03, z * 0.86],
         scale: [0.07, 0.032, 0.05],
         rotation: [0, angle, 0],
@@ -5684,6 +6103,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         castShadow: false,
       });
     }
+    mergeOwned(gardenGroup);
     return gardenGroup;
   };
 
@@ -5727,7 +6147,8 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
   const syncPaintMarks = (
     world: VillageWorldState,
-    plan: VillagePlan
+    plan: VillagePlan,
+    sampleHeight: TerrainHeightSampler
   ): void => {
     const occupied = occupiedCells(world, plan);
     const willowKey = (terrainBuild?.willowSites ?? [])
@@ -5743,7 +6164,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         world,
         occupied,
         terrainBuild?.willowSites ?? [],
-        (gx, gz) => sampleTerrainHeight(world, gx, gz)
+        sampleHeight
       )
     );
     markLayer = createPaintMarkLayer(marks);
@@ -5753,7 +6174,75 @@ export function createVillageMeshLayer(): VillageMeshLayer {
 
   const buildingEntries = new Map<string, BuildingEntry>();
   const gardenEntries = new Map<string, PopEntry>();
-  const pathEntries = new Map<string, THREE.Group>();
+  let currentPathSignature: string | null = null;
+
+  const BUILDING_BATCH_BUCKETS = 4;
+  const buildingBatchRoots: THREE.Group[] = [];
+  for (let i = 0; i < BUILDING_BATCH_BUCKETS; i += 1) {
+    const bucketRoot = new THREE.Group();
+    bucketRoot.name = `village-building-batch-${i}`;
+    buildingsRoot.add(bucketRoot);
+    buildingBatchRoots.push(bucketRoot);
+  }
+  const buildingBatchDirty: boolean[] = new Array(
+    BUILDING_BATCH_BUCKETS
+  ).fill(true);
+  const buildingBatchCounts: number[] = new Array(
+    BUILDING_BATCH_BUCKETS
+  ).fill(0);
+
+  const pickBuildingBatchBucket = (): number => {
+    let best = 0;
+    for (let i = 1; i < BUILDING_BATCH_BUCKETS; i += 1) {
+      if (buildingBatchCounts[i]! < buildingBatchCounts[best]!) best = i;
+    }
+    return best;
+  };
+
+  const markBuildingBatchDirty = (bucket: number): void => {
+    buildingBatchDirty[bucket] = true;
+  };
+
+  /**
+   * Rebuild one cross-building static bucket from the settled buildings'
+   * merged per-building templates. Templates stay attached (hidden) so each
+   * building remains independently disposable/rebuildable, pop-in still uses
+   * the isolated per-building wrapper, and lifecycle rebuilds simply swap the
+   * template before re-baking that building's bucket. Ruined/popping/live-inn
+   * buildings stay local.
+   */
+  const rebuildBuildingBucket = (bucket: number): void => {
+    const root = buildingBatchRoots[bucket]!;
+    disposeOwnedGeometries(root);
+    root.clear();
+    buildingsRoot.updateMatrixWorld(true);
+    const sources: THREE.Object3D[] = [];
+    for (const entry of buildingEntries.values()) {
+      if (entry.batchBucket !== bucket) continue;
+      const included =
+        entry.lifecycle !== "ruined" &&
+        entry.age >= POP_DURATION &&
+        entry.base.visible;
+      setBuildingStaticTemplateVisible(entry.baseModel, !included);
+      if (included) sources.push(entry.baseModel);
+    }
+    if (sources.length > 0) {
+      mergeStaticRoots(root, sources, {
+        shouldDisposeGeometry: () => false,
+        keepSources: true,
+        cachePrepared: true,
+        respectMeshShadowFlags: true,
+        meshVertexColor: mergedVertexColor,
+      });
+    }
+    buildingBatchDirty[bucket] = false;
+  };
+
+  const rebuildDirtyBuildingBatches = (): void => {
+    for (let i = 0; i < BUILDING_BATCH_BUCKETS; i += 1) {
+      if (buildingBatchDirty[i]) rebuildBuildingBucket(i);
+    }
+  };
 
   let glowAmount = 0;
   const windowDay = new THREE.Color("#e9d7b4");
@@ -5780,33 +6269,96 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     }
   };
 
+  const measureBuildingBounds = (root: THREE.Group): StateBounds => {
+    root.updateMatrixWorld(true);
+    const localBox = new THREE.Box3().setFromObject(root);
+    const boxSize = localBox.getSize(new THREE.Vector3());
+    return {
+      width: Math.max(0.32, boxSize.x),
+      depth: Math.max(0.32, boxSize.z),
+      groundHeight: Math.min(0.42, Math.max(0.16, boxSize.y * 0.2)),
+      totalHeight: Math.max(0.42, boxSize.y),
+    };
+  };
+
+  const rebuildBuildingBase = (
+    entry: BuildingEntry,
+    composition: BuildingComposition
+  ): void => {
+    clearLifecycleDressing(entry);
+    entry.constructionHidden.length = 0;
+    entry.base.remove(entry.baseModel);
+    disposeOwnedGeometries(entry.baseModel);
+    const built = buildBuilding(entry.resolvedBuilding, composition);
+    entry.bounds = measureBuildingBounds(built.group);
+    entry.baseModel = built.group;
+    entry.base.add(built.group);
+    entry.spin = built.spin;
+    entry.spinSpeed = built.spinSpeed;
+    entry.smoke = built.smoke;
+    entry.smokeOrigin = built.smokeOrigin;
+    entry.laundry = built.laundry;
+    entry.sway = built.sway;
+    entry.beam = built.beam;
+    entry.dynamicUpdate = built.dynamicUpdate;
+    markBuildingBatchDirty(entry.batchBucket);
+  };
+
   const applyBuildingVisual = (
     entry: BuildingEntry,
-    visual: SimBuildingVisual | undefined
+    visual: SimBuildingVisual | undefined,
+    forceBaseRebuild = false
   ): void => {
     const lifecycle = visual?.lifecycle ?? "complete";
-    if (lifecycle !== entry.lifecycle) {
-      clearLifecycleDressing(entry);
-      entry.lifecycle = lifecycle;
-      entry.base.visible = lifecycle !== "ruined";
-      entry.base.traverse((object) => {
-        object.visible = true;
+    const wear = visual?.wear;
+    const wearSeason = visual?.season ?? seasonTarget;
+    const definition = BUILDING_DEFINITIONS[entry.kind];
+    const housingTier = entry.resolvedBuilding.housingTier ?? "cottage";
+    const tradeTier = entry.resolvedBuilding.tradeTier ?? 2;
+    const charm = resolveBuildingCharm(
+      entry.resolvedBuilding.id,
+      entry.kind,
+      entry.resolvedBuilding.paletteIndex
+    );
+    const composition = composeBuilding(definition, {
+      state: lifecycle,
+      wear: blendWearWithCharm(wear, charm),
+      season: wearSeason,
+      scope: "live",
+      housingTier,
+      tradeTier,
+    });
+    if (forceBaseRebuild || lifecycle !== entry.lifecycle) {
+      // Base mesh construction is composed from the actual lifecycle/season
+      // and rebuilt only on discrete lifecycle/housing/kind changes.
+      // Continuous wear stays on overlays and living paint below.
+      const baseComposition = composeBuilding(definition, {
+        state: lifecycle,
+        season: wearSeason,
+        scope: "live",
+        housingTier,
+        tradeTier,
       });
-      if (lifecycle === "building") {
-        // Partial shell: keep the lower walls, hide the roof so scaffolding
-        // reads as a house still going up rather than a finished cottage.
-        const roofCutoff = entry.bounds.totalHeight * 0.48;
-        entry.base.traverse((object) => {
-          const mesh = object as THREE.Mesh;
-          if (mesh.isMesh !== true) return;
-          if (mesh.position.y >= roofCutoff) mesh.visible = false;
-        });
+      rebuildBuildingBase(entry, baseComposition);
+      entry.lifecycle = lifecycle;
+      entry.base.visible = composition.baseVisible;
+      // Restore only meshes hidden by construction. Traversing the whole
+      // base also re-enables the ruined shell and authored hidden details.
+      for (const mesh of entry.constructionHidden) mesh.visible = true;
+      entry.constructionHidden.length = 0;
+      if (compositionHasAttachment(composition, "scaffolding")) {
+        // Partial shell: builders omit roof tiers from their construction
+        // composition directly, so scaffolding reads as a house still going
+        // up rather than a finished cottage.
         const overlay = new THREE.Group();
         overlay.name = "state-scaffolding";
         addScaffolding(overlay, heroKit, entry.bounds, entry.seed + 17);
+        mergeOwned(overlay);
         entry.group.add(overlay);
         entry.lifecycleRoot = overlay;
-      } else if (lifecycle === "ruined") {
+      } else if (
+        compositionHasAttachment(composition, "ruin-rubble")
+      ) {
         const overlay = new THREE.Group();
         overlay.name = "state-ruin";
         const ruinBounds: StateBounds = {
@@ -5817,17 +6369,16 @@ export function createVillageMeshLayer(): VillageMeshLayer {
           ),
         };
         addRubbleAndOvergrowth(overlay, heroKit, ruinBounds, entry.seed + 91);
+        mergeOwned(overlay);
         entry.group.add(overlay);
         entry.lifecycleRoot = overlay;
-      } else if (lifecycle === "burning") {
+      } else if (compositionHasAttachment(composition, "fire-overlay")) {
         const fire = createFireOverlay(entry.bounds, entry.seed + 137);
         entry.group.add(fire.group);
         entry.fireOverlay = fire;
       }
     }
 
-    const wear = visual?.wear;
-    const wearSeason = visual?.season ?? seasonTarget;
     const nextAge = normalizedWear(wear?.age);
     const nextScorch = normalizedWear(wear?.scorch);
     const nextOvergrowth = normalizedWear(wear?.overgrowth);
@@ -5842,20 +6393,17 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       entry.wearScorch = nextScorch;
       entry.wearOvergrowth = nextOvergrowth;
       entry.wearSeason = wearSeason;
-      if (nextAge > 0.08 || nextScorch > 0.06 || nextOvergrowth > 0.06) {
+      if (compositionHasAttachment(composition, "wear-dressing")) {
         const wearGroup = addWearDressing(
           entry.group,
           heroKit,
           entry.bounds,
-          {
-            age: nextAge,
-            scorch: nextScorch,
-            overgrowth: nextOvergrowth,
-          },
+          composition.wear,
           entry.seed + 211,
           { season: wearSeason }
         );
         if (wearGroup.children.length > 0) {
+          mergeOwned(wearGroup);
           entry.wearRoot = wearGroup;
         } else {
           entry.group.remove(wearGroup);
@@ -5867,22 +6415,79 @@ export function createVillageMeshLayer(): VillageMeshLayer {
   const disposeBuildingEntry = (entry: BuildingEntry): void => {
     clearLifecycleDressing(entry);
     clearWearDressing(entry);
-    if (entry.heroCottage) {
-      entry.heroCottage.dispose();
-    } else {
-      disposeOwnedGeometries(entry.base);
-    }
+    disposeOwnedGeometries(entry.base);
     buildingsRoot.remove(entry.group);
+  };
+
+  const recomputeLiveInputAggregates = (
+    visuals: ReadonlyMap<string, SimBuildingVisual> | null
+  ): void => {
+    let total = 0;
+    let ageSum = 0;
+    let scorchSum = 0;
+    let overgrowthSum = 0;
+    let prosperitySum = 0;
+    let prosperityCount = 0;
+    let tensionSum = 0;
+    let tensionCount = 0;
+    let moistureSum = 0;
+    let moistureCount = 0;
+    let coldSum = 0;
+    let coldCount = 0;
+    if (visuals) {
+      for (const visual of visuals.values()) {
+        total += 1;
+        const wear = visual.wear;
+        ageSum += normalizedWear(wear?.age);
+        scorchSum += normalizedWear(wear?.scorch);
+        overgrowthSum += normalizedWear(wear?.overgrowth);
+        if (Number.isFinite(visual.prosperity)) {
+          prosperitySum += Math.min(1, Math.max(0, visual.prosperity as number));
+          prosperityCount += 1;
+        }
+        if (Number.isFinite(visual.tension)) {
+          tensionSum += Math.min(1, Math.max(0, visual.tension as number));
+          tensionCount += 1;
+        }
+        if (Number.isFinite(visual.moisture)) {
+          moistureSum += Math.min(1, Math.max(0, visual.moisture as number));
+          moistureCount += 1;
+        }
+        if (Number.isFinite(visual.cold)) {
+          coldSum += Math.min(1, Math.max(0, visual.cold as number));
+          coldCount += 1;
+        }
+      }
+    }
+    if (total > 0) {
+      liveWear.age = ageSum / total;
+      liveWear.scorch = scorchSum / total;
+      liveWear.overgrowth = overgrowthSum / total;
+    } else {
+      liveWear.age = 0;
+      liveWear.scorch = 0;
+      liveWear.overgrowth = 0;
+    }
+    aggregateSignals.prosperity =
+      prosperityCount > 0 ? prosperitySum / prosperityCount : Number.NaN;
+    aggregateSignals.tension =
+      tensionCount > 0 ? tensionSum / tensionCount : Number.NaN;
+    aggregateSignals.moisture =
+      moistureCount > 0 ? moistureSum / moistureCount : Number.NaN;
+    aggregateSignals.cold =
+      coldCount > 0 ? coldSum / coldCount : Number.NaN;
   };
 
   const setSimBuildingVisuals = (
     visuals: ReadonlyMap<string, SimBuildingVisual> | null
   ): void => {
     latestSimVisuals = visuals;
+    recomputeLiveInputAggregates(visuals);
     for (const entry of buildingEntries.values()) {
       const visual = visuals?.get(`${entry.cellX},${entry.cellZ}`);
       applyBuildingVisual(entry, visual);
     }
+    rebuildDirtyBuildingBatches();
   };
 
   const setSeason = (season: VillageSeason): void => {
@@ -5907,31 +6512,42 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       terrainRoot.add(terrainBuild.group);
       currentTerrainSignature = nextTerrainSignature;
     }
-    syncPaintMarks(world, plan);
+    const heightAt = createTerrainHeightSampler(world);
+    syncPaintMarks(world, plan, heightAt);
 
-    // --- Paths -------------------------------------------------------------
-    const wantedPaths = new Set<string>();
-    for (const path of plan.paths) {
-      wantedPaths.add(`${seed}:${path.x}:${path.z}`);
+    // --- Paths (batched across all cells per material) ---------------------
+    // Bridge decks are rendered from explicit bridge placements; skip path
+    // cobbles on bridge cells so the span stays clean.
+    const visiblePaths = plan.paths.filter((path) => !path.isBridge);
+    const pathSignatureParts: string[] = [];
+    for (const path of visiblePaths) {
+      const surfaceY = structureHeightAt(world, path.x, path.z, heightAt);
+      pathSignatureParts.push(
+        `${seed}:${path.x}:${path.z}:${path.isBridge ? 1 : 0}:${surfaceY}`
+      );
     }
-    for (const [key, pathGroup] of pathEntries) {
-      if (!wantedPaths.has(key)) {
-        disposeOwnedGeometries(pathGroup);
-        pathsRoot.remove(pathGroup);
-        pathEntries.delete(key);
+    const nextPathSignature = pathSignatureParts.join(";");
+    if (nextPathSignature !== currentPathSignature) {
+      currentPathSignature = nextPathSignature;
+      disposeOwnedGeometries(pathsRoot);
+      pathsRoot.clear();
+      if (visiblePaths.length > 0) {
+        const cells = new THREE.Group();
+        for (const path of visiblePaths) {
+          const surfaceY = structureHeightAt(
+            world,
+            path.x,
+            path.z,
+            heightAt
+          );
+          cells.add(buildPathCell(path, size, seed, surfaceY));
+        }
+        mergeOwned(cells);
+        for (const child of [...cells.children]) {
+          if ((child as THREE.Group).isGroup === true) continue;
+          pathsRoot.add(child);
+        }
       }
-    }
-    for (const path of plan.paths) {
-      const key = `${seed}:${path.x}:${path.z}`;
-      const surfaceY = structureHeightAt(world, path.x, path.z);
-      const existing = pathEntries.get(key);
-      if (existing) {
-        existing.position.y = surfaceY;
-        continue;
-      }
-      const pathGroup = buildPathCell(path, size, seed, surfaceY);
-      pathsRoot.add(pathGroup);
-      pathEntries.set(key, pathGroup);
     }
 
     // --- Gardens -----------------------------------------------------------
@@ -5949,7 +6565,12 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     for (const garden of plan.gardens) {
       const key = `${seed}:${garden.x}:${garden.z}`;
       const [wx, , wz] = gridToWorld(garden.x, garden.z, size, 0);
-      const surfaceY = structureHeightAt(world, garden.x, garden.z);
+      const surfaceY = structureHeightAt(
+        world,
+        garden.x,
+        garden.z,
+        heightAt
+      );
       const existing = gardenEntries.get(key);
       if (existing) {
         existing.group.position.set(wx, surfaceY + 0.005, wz);
@@ -5962,51 +6583,102 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     }
 
     // --- Buildings ---------------------------------------------------------
+    // Rope bridge spans are rendered by `cliffsideFeatures.ts`; other bridge
+    // variants render through the placement-driven bridge builder here.
     const wantedBuildings = new Set<string>();
     for (const building of plan.buildings) {
+      if (building.kind === "bridge" && building.bridge?.variant === "rope") {
+        continue;
+      }
       wantedBuildings.add(`${seed}:${building.id}`);
     }
     for (const [key, entry] of buildingEntries) {
       if (!wantedBuildings.has(key)) {
         disposeBuildingEntry(entry);
+        buildingBatchCounts[entry.batchBucket]! -= 1;
+        markBuildingBatchDirty(entry.batchBucket);
         buildingEntries.delete(key);
       }
     }
     for (const building of plan.buildings) {
-      const key = `${seed}:${building.id}`;
-      const [wx, , wz] = gridToWorld(building.x, building.z, size, 0);
-      const wy = structureHeightAt(world, building.x, building.z);
-      const rotationY = Math.PI / 2 - building.facing;
-      const existing = buildingEntries.get(key);
-      if (existing) {
-        existing.group.position.set(wx, wy, wz);
-        existing.group.rotation.y = rotationY;
+      if (building.kind === "bridge" && building.bridge?.variant === "rope") {
         continue;
       }
-      const built = buildBuilding(building);
+      const key = `${seed}:${building.id}`;
+      const [wx, , wz] = gridToWorld(building.x, building.z, size, 0);
+      const wy = structureHeightAt(world, building.x, building.z, heightAt);
+      const rotationY =
+        building.kind === "bridge" && building.bridge
+          ? building.bridge.yaw
+          : Math.PI / 2 - building.facing;
+      const existing = buildingEntries.get(key);
+      if (existing) {
+        if (
+          existing.group.position.x !== wx ||
+          existing.group.position.y !== wy ||
+          existing.group.position.z !== wz ||
+          existing.group.rotation.y !== rotationY
+        ) {
+          markBuildingBatchDirty(existing.batchBucket);
+        }
+        existing.group.position.set(wx, wy, wz);
+        existing.group.rotation.y = rotationY;
+        const previous = existing.resolvedBuilding;
+        const nextTier = building.housingTier ?? "cottage";
+        const previousTier = previous.housingTier ?? "cottage";
+        const nextTradeTier = building.tradeTier ?? 2;
+        const previousTradeTier = previous.tradeTier ?? 2;
+        const evolutionChanged =
+          previous.kind !== building.kind ||
+          previousTier !== nextTier ||
+          previousTradeTier !== nextTradeTier ||
+          previous.facing !== building.facing ||
+          previous.paletteIndex !== building.paletteIndex ||
+          previous.structureKind !== building.structureKind ||
+          previous.placementId !== building.placementId;
+        if (evolutionChanged) {
+          existing.resolvedBuilding = building;
+          existing.kind = building.kind;
+          existing.group.name = `building-${building.id}`;
+          const visual = latestSimVisuals?.get(
+            `${building.x},${building.z}`
+          );
+          applyBuildingVisual(existing, visual, true);
+        }
+        continue;
+      }
+      const initialVisual = latestSimVisuals?.get(`${building.x},${building.z}`);
+      const initialComposition = composeBuilding(
+        BUILDING_DEFINITIONS[building.kind],
+        {
+          state: initialVisual?.lifecycle ?? "complete",
+          season: initialVisual?.season ?? seasonTarget,
+          scope: "live",
+          housingTier: building.housingTier ?? "cottage",
+          tradeTier: building.tradeTier ?? 2,
+        }
+      );
+      const built = buildBuilding(building, initialComposition);
       const seedForVisual = stringHash(building.id);
-      built.group.updateMatrixWorld(true);
-      const localBox = new THREE.Box3().setFromObject(built.group);
-      const boxSize = localBox.getSize(new THREE.Vector3());
-      const bounds: StateBounds = {
-        width: Math.max(0.32, boxSize.x),
-        depth: Math.max(0.32, boxSize.z),
-        groundHeight: Math.min(
-          0.42,
-          Math.max(0.16, boxSize.y * 0.2)
-        ),
-        totalHeight: Math.max(0.42, boxSize.y),
-      };
+      const bounds = measureBuildingBounds(built.group);
       const container = new THREE.Group();
       container.name = `building-${building.id}`;
-      container.add(built.group);
+      const baseWrapper = new THREE.Group();
+      baseWrapper.name = "building-base";
+      baseWrapper.add(built.group);
+      container.add(baseWrapper);
       container.position.set(wx, wy, wz);
       container.rotation.y = rotationY;
       container.scale.setScalar(0.001);
       buildingsRoot.add(container);
+      const batchBucket = pickBuildingBatchBucket();
+      buildingBatchCounts[batchBucket]! += 1;
       const entry: BuildingEntry = {
         group: container,
-        base: built.group,
+        base: baseWrapper,
+        baseModel: built.group,
+        resolvedBuilding: building,
+        kind: building.kind,
         bounds,
         seed: seedForVisual,
         cellX: building.x,
@@ -6018,8 +6690,12 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         smokeOrigin: built.smokeOrigin,
         laundry: built.laundry,
         beam: built.beam,
-        heroCottage: built.heroCottage,
+        dynamicUpdate: built.dynamicUpdate,
+        // The first applyBuildingVisual applies lifecycle overlays exactly
+        // once (bases were already composed from the actual state).
         lifecycle: "complete",
+        batchBucket,
+        constructionHidden: [],
         lifecycleRoot: null,
         fireOverlay: null,
         wearRoot: null,
@@ -6029,12 +6705,29 @@ export function createVillageMeshLayer(): VillageMeshLayer {
         wearSeason: seasonTarget,
       };
       buildingEntries.set(key, entry);
-      applyBuildingVisual(entry, latestSimVisuals?.get(`${building.x},${building.z}`));
+      applyBuildingVisual(entry, initialVisual);
     }
+    rebuildDirtyBuildingBatches();
   };
 
-  const update = (dt: number, elapsed: number, dusk: boolean): void => {
+  const BUILDING_WEAR_DETAIL_DISTANCE = 14;
+
+  const update = (
+    dt: number,
+    elapsed: number,
+    dusk: boolean,
+    cameraDistance?: number
+  ): void => {
     const safeDt = Math.min(Math.max(dt, 0), 0.1);
+    const showWearDetail =
+      cameraDistance === undefined ||
+      !Number.isFinite(cameraDistance) ||
+      cameraDistance <= BUILDING_WEAR_DETAIL_DISTANCE;
+    for (const entry of buildingEntries.values()) {
+      if (entry.wearRoot && entry.wearRoot.visible !== showWearDetail) {
+        entry.wearRoot.visible = showWearDetail;
+      }
+    }
 
     // Season weights ease smoothly between bloom / high water / winter.
     stepSeasonBlend(seasonBlend, seasonTarget, safeDt);
@@ -6065,13 +6758,35 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     // Window glow eases toward dusk.
     glowAmount +=
       ((dusk ? 1 : 0) - glowAmount) * (1 - Math.exp(-safeDt * 4));
-    mats.window.emissiveIntensity = THREE.MathUtils.lerp(
-      0.05,
-      1.65,
-      glowAmount
-    );
+
+    // Resolve the live visual contract from continuous season/dusk/wear/sim
+    // inputs and feed shared wash uniforms, windows and ink in place.
+    liveVisualInput.season = seasonTarget;
+    liveVisualInput.seasonWeights = seasonBlend;
+    liveVisualInput.dusk = glowAmount;
+    liveVisualInput.prosperity = Number.isFinite(aggregateSignals.prosperity)
+      ? aggregateSignals.prosperity
+      : undefined;
+    liveVisualInput.tension = Number.isFinite(aggregateSignals.tension)
+      ? aggregateSignals.tension
+      : undefined;
+    liveVisualInput.moisture = Number.isFinite(aggregateSignals.moisture)
+      ? aggregateSignals.moisture
+      : undefined;
+    liveVisualInput.cold = Number.isFinite(aggregateSignals.cold)
+      ? aggregateSignals.cold
+      : undefined;
+    resolveLiveVisualState(liveVisualInput, liveVisualState);
+    const paintEffects = liveVisualState.effects;
+    applyLivingPaintUniforms(paintEffects, washUniforms);
+    inkLineMat.opacity = INK_LINE_BASE_OPACITY * paintEffects.inkOpacityScale;
+
+    mats.window.emissiveIntensity =
+      THREE.MathUtils.lerp(0.05, 1.65, glowAmount) *
+      paintEffects.windowWarmthScale;
     mats.window.color.copy(windowDay).lerp(windowDusk, glowAmount);
     heroKit.setDusk(glowAmount);
+    heroKit.setLivingPaint(paintEffects);
     mats.lanternGlass.emissiveIntensity = THREE.MathUtils.lerp(
       0.12,
       1.5,
@@ -6095,59 +6810,31 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             0.55 *
             swayScale;
       }
-      for (const current of terrainBuild.currents) {
-        const cycle = (flowTime * current.speed + current.phase) % 1;
-        const drift = (cycle - 0.5) * current.span;
-        const fade = Math.sin(Math.PI * cycle);
-        current.object.position.x =
-          current.originX + current.flowX * drift;
-        current.object.position.z =
-          current.originZ + current.flowZ * drift;
-        current.object.scale.x = Math.max(
-          0.001,
-          current.baseScaleX * fade
+      if (terrainBuild.currentMesh && terrainBuild.currents.length > 0) {
+        writeBrookCurrentMatrices(
+          terrainBuild.currentMesh,
+          terrainBuild.currents,
+          flowTime
         );
-        current.object.scale.z =
-          current.baseScaleZ * (0.45 + 0.55 * fade);
       }
 
-      // Seasonal dressing pools scale in/out per-object so nothing reshuffles.
-      const bloomWeight = seasonBlend.bloom;
-      const highWaterWeight = seasonBlend.highWater;
-      const winterWeight = seasonBlend.winter;
-      for (const item of terrainBuild.bloomDecor) {
-        const visible = bloomWeight > 0.01;
-        item.object.visible = visible;
-        if (visible) {
-          item.object.scale.set(
-            item.sx * bloomWeight,
-            item.sy * bloomWeight,
-            item.sz * bloomWeight
-          );
-        }
-      }
-      for (const item of terrainBuild.highWaterDecor) {
-        const visible = highWaterWeight > 0.01;
-        item.object.visible = visible;
-        if (visible) {
-          item.object.scale.set(
-            item.sx * highWaterWeight,
-            item.sy * highWaterWeight,
-            item.sz * highWaterWeight
-          );
-        }
-      }
-      for (const item of terrainBuild.winterDecor) {
-        const visible = winterWeight > 0.01;
-        item.object.visible = visible;
-        if (visible) {
-          item.object.scale.set(
-            item.sx * winterWeight,
-            item.sy * winterWeight,
-            item.sz * winterWeight
-          );
-        }
-      }
+      // Seasonal dressing batches scale in/out per-instance around their
+      // cluster origins so nothing reshuffles across seasons.
+      updateSeasonalBatches(
+        terrainBuild.bloomDecor,
+        seasonBlend.bloom,
+        seasonalDummy
+      );
+      updateSeasonalBatches(
+        terrainBuild.highWaterDecor,
+        seasonBlend.highWater,
+        seasonalDummy
+      );
+      updateSeasonalBatches(
+        terrainBuild.winterDecor,
+        seasonBlend.winter,
+        seasonalDummy
+      );
     }
 
     // Shimmering continuous water plane, tinted by season wetness.
@@ -6156,8 +6843,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       seasonValue(seasonBlend, SEASON_WATER_OPACITY_OFFSET) +
       Math.sin(elapsed * 1.6) * 0.035;
     if (terrainBuild?.waterMesh) {
-      terrainBuild.waterMesh.position.y =
-        WATER_PLANE_Y + Math.sin(elapsed * 1.1) * 0.012;
+      terrainBuild.waterMesh.position.y = WATER_PLANE_Y + villageSeaBob(elapsed);
     }
 
     // Building pop-in springs + windmill sails.
@@ -6165,16 +6851,26 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       if (entry.age < POP_DURATION) {
         entry.age = Math.min(POP_DURATION, entry.age + safeDt);
         const t = entry.age / POP_DURATION;
-        const scale = easeOutBack(t);
-        entry.group.scale.setScalar(Math.max(0.001, scale));
+        const rise = easeOutBack(t);
+        // Walls spring up from the footing; the plan stays put.
+        entry.group.scale.set(1, Math.max(0.001, rise), 1);
+        if (entry.age >= POP_DURATION) {
+          entry.group.scale.set(1, 1, 1);
+          markBuildingBatchDirty(entry.batchBucket);
+        }
       }
+      const attachmentsReady = entry.age >= POP_DURATION * 0.62;
       if (entry.spin) {
-        entry.spin.rotation.z -= safeDt * entry.spinSpeed;
+        entry.spin.visible = attachmentsReady;
+        if (attachmentsReady) {
+          entry.spin.rotation.z -= safeDt * entry.spinSpeed;
+        }
       }
       // Chimney smoke drift: stretched, curling watercolor wash puffs.
       if (entry.smoke && entry.smokeOrigin) {
         const origin = entry.smokeOrigin;
         for (const puff of entry.smoke) {
+          puff.mesh.visible = attachmentsReady;
           const life = (elapsed * 0.22 + puff.phase) % 1;
           const fade = Math.sin(Math.PI * life);
           const swirl = life * 5 + puff.phase * 6.283;
@@ -6194,6 +6890,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       // Laundry flutters like wet pigment on the line.
       if (entry.laundry) {
         for (const piece of entry.laundry) {
+          piece.object.visible = attachmentsReady;
           const phase = elapsed * piece.speed + piece.phase;
           piece.object.rotation.x =
             piece.baseRotX + Math.sin(phase) * piece.amp * 0.55;
@@ -6205,19 +6902,27 @@ export function createVillageMeshLayer(): VillageMeshLayer {
             1 + Math.sin(phase * 1.6 + piece.phase * 0.6) * 0.055;
         }
       }
+      if (entry.sway) {
+        tickProceduralSway(entry.sway, elapsed, attachmentsReady);
+      }
       // Lighthouse amber beam sweep.
       if (entry.beam) {
+        entry.beam.visible = attachmentsReady;
         entry.beam.rotation.y = elapsed * 0.75;
       }
-      // Burning raid fire overlay.
+      // Burning fire overlay.
       if (entry.fireOverlay) {
         entry.fireOverlay.update(elapsed);
       }
-      // Hero cottage inn: curling chimney smoke + window dusk glow.
-      if (entry.heroCottage) {
-        entry.heroCottage.update(elapsed, glowAmount);
+      // Half-timber houses: curling chimney smoke, laundry flutter + window glow.
+      if (entry.dynamicUpdate) {
+        // Windows catch dusk a beat after the sky turns, then settle.
+        const houseGlow = Math.max(0, glowAmount - 0.08) / 0.92;
+        entry.dynamicUpdate(elapsed, houseGlow);
       }
     }
+
+    rebuildDirtyBuildingBatches();
 
     if (markLayer) {
       markLayer.setSeasonBlend(seasonBlend);
@@ -6244,11 +6949,9 @@ export function createVillageMeshLayer(): VillageMeshLayer {
       gardensRoot.remove(entry.group);
     }
     gardenEntries.clear();
-    for (const pathGroup of pathEntries.values()) {
-      disposeOwnedGeometries(pathGroup);
-      pathsRoot.remove(pathGroup);
-    }
-    pathEntries.clear();
+    disposeOwnedGeometries(pathsRoot);
+    pathsRoot.clear();
+    currentPathSignature = null;
     if (terrainBuild) {
       terrainRoot.remove(terrainBuild.group);
       disposeOwnedGeometries(terrainBuild.group);
@@ -6256,6 +6959,12 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     }
     disposeMarkLayer();
     currentTerrainSignature = null;
+    for (let i = 0; i < BUILDING_BATCH_BUCKETS; i += 1) {
+      disposeOwnedGeometries(buildingBatchRoots[i]!);
+      buildingBatchRoots[i]!.clear();
+      buildingBatchDirty[i] = false;
+      buildingBatchCounts[i] = 0;
+    }
     terrainRoot.clear();
     marksRoot.clear();
     pathsRoot.clear();
@@ -6270,6 +6979,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     inkLineMat.dispose();
     textures.dispose();
     heroKit.dispose();
+    applyLivingPaintUniforms(NEUTRAL_LIVING_PAINT_EFFECTS, washUniforms);
   };
 
   return {
@@ -6277,6 +6987,7 @@ export function createVillageMeshLayer(): VillageMeshLayer {
     sync,
     setSimBuildingVisuals,
     setSeason,
+    getLiveVisualState: () => liveVisualState,
     update,
     dispose,
   };

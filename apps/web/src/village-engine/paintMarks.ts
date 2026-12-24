@@ -220,16 +220,22 @@ void main() {
   float alpha;
   if (vMarkKind < 0.5) {
     vec2 dab = vMarkUv * 2.0 - 1.0;
-    float radius = length(dab * vec2(0.94, 1.04));
-    float edgeNoise = markNoise(vMarkUv * vec2(3.4, 6.2) + vMarkSeed * 5.0);
-    float ragged = 0.78 + 0.22 * markNoise(vMarkUv * 5.0 + vMarkSeed * 4.0);
+    float radius = length(dab * vec2(0.92, 1.06));
+    float edgeNoise = markNoise(vMarkUv * vec2(2.6, 4.4) + vMarkSeed * 5.0);
+    float ragged = 0.84 + 0.16 * markNoise(vMarkUv * 4.2 + vMarkSeed * 4.0);
     alpha = (1.0 - smoothstep(
-      0.34,
-      0.92,
-      radius + (edgeNoise - 0.5) * 0.26
+      0.24,
+      0.94,
+      radius + (edgeNoise - 0.5) * 0.18
     )) * ragged;
     // Dry-brush paper tooth breaks up big dabs so they read as pigment pools.
-    alpha *= 0.78 + 0.22 * markNoise(vMarkUv * 9.0 + vMarkSeed * 11.0);
+    alpha *= 0.82 + 0.18 * markNoise(vMarkUv * 7.5 + vMarkSeed * 11.0);
+    // Fade meadow dabs into the underlying watercolor wash with camera distance
+    // so far views stay soft and painted instead of sharp or blade-like.
+    float grassDist = distance(cameraPosition, vMarkWorldPos);
+    float grassFade = 1.0 - smoothstep(8.0, 20.0, grassDist);
+    color = mix(mix(uGrassShade, uGrassLit, 0.55), color, 0.35 + 0.65 * grassFade);
+    alpha *= grassFade;
     // Season thins the same marks by dropping a deterministic share in winter.
     float winterKeep = smoothstep(
       -0.05,
@@ -337,13 +343,19 @@ export function collectVillagePaintMarks(
       const onRim = x === 0 || z === 0 || x === size - 1 || z === size - 1;
       if (onRim) continue;
 
-      if (kind === "meadow" || kind === "hill") {
-        const hill = kind === "hill";
+      if (kind === "meadow" || kind === "hill" || kind === "cliff") {
+        const hill = kind === "hill" || kind === "cliff";
         const isOpenGrass = (gx: number, gz: number): boolean => {
           const cellX = Math.round(gx);
           const cellZ = Math.round(gz);
           const landKind = query.kindAt(cellX, cellZ);
-          if (landKind !== "meadow" && landKind !== "hill") return false;
+          if (
+            landKind !== "meadow" &&
+            landKind !== "hill" &&
+            landKind !== "cliff"
+          ) {
+            return false;
+          }
           return !query.occupied(cellX, cellZ);
         };
         // Coherent low-frequency sweep so neighbouring clusters follow the

@@ -32,7 +32,6 @@
   "devDependencies": {
     "dotenv": "^16.0.3",
     "eslint": "^8.57.1",
-    "eslint-config-custom": "*",
     "prisma": "^6.19.3",
     "rimraf": "^3.0.2",
     "tsup": "^8.3.5",

@@ -75,8 +75,8 @@ For each handoff record **what changed, what stayed fixed, which view failed bef
 
 ## Worked example · opening the willow crown
 
-The [eight-angle silhouette review](willow-silhouette-review.png) shows the original crown above and the rebuilt crown below. The continuous cap was already visible in silhouette, so the change belongs in the [Blender builder](../../scripts/blender/build_brook_willow.py). It keeps the rooted trunk and main forks, adds tapered twigs and separates the hanging sprays. The material, animation pivot and post stack stayed fixed.
+The [eight-angle silhouette review](../reference/willow-silhouette-review.png) shows the original crown above and the rebuilt crown below. The continuous cap was already visible in silhouette, so the change belongs in the [Blender builder](../../scripts/blender/build_brook_willow.py). It keeps the rooted trunk and main forks, adds tapered twigs and separates the hanging sprays. The material, animation pivot and post stack stayed fixed.
 
-[Compare the founding Play view at 390 × 844](willow-phone-review.png). The hall roof, lane and walkers remain visible. The clock and delivery animation differ between captures. These frames show the starting hall, before placing a cottage. The sky gaps read clearly, though a few upper tips still look spiky and the central fork is more exposed than in the painting. Preserve those gaps if adding fuller drooping washes.
+[Compare the founding Play view at 390 × 844](../reference/willow-phone-review.png). The hall roof, lane and walkers remain visible. The clock and delivery animation differ between captures. These frames show the starting hall, before placing a cottage. The sky gaps read clearly, though a few upper tips still look spiky and the central fork is more exposed than in the painting. Preserve those gaps if adding fuller drooping washes.
 
 The export grew from 7,212 to 8,588 triangles and from 300,356 to 417,832 bytes. The lowest spray sits 1.187 units above the local origin. The checker classified all 7,587 spray vertices as leaves and all 3,802 trunk and twig vertices as bark. Physical phone frame time remains unmeasured.

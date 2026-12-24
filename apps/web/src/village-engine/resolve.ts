@@ -1,24 +1,43 @@
 /**
  * Pure resolution rules: turn block heights + terrain into a village plan.
  *
+ * Building kinds (cottage, bakery, inn, lighthouse, chapel, tower, windmill,
+ * market, bridge, dock) and their neighbor upgrades are classified from the
+ * placement/upgrade tables in `buildingRegistry.ts`; this module only gathers
+ * terrain/height/neighborhood context and handles gardens, paths and facing.
+ *
  * Facing angles are radians in `{0, Math.PI/2, Math.PI, -Math.PI/2}`:
  * 0 = +X, Math.PI/2 = +Z, Math.PI = -X, -Math.PI/2 = -Z.
  */
 
-import type { TerrainCell, VillageWorldState } from "./world";
+import type { TerrainCell, TerrainKind, VillageWorldState } from "./world";
 import { coordKey } from "./world";
 
-export type BuildingKind =
-  | "cottage"
-  | "bakery"
-  | "inn"
-  | "lighthouse"
-  | "chapel"
-  | "tower"
-  | "windmill"
-  | "market"
-  | "bridge"
-  | "dock";
+import type {
+  BuildingKind,
+  VillageHousingTier,
+} from "./buildingRegistry";
+import { classifyBuildingPlacement } from "./buildingRegistry";
+import type {
+  BridgeVariant,
+  GridCell,
+  StructurePlacementKind,
+  VillageTradeTier,
+} from "./placements";
+
+export type { BuildingKind, VillageHousingTier } from "./buildingRegistry";
+
+export interface ResolvedBridgeGeometry {
+  placementId: string;
+  variant: BridgeVariant;
+  visualAssetId: string;
+  /** Canonical walkable endpoint cells connected by this span. */
+  endpointCells: readonly [GridCell, GridCell];
+  /** Renderer local +Z span yaw from canonical endpoints. */
+  yaw: number;
+  span: number;
+  status: "open" | "damaged";
+}
 
 export interface ResolvedBuilding {
   id: string;
@@ -29,6 +48,16 @@ export interface ResolvedBuilding {
   facing: number;
   paletteIndex: number;
   baseElevation: number;
+  /** Explicit placement id when this mesh is tied to a structure placement. */
+  placementId?: string;
+  /** Structure placement kind before presentation kind mapping. */
+  structureKind?: StructurePlacementKind;
+  /** Housing density tier from sim upgradeStructure. */
+  housingTier?: VillageHousingTier;
+  /** Trade building ladder tier (1 stand, 2 brick-and-mortar, 3 shop). */
+  tradeTier?: VillageTradeTier;
+  /** Explicit placement-driven bridge geometry for the village scene. */
+  bridge?: ResolvedBridgeGeometry;
 }
 
 export interface ResolvedGarden {
@@ -126,64 +155,12 @@ function classifyBuilding(
   cell: TerrainCell,
   height: number
 ): BuildingKind | null {
-  if (height <= 0) return null;
-
-  if (cell.kind === "water") return "bridge";
-
-  const adjacentToWater = isAdjacentToWater(state, x, z);
-
-  if ((cell.kind === "bank" || adjacentToWater) && height >= 3) {
-    return "lighthouse";
-  }
-
-  if ((cell.kind === "hill" && height >= 2) || height >= 3) {
-    return "windmill";
-  }
-
-  if (height === 2) return "tower";
-
-  if (cell.kind === "bank" && height === 1 && adjacentToWater) {
-    return "dock";
-  }
-
-  if (height === 1) {
-    if (countHeightNeighbors(state, x, z) >= 2) return "market";
-    return "cottage";
-  }
-
-  return null;
-}
-
-function upgradeBuildingKind(
-  baseKind: BuildingKind,
-  neighborKinds: ReadonlySet<BuildingKind>,
-  neighborHasCottage: boolean,
-  neighborHasHill: boolean,
-  neighborHasGarden: boolean
-): BuildingKind {
-  if (
-    baseKind === "cottage" &&
-    (neighborKinds.has("windmill") || neighborKinds.has("market"))
-  ) {
-    return "bakery";
-  }
-
-  if (
-    baseKind === "tower" &&
-    (neighborKinds.has("market") || neighborKinds.has("bridge"))
-  ) {
-    return "inn";
-  }
-
-  if (
-    baseKind === "tower" &&
-    neighborHasCottage &&
-    (neighborHasHill || neighborHasGarden)
-  ) {
-    return "chapel";
-  }
-
-  return baseKind;
+  return classifyBuildingPlacement({
+    terrain: cell.kind,
+    height,
+    adjacentToWater: isAdjacentToWater(state, x, z),
+    heightNeighbors: countHeightNeighbors(state, x, z),
+  });
 }
 
 export function resolveWorld(state: VillageWorldState): VillagePlan {
@@ -199,16 +176,48 @@ export function resolveWorld(state: VillageWorldState): VillagePlan {
   }> = [];
   const buildingAt = new Map<string, number>();
 
-  // Pass 1: classify occupied cells.
+  const dockPlacementKeys = new Set<string>();
+  for (const placement of state.placements ?? []) {
+    if (placement.kind === "dock") {
+      for (const cell of placement.cells) {
+        dockPlacementKeys.add(coordKey(cell.x, cell.z));
+      }
+    }
+  }
+
+  const isCoastalDockCell = (x: number, z: number): boolean => {
+    const isLand = (cx: number, cz: number): boolean => {
+      const k = cellAt(state, cx, cz)?.kind;
+      return k === "bank" || k === "meadow" || k === "hill" || k === "cliff";
+    };
+    const isBridgeSpan =
+      (isLand(x - 1, z) && isLand(x + 1, z)) ||
+      (isLand(x, z - 1) && isLand(x, z + 1));
+    if (isBridgeSpan) return false;
+    return [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ].some(([dx, dz]) => cellAt(state, x + dx, z + dz)?.kind === "bank");
+  };
+
+  // Pass 1: classify occupied cells (presentation buildings from editable
+  // heights; simulation sites come only from explicit structure placements).
   for (let z = 0; z < size; z += 1) {
     for (let x = 0; x < size; x += 1) {
       const cell = cellAt(state, x, z);
       if (!cell) continue;
       const height = heightAt(state, x, z);
-      const kind = classifyBuilding(state, x, z, cell, height);
+      const key = coordKey(x, z);
+      const kind =
+        cell.kind === "water" &&
+        height >= 1 &&
+        (dockPlacementKeys.has(key) || isCoastalDockCell(x, z))
+          ? "dock"
+          : classifyBuilding(state, x, z, cell, height);
       if (!kind) continue;
 
-      const key = coordKey(x, z);
       buildingAt.set(key, rawBuildings.length);
       const paletteIndex =
         hashString(`${state.seed}:${x}:${z}:${kind}`) % PALETTE_COUNT;
@@ -227,71 +236,12 @@ export function resolveWorld(state: VillageWorldState): VillagePlan {
   const hasBuildingAt = (x: number, z: number): boolean =>
     buildingAt.has(coordKey(x, z));
 
-  // Pass 2: gardens - empty meadow/bank cells surrounded by >= 2 buildings.
-  const gardens: ResolvedGarden[] = [];
-  const gardenKeys = new Set<string>();
-  for (let z = 0; z < size; z += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const cell = cellAt(state, x, z);
-      if (!cell || (cell.kind !== "meadow" && cell.kind !== "bank")) continue;
-      if (heightAt(state, x, z) !== 0) continue;
+  // Pass 2: buildings keep their explicit classified kind; upgrades are
+  // explicit actions rather than automatic neighborhood swaps.
 
-      let buildingNeighbors = 0;
-      forEachNeighbor(state, x, z, (nx, nz) => {
-        if (hasBuildingAt(nx, nz)) buildingNeighbors += 1;
-      });
-      if (buildingNeighbors < 2) continue;
-
-      const key = coordKey(x, z);
-      gardenKeys.add(key);
-      gardens.push({
-        x,
-        z,
-        elevation: cell.elevation,
-        seed: hashString(`${state.seed}:garden:${x}:${z}`),
-      });
-    }
-  }
-
-  // Pass 3: emergent storybook upgrades from the pass-1 neighborhood.
-  const baseKinds = rawBuildings.map((building) => building.kind);
-  rawBuildings.forEach((building, index) => {
-    const baseKind = baseKinds[index]!;
-    const neighborKinds = new Set<BuildingKind>();
-    let neighborHasCottage = false;
-    let neighborHasHill = false;
-    let neighborHasGarden = false;
-
-    forEachNeighbor(state, building.x, building.z, (nx, nz, cell) => {
-      const neighborKey = coordKey(nx, nz);
-      const neighborIndex = buildingAt.get(neighborKey);
-      if (neighborIndex !== undefined) {
-        const neighborKind = baseKinds[neighborIndex]!;
-        neighborKinds.add(neighborKind);
-        if (neighborKind === "cottage") neighborHasCottage = true;
-      }
-      if (cell.kind === "hill") neighborHasHill = true;
-      if (gardenKeys.has(neighborKey)) neighborHasGarden = true;
-    });
-
-    const kind = upgradeBuildingKind(
-      baseKind,
-      neighborKinds,
-      neighborHasCottage,
-      neighborHasHill,
-      neighborHasGarden
-    );
-    if (kind !== baseKind) {
-      building.kind = kind;
-      building.id = `${kind}-${building.x}-${building.z}`;
-      building.paletteIndex =
-        hashString(`${state.seed}:${building.x}:${building.z}:${kind}`) %
-        PALETTE_COUNT;
-    }
-  });
-
-  // Pass 4: paths - bridges themselves plus empty meadow/bank cells adjacent
-  // to a building (gardens are reserved as flower beds, not walkways).
+  // Pass 3: paths - bridge cells only. Explicit roads are placed by the player
+  // or simulation and rendered from their own placement layer, so adjacent
+  // meadow/bank cells must not automatically render as roads.
   const paths: PathCell[] = [];
   for (let z = 0; z < size; z += 1) {
     for (let x = 0; x < size; x += 1) {
@@ -309,55 +259,54 @@ export function resolveWorld(state: VillageWorldState): VillagePlan {
             isBridge: true,
           });
         }
-        continue;
       }
-
-      if (cell.kind !== "meadow" && cell.kind !== "bank") continue;
-      if (heightAt(state, x, z) !== 0) continue;
-      if (gardenKeys.has(key)) continue;
-
-      let adjacentToBuilding = false;
-      forEachNeighbor(state, x, z, (nx, nz) => {
-        if (hasBuildingAt(nx, nz)) adjacentToBuilding = true;
-      });
-      if (!adjacentToBuilding) continue;
-
-      paths.push({
-        x,
-        z,
-        elevation: cell.elevation,
-        isBridge: false,
-      });
     }
   }
 
-  // Pass 5: facing - orient each building toward the nearest water or path cell.
-  const targets: Array<{ x: number; z: number }> = [];
+  // Pass 4: facing - kind-aware orientation so doors face roads and docks face water.
+  const waterTargets: Array<{ x: number; z: number }> = [];
   for (let z = 0; z < size; z += 1) {
     for (let x = 0; x < size; x += 1) {
       const cell = cellAt(state, x, z);
-      if (cell?.kind === "water") targets.push({ x, z });
+      if (cell?.kind === "water") waterTargets.push({ x, z });
     }
   }
-  for (const path of paths) {
-    targets.push({ x: path.x, z: path.z });
-  }
+  const pathTargets: Array<{ x: number; z: number }> = paths.map((path) => ({
+    x: path.x,
+    z: path.z,
+  }));
 
-  const buildings: ResolvedBuilding[] = rawBuildings.map((building) => {
-    let facing = 0;
+  const nearestFacing = (
+    building: { x: number; z: number },
+    candidates: ReadonlyArray<{ x: number; z: number }>
+  ): number | null => {
+    let bestFacing: number | null = null;
     let bestDist = Number.POSITIVE_INFINITY;
-    for (const target of targets) {
+    for (const target of candidates) {
       if (target.x === building.x && target.z === building.z) continue;
       const dx = target.x - building.x;
       const dz = target.z - building.z;
       const dist = dx * dx + dz * dz;
       if (dist < bestDist) {
         bestDist = dist;
-        facing = cardinalFacing(dx, dz);
+        bestFacing = cardinalFacing(dx, dz);
       }
     }
+    return bestFacing;
+  };
+
+  const buildings: ResolvedBuilding[] = rawBuildings.map((building) => {
+    const isWaterfront =
+      building.kind === "dock" || building.kind === "boathouse";
+    const facing = isWaterfront
+      ? (nearestFacing(building, waterTargets) ??
+        nearestFacing(building, pathTargets) ??
+        0)
+      : (nearestFacing(building, pathTargets) ??
+        nearestFacing(building, waterTargets) ??
+        0);
     return { ...building, facing };
   });
 
-  return { buildings, gardens, paths };
+  return { buildings, gardens: [], paths };
 }

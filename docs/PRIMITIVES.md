@@ -1,6 +1,6 @@
 # Blocks Core Primitives & Modular Architecture
 
-Blocks has two document families. Construction profiles share the editor scene. Cozy Village has its own local world model on `/village` and steps deterministic `WorldSim` rules from core. Both use headless domain code and explicit mutation paths.
+Blocks has two document families. Construction profiles share the editor scene. Cozy Village has its own local village settlement on `/village` and steps deterministic village rules from core. Both use headless domain code and explicit mutation paths.
 
 > **Golden Rule**: All domain schemas, commands, spatial math, capability profiles, and registries live in [`packages/core`](../packages/core) (zero-UI, runtime-agnostic). `apps/web` composes headless behaviors into thin UI shells and simulates them; `apps/ws-server` synchronizes and orchestrates rooms.
 
@@ -14,7 +14,7 @@ Blocks has two document families. Construction profiles share the editor scene. 
 | --- | --- | --- |
 | Shared infrastructure | Runtime-independent operations with no knowledge of a game's goals | Registries, validation, deterministic math, serialization helpers |
 | Construction editor | [SceneState](../packages/core/src/schema.ts) v3, Yjs root `scene`, `Command` | Parts, assemblies, bounds, sockets, wires and profile capabilities |
-| Cozy Village | Local terrain world ([world.ts](../apps/web/src/village-engine/world.ts), `localStorage` key `blocks.village.v1`) + `WorldSim` ([worldSim.ts](../packages/core/src/village/worldSim.ts), [personalities.ts](../packages/core/src/village/personalities.ts)) | Terrain painting, building stacks, critter life, species territories, personalities, seasons, trade, raids and tension |
+| Cozy Village | Local village settlement ([world.ts](../apps/web/src/village-engine/world.ts), village v2 save `blocks.village.v2`) + deterministic village simulation ([packages/core/src/village/sim/](../packages/core/src/village/sim/)) | Terrain painting, village placement, resident needs, cargo, work, projects, settlement growth, trades, environment factors, land history and emergence |
 | Web interfaces | Render state and dispatch domain actions | Village build tools, camera, HUD and Hero Studio; block tools and selection inspector in Studio |
 
 Switching construction profiles preserves the source scene, including wires hidden by a simpler interface. The village sandbox is local-only and does not use editor commands or Yjs rooms for now; never project its residents into editor parts or route Village mutations through editor commands.

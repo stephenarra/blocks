@@ -23,6 +23,17 @@ from mathutils import Matrix, Vector, Euler
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 OUT_DIR = os.path.join(ROOT_DIR, "apps", "web", "public", "models", "village")
+# Lean per-asset triangle ceilings for the procedural village kit. Near/far LODs
+# stay light for the live village; hero/cottage.glb (built by build_porch.py)
+# is committed at 62,159 tris and should target a lower ceiling on next export.
+TARGET_TRIS = {
+    "cottage.glb": 4500,
+    "market.glb": 3500,
+    "mill.glb": 1500,
+    "tower.glb": 1200,
+    "oak.glb": 1000,
+    "pine.glb": 600,
+}
 TEX_DIR = os.path.join(ROOT_DIR, "apps", "web", "public", "textures", "village")
 PREVIEW_PATH = os.path.join(ROOT_DIR, "scripts", "blender", "village_kit_preview.png")
 
@@ -214,7 +225,41 @@ def bm_curved_gable_roof(width, depth, rise, eave_flare=0.09, sag=0.025, thickne
     return bm
 
 
+def triangle_count(obj):
+    return sum(len(poly.vertices) - 2 for poly in obj.data.polygons)
+
+
+def decimate_to_budget(objects, budget):
+    """Collapse objects proportionally until the exported kit fits its budget."""
+    total = sum(triangle_count(obj) for obj in objects)
+    if budget is None or total <= budget:
+        return total
+    for _ in range(8):
+        if total <= budget:
+            break
+        ratio = max(0.0005, (budget - 2) / float(max(total, 1)))
+        for obj in objects:
+            if triangle_count(obj) == 0:
+                continue
+            bpy.ops.object.select_all(action="DESELECT")
+            obj.select_set(True)
+            bpy.context.view_layer.objects.active = obj
+            mod = obj.modifiers.new("Budget Decimate", "DECIMATE")
+            mod.decimate_type = "COLLAPSE"
+            mod.ratio = ratio
+            mod.use_collapse_triangulate = True
+            bpy.ops.object.modifier_apply(modifier=mod.name)
+            obj.data.validate()
+            obj.data.update()
+        reduced = sum(triangle_count(obj) for obj in objects)
+        if reduced >= total:
+            break
+        total = reduced
+    return total
+
+
 def export_glb(objects, filename):
+    triangles = decimate_to_budget(objects, TARGET_TRIS.get(filename))
     bpy.ops.object.select_all(action="DESELECT")
     for obj in objects:
         obj.select_set(True)
@@ -231,7 +276,10 @@ def export_glb(objects, filename):
         export_materials="EXPORT",
         export_yup=True,
     )
-    print(f"Exported {filepath} ({os.path.getsize(filepath)} bytes)")
+    print(
+        f"Exported {filepath} ({os.path.getsize(filepath)} bytes, "
+        f"{triangles} tris, budget {TARGET_TRIS.get(filename)})"
+    )
 
 
 def build_cottage(mats):

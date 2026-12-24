@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "requiredScenarios": [
+    "gameplay",
+    "orbit",
+    "overview",
+    "speed_4x",
+    "pause"
+  ],
+  "defaults": {
+    "minSteadyFps": 28,
+    "maxFrameP95Ms": 35,
+    "maxSteadyFrameMaxMs": 250,
+    "maxLongFrameCount": 2,
+    "maxStallCount": 0,
+    "maxDrawCalls": 1600,
+    "maxTriangles": 850000,
+    "maxGeometries": 1500,
+    "maxTextures": 120,
+    "maxPrograms": 90,
+    "maxSceneP95Ms": 16,
+    "maxPostP95Ms": 8,
+    "maxUpdateP95Ms": 8
+  }
+}

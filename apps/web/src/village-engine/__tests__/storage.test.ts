@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import {
   GRID_SIZE,
@@ -8,11 +8,7 @@ import {
   type VillageWorld,
 } from "../world";
 import {
-  STORAGE_KEY,
-  clearVillageStorage,
   deserializeVillageState,
-  loadVillageFromStorage,
-  saveVillageToStorage,
   serializeVillageState,
 } from "../storage";
 
@@ -28,27 +24,6 @@ function findEmptyLand(world: VillageWorld): { x: number; z: number } {
   }
   throw new Error("no empty meadow cell found");
 }
-
-function makeFakeStorage(): {
-  store: Map<string, string>;
-  storage: Storage;
-} {
-  const store = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      store.set(key, value);
-    },
-    removeItem: (key: string) => {
-      store.delete(key);
-    },
-  } as unknown as Storage;
-  return { store, storage };
-}
-
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
 
 describe("village storage serialization", () => {
   it("round-trips placed heights and restores them verbatim", () => {
@@ -71,7 +46,7 @@ describe("village storage serialization", () => {
     expect([...restored!.heights.entries()]).toEqual([
       ...state.heights.entries(),
     ]);
-    expect(restored!.trees.size).toBe(0);
+    expect([...restored!.trees].sort()).toEqual([...state.trees].sort());
   });
 
   it("clears starter hamlet heights before restoring saved heights", () => {
@@ -88,6 +63,9 @@ describe("village storage serialization", () => {
     const world = createVillageWorld(42);
     const land = findEmptyLand(world);
     expect(world.paintTerrain(land.x, land.z, "hill")).toBe(true);
+    const cliffWorld = createVillageWorld(42);
+    const cliffLand = findEmptyLand(cliffWorld);
+    expect(cliffWorld.paintTerrain(cliffLand.x, cliffLand.z, "cliff")).toBe(true);
 
     const state = world.getState();
     const waterKey = coordKey(0, 0);
@@ -118,6 +96,14 @@ describe("village storage serialization", () => {
     expect(restored!.terrain[0]![0]).toEqual({
       kind: "bank",
       elevation: 0.02,
+    });
+
+    const cliffRaw = serializeVillageState(cliffWorld.getState());
+    const cliffRestored = deserializeVillageState(cliffRaw);
+    expect(cliffRestored).not.toBeNull();
+    expect(cliffRestored!.terrain[cliffLand.z]![cliffLand.x]).toEqual({
+      kind: "cliff",
+      elevation: 0.55,
     });
   });
 
@@ -152,18 +138,19 @@ describe("village storage serialization", () => {
 
     const raw = serializeVillageState(state);
     const parsed = JSON.parse(raw) as { trees: string[] };
-    expect(parsed.trees).toEqual([clearedKey]);
+    expect(parsed.trees).toContain(clearedKey);
+    expect(parsed.trees).toHaveLength(state.trees.size);
 
     const restored = deserializeVillageState(raw);
     expect(restored).not.toBeNull();
-    expect([...restored!.trees]).toEqual([clearedKey]);
+    expect(restored!.trees.has(clearedKey)).toBe(true);
 
-    // Toggling the planted tree back off leaves an empty tree list.
+    // Toggling the planted tree back off removes it from the saved list.
     expect(world.toggleTree(planted.x, planted.z)).toBe(true);
     const clearedRaw = serializeVillageState(world.getState());
     const clearedRestored = deserializeVillageState(clearedRaw);
     expect(clearedRestored).not.toBeNull();
-    expect(clearedRestored!.trees.size).toBe(0);
+    expect(clearedRestored!.trees.has(clearedKey)).toBe(false);
   });
 
   it("round-trips an empty island with no saved heights or overrides", () => {
@@ -187,6 +174,28 @@ describe("village storage serialization", () => {
     expect(restored!.heights.size).toBe(0);
     expect(restored!.trees.size).toBe(0);
     expect(restored!.terrain).toEqual(baseline.terrain);
+  });
+
+  it("completes a legacy place that has no structure placements or suppressions", () => {
+    const world = createVillageWorld(42, "cliffside-harbor");
+    const parsed = JSON.parse(serializeVillageState(world.getState())) as {
+      placements?: unknown;
+      suppressedStructureIds?: unknown;
+    };
+    delete parsed.placements;
+    delete parsed.suppressedStructureIds;
+    const restored = deserializeVillageState(JSON.stringify(parsed));
+    expect(restored).not.toBeNull();
+    const ids = (restored!.placements ?? []).map((placement) => placement.id);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        "home:14,16",
+        "garden:6,16",
+        "store:13,14",
+        "fishing:17,14",
+        "bridge:10,15",
+      ])
+    );
   });
 
   it("returns null for malformed or incompatible payloads", () => {
@@ -233,63 +242,5 @@ describe("village storage serialization", () => {
         '{"v":1,"seed":1e999,"heights":[],"terrainOverrides":[],"trees":[]}'
       )
     ).toBeNull();
-  });
-});
-
-describe("village storage wrappers", () => {
-  it("is safe when window is unavailable (SSR)", () => {
-    const state = createVillageWorld(3).getState();
-    expect(saveVillageToStorage(state)).toBe(false);
-    expect(loadVillageFromStorage()).toBeNull();
-    expect(() => clearVillageStorage()).not.toThrow();
-  });
-
-  it("saves, loads, and clears through window.localStorage", () => {
-    const { store, storage } = makeFakeStorage();
-    vi.stubGlobal("window", { localStorage: storage });
-
-    const state = createVillageWorld(55).getState();
-    state.heights.clear();
-    state.heights.set(coordKey(2, 3), 2);
-
-    expect(saveVillageToStorage(state)).toBe(true);
-    expect(store.has(STORAGE_KEY)).toBe(true);
-
-    const loaded = loadVillageFromStorage();
-    expect(loaded).not.toBeNull();
-    expect(loaded!.seed).toBe(55);
-    expect(loaded!.heights.get(coordKey(2, 3))).toBe(2);
-
-    clearVillageStorage();
-    expect(store.has(STORAGE_KEY)).toBe(false);
-    expect(loadVillageFromStorage()).toBeNull();
-  });
-
-  it("returns false / null when localStorage throws", () => {
-    const state = createVillageWorld(55).getState();
-    vi.stubGlobal("window", {
-      localStorage: {
-        getItem: () => {
-          throw new Error("SecurityError");
-        },
-        setItem: () => {
-          throw new Error("QuotaExceededError");
-        },
-        removeItem: () => {
-          throw new Error("SecurityError");
-        },
-      } as unknown as Storage,
-    });
-
-    expect(saveVillageToStorage(state)).toBe(false);
-    expect(loadVillageFromStorage()).toBeNull();
-    expect(() => clearVillageStorage()).not.toThrow();
-  });
-
-  it("loads null when the stored value is corrupt", () => {
-    const { store, storage } = makeFakeStorage();
-    store.set(STORAGE_KEY, "{broken");
-    vi.stubGlobal("window", { localStorage: storage });
-    expect(loadVillageFromStorage()).toBeNull();
   });
 });

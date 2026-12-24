@@ -4,7 +4,7 @@ import {
   createCritterMicroState,
   evaluateCritterMicro,
   type CritterMicroAnim,
-} from "../critterMicro";
+} from "../critters/critterMicro";
 
 const ANIMS: CritterMicroAnim[] = [
   "idle",
@@ -12,6 +12,7 @@ const ANIMS: CritterMicroAnim[] = [
   "carry",
   "chat",
   "celebrate",
+  "harvest",
 ];
 
 describe("critter secondary micro motion", () => {
@@ -36,6 +37,8 @@ describe("critter secondary micro motion", () => {
     const a = evaluateCritterMicro("idle", 0.4, createCritterMicroState());
     const b = evaluateCritterMicro("idle", 1.9, createCritterMicroState());
     expect(Math.abs(a.breathe - b.breathe)).toBeGreaterThan(0.05);
+    expect(Math.abs(a.lookYaw - b.lookYaw)).toBeGreaterThan(0.02);
+    expect(Math.abs(a.weightShift - b.weightShift)).toBeGreaterThan(0.001);
     const earState = createCritterMicroState();
     let minEarZ = Number.POSITIVE_INFINITY;
     let maxEarZ = Number.NEGATIVE_INFINITY;
@@ -61,5 +64,19 @@ describe("critter secondary micro motion", () => {
     }
     expect(peakBob).toBeGreaterThan(0.015);
     expect(peakBob).toBeLessThan(0.05);
+  });
+
+  it("gives harvest a focused digging bob without spinning the yaw", () => {
+    const state = createCritterMicroState();
+    let minBob = Number.POSITIVE_INFINITY;
+    let maxBob = Number.NEGATIVE_INFINITY;
+    for (let i = 0; i < 120; i += 1) {
+      evaluateCritterMicro("harvest", i * 0.05, state);
+      minBob = Math.min(minBob, state.bob);
+      maxBob = Math.max(maxBob, state.bob);
+      expect(Math.abs(state.lookYaw)).toBeLessThan(0.1);
+    }
+    expect(maxBob - minBob).toBeGreaterThan(0.003);
+    expect(maxBob).toBeLessThanOrEqual(0);
   });
 });

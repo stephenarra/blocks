@@ -21,21 +21,15 @@ import {
   wobbleGeometry,
 } from "./sketchGeometry";
 
-export type BuildingLifecycleState =
-  | "blueprint"
-  | "building"
-  | "complete"
-  | "burning"
-  | "ruined";
+import type {
+  BuildingLifecycleState,
+  BuildingWear,
+} from "./buildingRegistry";
 
-export interface BuildingWear {
-  /** 0..1 freshest -> weathered/crooked/shedding chips. */
-  age?: number;
-  /** 0..1 clean -> charred soot stains after fire/raids. */
-  scorch?: number;
-  /** 0..1 tended -> moss/ivy/wildflower overgrowth. */
-  overgrowth?: number;
-}
+export type {
+  BuildingLifecycleState,
+  BuildingWear,
+} from "./buildingRegistry";
 
 export interface StateBounds {
   width: number;
@@ -155,6 +149,14 @@ function addCylinderBetween(
 }
 
 /** Small stacked sawn-lumber pile shared by blueprint + scaffolding states. */
+/** Lifecycle dressing is temporary and fine-grained; keep it out of the shadow pass. */
+function disableOverlayCastShadows(root: THREE.Object3D): void {
+  root.traverse((node) => {
+    const mesh = node as THREE.Mesh;
+    if (mesh.isMesh === true) mesh.castShadow = false;
+  });
+}
+
 function addLumberPile(
   parent: THREE.Group,
   kit: VillageMaterialKit,
@@ -319,6 +321,7 @@ export function addBlueprintStakes(
     0.92
   );
 
+  disableOverlayCastShadows(group);
   return group;
 }
 
@@ -536,6 +539,7 @@ export function addScaffolding(
     0.82
   );
 
+  disableOverlayCastShadows(group);
   return group;
 }
 
@@ -739,7 +743,7 @@ export function addRubbleAndOvergrowth(
 /**
  * Deterministic wear dressing driven by simulation state: moss/ivy and
  * wildflowers for overgrowth, fallen chips for age, and soot patches after
- * fire/raids. All parts reuse the shared kit materials and create no meshes
+ * fire history. All parts reuse the shared kit materials and create no meshes
  * when wear values are near zero so fresh buildings keep the current look.
  */
 export function addWearDressing(
@@ -945,6 +949,7 @@ export function addWearDressing(
     }
   }
 
+  disableOverlayCastShadows(group);
   return group;
 }
 

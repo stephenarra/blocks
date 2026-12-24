@@ -16,12 +16,14 @@ import type { EnvironmentField, EnvironmentZone, Position } from "@blocks/core";
 
 const WindTunnelVisual = ({ zone }: { zone: EnvironmentZone }) => {
   const groupRef = useRef<THREE.Group>(null);
-  const vec = zone.vector ?? [12, 0, 0];
-  const speed = Math.max(2, Math.hypot(vec[0], vec[1], vec[2]));
+  const vecX = zone.vector?.[0] ?? 12;
+  const vecY = zone.vector?.[1] ?? 0;
+  const vecZ = zone.vector?.[2] ?? 0;
+  const speed = Math.max(2, Math.hypot(vecX, vecY, vecZ));
 
   const dir = useMemo(
-    () => new THREE.Vector3(vec[0], vec[1], vec[2]).normalize(),
-    [vec]
+    () => new THREE.Vector3(vecX, vecY, vecZ).normalize(),
+    [vecX, vecY, vecZ]
   );
 
   const quat = useMemo(

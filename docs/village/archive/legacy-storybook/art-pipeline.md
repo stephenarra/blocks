@@ -6,7 +6,7 @@ The [master island illustration](../art-direction/master-island-key-art.jpg) is 
 
 | Target | Current Willow Bend |
 | --- | --- |
-| ![Illustrated island](../art-direction/master-island-key-art.jpg) | ![Willow Bend in Play](willow-play.jpg) |
+| ![Illustrated island](../art-direction/master-island-key-art.jpg) | ![Willow Bend in Play](../reference/willow-play.jpg) |
 
 ## Locked cast and clean production pipeline
 
@@ -75,7 +75,7 @@ node scripts/blender/batch_admit_cast.mjs --dry-run
 
 ## Anatomy and motion review
 
-Review the hardest action first. Watch the [four-character rehearsal](villager-motion.webp) once at speed, then inspect contact from the side and at play size. This workflow borrows the separate anatomy, contact and performance reviews from [Code to Video](https://github.com/petergpt/cpp-3d-styles/blob/main/skills/code-to-video-cpp/references/filmmaking.md).
+Review the hardest action first. Watch the [four-character rehearsal](../reference/villager-motion.webp) once at speed, then inspect contact from the side and at play size. This workflow borrows the separate anatomy, contact and performance reviews from [Code to Video](https://github.com/petergpt/cpp-3d-styles/blob/main/skills/code-to-video-cpp/references/filmmaking.md).
 
 1. **Anatomy.** Keep the approved reference and the raw generation. Measure the front and side silhouettes after yaw and grounding. In [village_anatomy.py](../../scripts/blender/village_anatomy.py), character landmarks use millimetres at 760 mm tall, along right, back and up. Set shoulder, elbow and palm first, then knee, ankle and neck. Inspect bent sleeves against clothing, quills and tails. A regenerated mesh can invalidate an old profile.
 2. **Contact.** List named anchors in [batch.json](../../scripts/image-to-3d/batch.json). Static positions are fractions of target height. Use `SURFACES` for material contacts such as rims, handles and axles. Use `FREE` for deliberately empty locations such as a customer's stance. Check `contactsBlender` in all three levels of `finish.json`. A socket alone cannot prove the wheel turns or the stock clears the awning.
@@ -105,7 +105,7 @@ Each rehearsal writes `acting.json`. The peak is the largest local head rotation
 
 ### Facial acting
 
-Watch the [close-up rehearsal](villager-faces.webp) alongside the full-body performance. The same game material and pose drive both views. Each packed character needs its own measurements in [critterFace.ts](../../apps/web/src/components/village/critters/critterFace.ts).
+Watch the [close-up rehearsal](../reference/villager-faces.webp) alongside the full-body performance. The same game material and pose drive both views. Each packed character needs its own measurements in [critterFace.ts](../../apps/web/src/components/village/critters/critterFace.ts).
 
 1. Inspect the packed near mesh in its bind pose from the front and side. Record the eye centres, radii, local fur colour and nose centre in millimetres (+Y up, +Z forward). Check both sides before using a mirrored fit. Remeasure after changing the source, scale or orientation.
 2. Give the eyes a target. Let them lead the head into a look, avoid blinking during a decisive cue and let the lids reopen more slowly than they close. Check the glints disappear under the lids. Keep nose deformation local to the muzzle.
@@ -114,7 +114,7 @@ Watch the [close-up rehearsal](villager-faces.webp) alongside the full-body perf
 
 ## Bell hall trial
 
-The [ten-sheet sketchbook](../art-direction/README.md) puts the hall alongside the other assets. Review the [previous hall](before-hall.jpg), [new frontage](willow-hall.jpg), [rear](willow-rear.jpg) and [dusk](willow-lamplight.jpg) in the founding game. The roof spans three upper casements. The porch is offset to reach the existing visitor stop at local coordinates (0.425, 0.162, 0.85).
+The [ten-sheet sketchbook](../art-direction/README.md) puts the hall alongside the other assets. Review the [previous hall](../reference/before-hall.jpg), [new frontage](../reference/willow-hall.jpg), [rear](../reference/willow-rear.jpg) and [dusk](../reference/willow-lamplight.jpg) in the founding game. The roof spans three upper casements. The porch is offset to reach the existing visitor stop at local coordinates (0.425, 0.162, 0.85).
 
 The [Blender builder](../../scripts/blender/build_hall.py) uses the [four-quadrant atlas](../art-direction/sheets/materials.png) and bakes contact shadows into vertex colours. The [editable file](../../scripts/blender/bell-hall.blend) keeps the assemblies separate with the atlas packed. The [export](../../apps/web/public/models/village/hero/hall.glb) joins them into one mesh with three material primitives. The base wash uses 6,350 triangles, the glass 180 and the drawn ink 1,226. That totals 7,756 triangles and 993,412 bytes on disk. The ink fades with pixel coverage. There is no extra inverted hull on this model.
 
@@ -140,13 +140,13 @@ The [capture script](../../scripts/blender/capture-island.ts) opens a clean sess
 
 | Review | Evidence | What should read first |
 | --- | --- | --- |
-| Fresh run | [Founding island](willow-founding.jpg) | Bell, lane end and buildable ground. Preserve the open land needed for Play. |
-| Home camera | [Before](before-play.jpg) · [After](willow-play.jpg) · [Dusk](willow-dusk.jpg) | A pale lane over the brook, then the waterfall. The windows should outshine the cliffs at dusk. |
-| Matched framing | [Before](before-island.jpg) · [After](willow-island.jpg) | Compare the turf, cliff depth and water using the same eye at (0, 20, 45), target (0, −1, 0) and 16° vertical field of view. |
-| Cliff | [Waterfall and turf close-up](willow-cliff.jpg) · [Geology study](../art-direction/sheets/geology.png) | Check the ragged grass line, roots, warm limestone shelves and cool taper below. |
-| Bank | [Bridge](willow-bridge.jpg) | Stone meets the lane at both ends. Check moving feet separately in the live game. |
-| Plan | [Wide](willow-plan.png) · [Sites](willow-plan-sites.png) · [Portrait](willow-plan-phone.png) · [Phone sites](willow-plan-phone-sites.png) | Fit both banks between controls. Check the Cottage card stays selected through Recenter. Keep site marks local at street level. |
-| Portrait | [390 × 844 with controls](willow-phone.png) | Check the bridge, both destinations and taps near the HUD. This desktop viewport gives no phone timing data. |
+| Fresh run | [Founding island](../reference/willow-founding.jpg) | Bell, lane end and buildable ground. Preserve the open land needed for Play. |
+| Home camera | [Before](../reference/before-play.jpg) · [After](../reference/willow-play.jpg) · [Dusk](../reference/willow-dusk.jpg) | A pale lane over the brook, then the waterfall. The windows should outshine the cliffs at dusk. |
+| Matched framing | [Before](../reference/before-island.jpg) · [After](../reference/willow-island.jpg) | Compare the turf, cliff depth and water using the same eye at (0, 20, 45), target (0, −1, 0) and 16° vertical field of view. |
+| Cliff | [Waterfall and turf close-up](../reference/willow-cliff.jpg) · [Geology study](../art-direction/sheets/geology.png) | Check the ragged grass line, roots, warm limestone shelves and cool taper below. |
+| Bank | [Bridge](../reference/willow-bridge.jpg) | Stone meets the lane at both ends. Check moving feet separately in the live game. |
+| Plan | [Wide](../reference/willow-plan.png) · [Sites](../reference/willow-plan-sites.png) · [Portrait](../reference/willow-plan-phone.png) · [Phone sites](../reference/willow-plan-phone-sites.png) | Fit both banks between controls. Check the Cottage card stays selected through Recenter. Keep site marks local at street level. |
+| Portrait | [390 × 844 with controls](../reference/willow-phone.png) | Check the bridge, both destinations and taps near the HUD. This desktop viewport gives no phone timing data. |
 
 The matched, cliff and bank views render a second camera over the live scene. Asset detail selection follows the gameplay camera. Use real zoom and orbit to test detail transitions. Record a physical phone profile, placement, undo, an occupied crossing and a complete day–dusk cycle before approval.
 
@@ -154,7 +154,7 @@ The matched, cliff and bank views render a second camera over the live scene. As
 
 1. **Composition.** Keep the hall and willow distinct in the founding game. Use the populated Willow Bend preset for bridge and market comparisons. Never add a building to a saved world just to match the illustration.
 2. **Material and light.** Keep ivory paper, straw, olive and slate blue in broad shapes. Reserve violet for recesses. Ink the silhouette and strongest contacts. Fade interior seams as they shrink. Check in grayscale before adding another texture.
-3. **Ground and cliff.** Compare the [previous island](before-terrain.jpg) with [the current home camera](willow-play.jpg). Keep the centre quiet for placement. Pool olive and ochre at the bank and carry the grass wash over the lip. Use the terrain triangles to seat the grass, leave the waterfall mouth clear and check that the bands of limestone meet around the island. The ground shader and the turf share the meadow texture. The cliff has its own painted map and continuous mesh. Check the lower slate wash again at dusk.
+3. **Ground and cliff.** Compare the [previous island](../reference/before-terrain.jpg) with [the current home camera](../reference/willow-play.jpg). Keep the centre quiet for placement. Pool olive and ochre at the bank and carry the grass wash over the lip. Use the terrain triangles to seat the grass, leave the waterfall mouth clear and check that the bands of limestone meet around the island. The ground shader and the turf share the meadow texture. The cliff has its own painted map and continuous mesh. Check the lower slate wash again at dusk.
 4. **Architecture.** Keep the two-storey hall legible beside the willow. Use the softer bound ridge on cottages and keep the open market legible by its striped canvas. Check sightlines across the counter. Test a loaded walker on the arch in both directions.
 5. **Organic studies.** Compare trunk, root, limestone and prop variants against the same bank. Use reconstruction for irregular solids. Keep crowns, water, moving parts and contacts under game control.
 6. **Approval.** Compare a single instance and a dense layout. Check four rotations, dusk, the rear, the phone HUD and real device costs. Record the decision against the source hash in [decisions.json](../../scripts/image-to-3d/decisions.json).
@@ -224,7 +224,7 @@ Keep visual metadata in the web app. No changes to saved worlds for the experime
 
 ## First porch trial
 
-[Spring concept sheet](porch-study.png) · [Front](porch-front.png) · [Rear](porch-back.png) · [Build angle](porch-build.png)
+[Spring concept sheet](../reference/porch-study.png) · [Front](../reference/porch-front.png) · [Rear](../reference/porch-back.png) · [Build angle](../reference/porch-build.png)
 
 The three renders show the exported mesh reimported into Blender under neutral light. They isolate form and UV placement. See the matched game captures below for ink and lighting. Interaction and phone performance still need review. The painted village uses this one design for all cottage rotations during the trial. Removing the cottage entry from the hero manifest restores the procedural hearth after reload.
 
@@ -238,7 +238,7 @@ The [model source](../../scripts/blender/build_porch.py) uses right, up and forw
 
 ### Matched game captures
 
-[Daylight](porch-game-day.png) · [Dusk](porch-game-dusk.png)
+[Daylight](../reference/porch-game-day.png) · [Dusk](../reference/porch-game-dusk.png)
 
 With the web app running on localhost port 3000 and Chrome installed, run `npx tsx scripts/blender/capture-porch.ts` from the repo root. The [review script](../../scripts/blender/capture-porch.ts) uses a fresh browser context, a cloned camera relative to the model, and the in-game dusk button. It saves the WebGL canvas without the HUD. The framing is fixed for comparison. Animation and passing villagers can vary.
 
@@ -246,7 +246,7 @@ Inspect the willow silhouette above the eaves and how the path joins the steps b
 
 ### Doorsteps shared by two buildings
 
-Compare the [market by day](market-game-day.png) and [at dusk](market-game-dusk.png) with the porch. Use `npx tsx scripts/blender/capture-porch.ts --market` to select Willow Bend and capture the procedural market. Both captures use the same local camera angle.
+Compare the [market by day](../reference/market-game-day.png) and [at dusk](../reference/market-game-dusk.png) with the porch. Use `npx tsx scripts/blender/capture-porch.ts --market` to select Willow Bend and capture the procedural market. Both captures use the same local camera angle.
 
 [Doorsteps](../../apps/web/src/components/village/doorsteps.ts) describes each building in local X/Z units. Place the first stones just past the threshold, keep the lane between the beds clear, and aim the light pools slightly outward from the windows. The model and details share one transform. Flower placement depends on building identity. The terrain receives light in a vertex attribute and all approach stones and flowers share one mesh. These decorations do not create walkable routes. On narrow banks, check the edge of each bed as the water test samples the plant or stone center only.
 
@@ -254,7 +254,7 @@ Keep personal details in the source asset. The bench blanket, gathered curtains 
 
 ### Procedural cottage finishes
 
-[Compare the three Harbor Cove cottages](cottage-variants.png). Run `npx tsx scripts/blender/capture-porch.ts --variants` with the local app running. The capture checks that all three houses share the Wash mesh geometry and texture while each has its own stain pattern.
+[Compare the three Harbor Cove cottages](../reference/cottage-variants.png). Run `npx tsx scripts/blender/capture-porch.ts --variants` with the local app running. The capture checks that all three houses share the Wash mesh geometry and texture while each has its own stain pattern.
 
 [The finish generator](../../apps/web/src/components/village/cottageWear.ts) samples the stable building ID separately for each choice. Keep existing feature keys when adding options. A change in rotation, position, season or camera should never move a repair. Reusing an ID repeats its finish. Age is an art direction parameter held constant over time.
 
@@ -306,7 +306,7 @@ The pilot shipped for two reference assets, the porch cottage and the brook will
 
 ## Carry the cottage style across the village
 
-Use the [daylight porch](porch-game-day.png) for local construction details. Review new work beside it at the same apparent size. In a small frame the eye should find a silhouette and a destination. At arm's length it should find evidence of construction and use. Reserve the brightest warm accent for the activity. Leave quiet plaster, grass and sky around it.
+Use the [daylight porch](../reference/porch-game-day.png) for local construction details. Review new work beside it at the same apparent size. In a small frame the eye should find a silhouette and a destination. At arm's length it should find evidence of construction and use. Reserve the brightest warm accent for the activity. Leave quiet plaster, grass and sky around it.
 
 | Next piece | Carry over | Give it its own story | Review in motion |
 | --- | --- | --- | --- |
@@ -326,7 +326,7 @@ Use the [daylight porch](porch-game-day.png) for local construction details. Rev
 
 ### Kitchen garden baseline
 
-Follow the same plot through [watering](garden-watering.png), [ripening](garden-ripe.png), [carrying the basket](garden-basket.png) and [restocking the stall](garden-stocked.png). These are Willow Bend review camera captures. The ripe bed uses 5,424 triangles across three meshes. The near ink pass reuses the frame and adds 2,786 triangles. The gardener, stall and props are separate. The [geometry test](../../apps/web/src/test/gardenKit.test.ts) checks the navigation footprint and allows up to 6,000 triangles before ink and 9,000 with ink. These counts do not measure frame time on a phone.
+Follow the same plot through [watering](../reference/garden-watering.png), [ripening](../reference/garden-ripe.png), [carrying the basket](../reference/garden-basket.png) and [restocking the stall](../reference/garden-stocked.png). These are Willow Bend review camera captures. The ripe bed uses 5,424 triangles across three meshes. The near ink pass reuses the frame and adds 2,786 triangles. The gardener, stall and props are separate. The [geometry test](../../apps/web/src/test/gardenKit.test.ts) checks the navigation footprint and allows up to 6,000 triangles before ink and 9,000 with ink. These counts do not measure frame time on a phone.
 
 ## Working on several places together
 
@@ -356,13 +356,13 @@ The contact sheet uses the real kit and ink and pigment shaders. Each column hol
 
 ### Market street baseline
 
-The [integrated day and dusk sheet](market-street.png) shows the stall, mill and stonework. The stall uses 6,752 triangles. The mill body uses 6,996 and its moving sails use 1,552. A post uses 300, a half span 236 and a gate 928. These are single-pass counts. The ink hull submits the same triangles again. A straight wall cell with a post and two spans therefore submits 1,544 triangles across six draws. Quarter turns vary the visible post faces without adding more meshes.
+The [integrated day and dusk sheet](../reference/market-street.png) shows the stall, mill and stonework. The stall uses 6,752 triangles. The mill body uses 6,996 and its moving sails use 1,552. A post uses 300, a half span 236 and a gate 928. These are single-pass counts. The ink hull submits the same triangles again. A straight wall cell with a post and two spans therefore submits 1,544 triangles across six draws. Quarter turns vary the visible post faces without adding more meshes.
 
 The [building tests](../../apps/web/src/test/villageBuildings.test.ts) check the swept rotor, stall clearance and gate passage. Keep the threshold below 0.06 and the central 0.4 units clear up to 0.74 in gate-local space. The old hanging lantern entered that volume. The raised latch now sits beside it.
 
 ### Brook wash
 
-The [waterfront view](river-street.png) and [fishing close-up](river-float.png) use the live meadow shader. The depth colour follows the same bank coverage as the grass. Broken lines at the water's edge stay fixed in world space. Only the paper glints and current follow the simulation clock.
+The [waterfront view](../reference/river-street.png) and [fishing close-up](../reference/river-float.png) use the live meadow shader. The depth colour follows the same bank coverage as the grass. Broken lines at the water's edge stay fixed in world space. Only the paper glints and current follow the simulation clock.
 
 Each bridge stamps an oriented pool of shade into a normalized byte per terrain vertex on layout changes. The darkest stamp wins where pools overlap. The shader interpolates this weight without another texture lookup. The 193 by 193 grid uses 37,249 bytes for this attribute. Check both orientations and the empty layout in the [waterfront tests](../../apps/web/src/test/waterfront.test.ts).
 

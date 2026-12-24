@@ -6,16 +6,12 @@ import {
   ContentPackValidationError,
   createContentPackLibrary,
   isValidVersionRange,
-  type ContentPackDomain,
   loadContentPack,
   parseContentPackJson,
   parseSemVer,
   satisfiesVersionRange,
   validateContentPack,
   validateContentPackDependencyGraph,
-  VILLAGE_EXAMPLE_PACK,
-  villageContentDomain,
-  villageSettlementRegistry,
 } from "../content";
 import { stampRegistry } from "../stamps";
 
@@ -231,100 +227,4 @@ describe("content pack version and dependency validation", () => {
   });
 });
 
-describe("concrete Village content packs", () => {
-  it("validates and installs the Village settlement pack into scoped registries", () => {
-    const library = new ContentPackLibrary({
-      domains: [villageContentDomain],
-    });
-    const installed = library.install(VILLAGE_EXAMPLE_PACK);
-    expect(installed.manifest.id).toBe("village-meadow-tales");
-    expect(villageSettlementRegistry.has("harvest_bend")).toBe(true);
-    expect(villageSettlementRegistry.get("harvest_bend").label).toBe(
-      "Harvest Bend"
-    );
-    expect(villageSettlementRegistry.get("starter_meadow").id).toBe(
-      "starter_meadow"
-    );
 
-    library.uninstall("village-meadow-tales");
-    expect(villageSettlementRegistry.has("harvest_bend")).toBe(false);
-    expect(villageSettlementRegistry.get()).toBe(
-      villageSettlementRegistry.items["starter_meadow"]
-    );
-  });
-
-  it("rejects invalid Village settlement data before registering entries", () => {
-    const bad = {
-      manifest: {
-        ...VILLAGE_EXAMPLE_PACK.manifest,
-        id: "village-bad",
-      },
-      data: {
-        settlements: [
-          {
-            ...VILLAGE_EXAMPLE_PACK.data.settlements[0]!,
-            id: "bad_place",
-            world: {
-              ...VILLAGE_EXAMPLE_PACK.data.settlements[0]!.world,
-              buildings: {
-                town_center: {
-                  id: "town_center",
-                  gx: 8,
-                  gz: 9,
-                  kind: "town_center",
-                  color: "terracotta",
-                  floors: 2,
-                  roofStyle: "gable",
-                  rotation: 0,
-                },
-                duplicate: {
-                  id: "different_id",
-                  gx: 8,
-                  gz: 9,
-                  kind: "cottage",
-                  color: "sage",
-                  floors: 1,
-                  roofStyle: "gable",
-                  rotation: 0,
-                },
-              },
-            },
-          },
-        ],
-      },
-    };
-    const result = loadOrIssues(bad, villageContentDomain);
-    expect(result.ok).toBe(false);
-    expect(result.issues.some((issue) => issue.code === "domain_invalid")).toBe(true);
-    expect(villageSettlementRegistry.has("bad_place")).toBe(false);
-  });
-
-  it("supports replacing an installed pack and clearing its previous scope", () => {
-    const library = new ContentPackLibrary({ domains: [villageContentDomain] });
-    library.install(VILLAGE_EXAMPLE_PACK);
-    const updated = {
-      ...VILLAGE_EXAMPLE_PACK,
-      manifest: { ...VILLAGE_EXAMPLE_PACK.manifest, version: "1.1.0" },
-      data: {
-        settlements: [
-          {
-            id: "harvest_bend",
-            label: "Harvest Bend II",
-            world: VILLAGE_EXAMPLE_PACK.data.settlements[0]!.world,
-          },
-        ],
-      },
-    };
-    expect(() => library.install(updated)).toThrow(ContentPackValidationError);
-    library.install(updated, { replace: true });
-    expect(villageSettlementRegistry.get("harvest_bend").label).toBe(
-      "Harvest Bend II"
-    );
-    expect(library.list()).toHaveLength(1);
-    library.uninstall("village-meadow-tales");
-    expect(villageSettlementRegistry.has("harvest_bend")).toBe(false);
-  });
-});
-
-const loadOrIssues = (raw: unknown, domain: ContentPackDomain<any>) =>
-  validateContentPack(raw, { domain });
