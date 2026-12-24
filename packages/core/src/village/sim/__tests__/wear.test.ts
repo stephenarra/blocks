@@ -35,11 +35,11 @@ function createTestState(siteIds: readonly string[], food = 10, materials = 10) 
           id: "store",
           kind: "store",
           nodeIds: ["n1"],
-          rule: { type: "store" as const, capacity: 100 },
+          rule: { type: "store" as const },
         },
       ],
     },
-    residents: [{ id: "r1", homeNodeId: "n1", startNodeId: "n1" }],
+    residents: [{ id: "r1", homeNodeId: "n1" }],
   });
   state.stores = [
     {

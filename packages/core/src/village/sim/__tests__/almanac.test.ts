@@ -49,7 +49,7 @@ describe("village almanac ring buffer", () => {
           },
         ],
       },
-      residents: [{ id: "r1", homeNodeId: "n1", startNodeId: "n1" }],
+      residents: [{ id: "r1", homeNodeId: "n1" }],
     });
 
     const serialized = serializeVillageSimState(state);

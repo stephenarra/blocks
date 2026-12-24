@@ -884,9 +884,9 @@ describe("village project opportunity lifecycle", () => {
     const layoutFor = (passable: boolean): VillageLayout => ({
       graph: {
         nodes: [
-          { id: "home", kind: "home", label: "Home" },
-          { id: "west", kind: "crossing", label: "West" },
-          { id: "east", kind: "crossing", label: "East" },
+          { id: "home" },
+          { id: "west" },
+          { id: "east" },
         ],
         edges: [
           { id: "home-west", from: "home", to: "west", kind: "path", passable: true },
@@ -906,16 +906,6 @@ describe("village project opportunity lifecycle", () => {
           },
         },
       ],
-      stores: [],
-      residents: [
-        {
-          id: "r1",
-          homeNodeId: "home",
-          nodeId: "home",
-          needs: { food: 1, rest: 1 },
-          carried: {},
-        },
-      ],
     });
 
     // Starts unselected when the bridge is already passable.
@@ -923,6 +913,12 @@ describe("village project opportunity lifecycle", () => {
       seed: 1,
       config: baseConfig(),
       layout: layoutFor(true),
+      residents: [
+        {
+          id: "r1",
+          homeNodeId: "home",
+        },
+      ],
     });
     expect(
       observeVillageSim(initiallyOpen).projects.find(

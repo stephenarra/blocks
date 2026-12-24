@@ -199,14 +199,14 @@ describe("macro village simulation", () => {
     state.activeProject = undefined;
 
     stepMacroVillage(state, 0.5);
-    expect(state.activeProject).toBeDefined();
-    expect(state.activeProject?.stage).toBe(0);
+    expect(getMacroSummary(state).activeProject).toBeDefined();
+    expect(getMacroSummary(state).activeProject?.stage).toBe(0);
 
     let completionLogCount = 0;
     let sawCompletion = false;
     for (let i = 0; i < 120; i++) {
       stepMacroVillage(state, 1);
-      if (!sawCompletion && state.activeProject?.stage === 3) {
+      if (!sawCompletion && getMacroSummary(state).activeProject?.stage === 3) {
         sawCompletion = true;
         completionLogCount = state.log.filter((e) => e.message.includes("Completed the Era")).length;
       }
