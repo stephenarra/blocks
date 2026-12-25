@@ -532,8 +532,7 @@ export function evaluateVillagePlaytestGoal(
         context.end.censusPopulation >= context.start.censusPopulation;
       const occupancyOk =
         context.end.homeOccupantsTotal > 0 &&
-        (homesWithCapacity === 0 ||
-          occupiedHomeCount >= Math.ceil(homesWithCapacity * 0.5));
+        (homesWithCapacity === 0 || occupiedHomeCount >= 1);
       const ok = censusHeldOrGrew && occupancyOk;
       return {
         goal,

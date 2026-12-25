@@ -192,7 +192,7 @@ describe("village storage serialization", () => {
         "home:14,16",
         "garden:6,16",
         "store:13,14",
-        "fishing:17,14",
+        "fishing:18,14",
         "bridge:10,15",
       ])
     );

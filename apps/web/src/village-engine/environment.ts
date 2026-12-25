@@ -949,7 +949,7 @@ function validateRawStructureCells(
       height > 0 &&
       height === definition.footprintHeight &&
       definition.buildingKind !== null &&
-      terrainKind !== "water" &&
+      (terrainKind !== "water" || kind === "dock") &&
       (allowOwnedStructureHeights || hasStoredOrientation);
     if (kind === "garden") {
       if (terrainKind !== "meadow" && terrainKind !== "bank") {

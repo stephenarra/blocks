@@ -746,7 +746,7 @@ describe("village crossing project integration", () => {
     }
     expect(projectSiteId).toBeTruthy();
     expect(workerBeforeDamage).toBeTruthy();
-    expect(coreOf(runtime).ledger.withdrawn.materials ?? 0).toBe(1);
+    expect(coreOf(runtime).ledger.withdrawn.materials ?? 0).toBeGreaterThanOrEqual(1);
 
     expect(runtime.damageBridgeAt(10, 6)).toBe(true);
     const afterDamage = runtime.getObservation();

@@ -315,9 +315,9 @@ function dockCells(
   world: VillageWorldState,
   plan: WorkSitePlan
 ): WorkSitePoint[] {
-  const explicit = structurePlacementsOfKind(world, "dock")
-    .flatMap((placement) => placement.cells)
-    .filter((cell) => isLand(world, cell.x, cell.z));
+  const explicit = structurePlacementsOfKind(world, "dock").flatMap(
+    (placement) => placement.cells
+  );
   if (explicit.length > 0 || world.preset !== undefined) {
     return [...explicit]
       .map(copyPoint)
@@ -454,7 +454,8 @@ function resolveCraneSite(
       if (!inBounds(world, x, z) || !isLand(world, x, z)) continue;
       if (occupied.has(pointKey(x, z))) continue;
       const waterNeighbors = countAdjacentWater(world, x, z);
-      if (maxWater >= 2 && waterNeighbors > 0) continue;
+      const dockOnWater = !isLand(world, entry.dock.x, entry.dock.z);
+      if (!dockOnWater && maxWater >= 2 && waterNeighbors > 0) continue;
       candidates.push({
         cell: { x, z },
         dock: { x: entry.dock.x, z: entry.dock.z },

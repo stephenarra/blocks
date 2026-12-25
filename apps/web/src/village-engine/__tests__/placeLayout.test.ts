@@ -77,11 +77,11 @@ describe("place-derived layout layers", () => {
 
     expect(layout.dock?.cell).toEqual({ x: 18, z: 14 });
     expect(layout.dock?.water).toEqual({ x: 19, z: 14 });
-    expect(layout.dock?.doryFar).toEqual({ x: 20, z: 13 });
-    expect(layout.dock?.sailFar).toEqual({ x: 21, z: 12 });
+    expect(layout.dock?.doryFar).toEqual({ x: 21, z: 13 });
+    expect(layout.dock?.sailFar).toEqual({ x: 22, z: 12 });
     expect(layout.crane).toEqual({
-      cell: { x: 15, z: 17 },
-      dock: { x: 16, z: 17 },
+      cell: { x: 16, z: 17 },
+      dock: { x: 17, z: 17 },
     });
     expect(layout.scaffold).toEqual({
       cell: { x: 13, z: 14 },

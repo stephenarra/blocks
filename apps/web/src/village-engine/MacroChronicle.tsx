@@ -1,5 +1,7 @@
 import type { villageMacro } from "@blocks/core";
 
+export type MacroStepSummary = villageMacro.MacroStepSummary;
+
 export interface MacroChronicleProps {
   summary: villageMacro.MacroStepSummary | null;
   className?: string;

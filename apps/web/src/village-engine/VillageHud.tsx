@@ -47,9 +47,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 
 import { getVillageSettingsStore } from "@/lib/settings/stores";
 import { useSettingsStore } from "@/lib/settings/useSettings";
-import type { villageMacro } from "@blocks/core";
-
-import { MacroChronicleDetails } from "./MacroChronicle";
+import { MacroChronicleDetails, type MacroStepSummary } from "./MacroChronicle";
 
 import { VILLAGE_COMPACT_BREAKPOINT } from "./cameraFocus";
 import {
@@ -372,7 +370,7 @@ function VillageStatsPanel({
   compact,
 }: {
   status: VillageSceneStatus;
-  macroSummary: villageMacro.MacroStepSummary | null;
+  macroSummary: MacroStepSummary | null;
   compact: boolean;
 }) {
   const title = status.layoutLabel.trim() || "Village";
@@ -575,12 +573,12 @@ export default function VillageHud({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const apiRef = useRef<VillageSceneApi | null>(null);
   const [sceneReady, setSceneReady] = useState(false);
-  const [macroSummary, setMacroSummary] = useState<villageMacro.MacroStepSummary | null>(null);
+  const [macroSummary, setMacroSummary] = useState<MacroStepSummary | null>(null);
   useEffect(() => {
     if (typeof window === "undefined") return;
     const poll = () => {
       const getter = (window as typeof window & {
-        __villageMacroSummary?: () => villageMacro.MacroStepSummary;
+        __villageMacroSummary?: () => MacroStepSummary;
       }).__villageMacroSummary;
       if (getter) {
         setMacroSummary(getter());

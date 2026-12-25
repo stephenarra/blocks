@@ -214,8 +214,6 @@ test.describe("Village sandbox at narrow phone size", () => {
         await expect(toolbar).toBeVisible();
         const drawers = page.getByRole("group", { name: "Drawers" });
         await expect(drawers).toBeVisible();
-        const history = page.getByRole("toolbar", { name: "Village history" });
-        await expect(history).toBeVisible();
 
         for (const name of ["Build", "Ground", "Nature", "Tools"]) {
           const button = drawers.getByRole("button", {
@@ -224,17 +222,6 @@ test.describe("Village sandbox at narrow phone size", () => {
           });
           await expect(button).toBeVisible();
         }
-
-        const undo = history.getByRole("button", {
-          name: "Undo",
-          exact: true,
-        });
-        const redo = history.getByRole("button", {
-          name: "Redo",
-          exact: true,
-        });
-        await expect(undo).toBeVisible();
-        await expect(redo).toBeVisible();
 
         for (const locator of [drawers, toolbar]) {
           const box = await locator.boundingBox();

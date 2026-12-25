@@ -192,8 +192,8 @@ describe("explicit village structure placements", () => {
         "garden:7,16",
         "garden:8,16",
         "store:13,14",
-        "fishing:17,14",
-        "fishing:16,17",
+        "fishing:18,14",
+        "fishing:17,17",
       ])
     );
   });
@@ -331,17 +331,17 @@ describe("explicit village structure placements", () => {
     installFakeStorage();
     const runtime = createVillageRuntime({ seed: 42 });
     const starterDock = (runtime.getWorldState().placements ?? []).find(
-      (placement) => placement.id === "fishing:17,14"
+      (placement) => placement.id === "fishing:18,14"
     );
     expect(starterDock).toMatchObject({
-      id: "fishing:17,14",
+      id: "fishing:18,14",
       kind: "dock",
-      cells: [{ x: 17, z: 14 }],
+      cells: [{ x: 18, z: 14 }],
     });
     expect(
       runtime
         .getEnvironment()
-        .layout.sites.find((site) => site.id === "fishing:17,14")
+        .layout.sites.find((site) => site.id === "fishing:18,14")
     ).toMatchObject({ kind: "fishing" });
 
     const cell = findPlaceableCell(runtime, "dock");
@@ -405,7 +405,7 @@ describe("explicit village structure placements", () => {
         "home:14,16",
         "garden:6,16",
         "store:13,14",
-        "fishing:17,14",
+        "fishing:18,14",
         "bridge:10,15",
       ])
     );
